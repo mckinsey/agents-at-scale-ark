@@ -25,6 +25,12 @@ vi.mock('@/lib/services/chat', () => ({
   },
 }));
 
+const mockInvalidateQueriesList = vi.fn();
+
+vi.mock('@/lib/services/queries-hooks', () => ({
+  useInvalidateQueriesList: () => mockInvalidateQueriesList,
+}));
+
 vi.mock('@/lib/services/studio-chat-history', () => ({
   studioChatHistoryService: {
     load: vi.fn(async () => null),
@@ -274,6 +280,20 @@ describe('StudioChatPanel', () => {
       expect(
         await screen.findByText(ARGO_MAKE_AUTHOR_AGENT_NAME),
       ).toBeInTheDocument();
+    });
+  });
+
+  describe('queries list cache', () => {
+    it('invalidates the queries list once the author query is created', async () => {
+      mockStream(() => [contentChunk('ok'), finalChunk()]);
+      renderPanel({ draft: validYaml, lastAgent: validYaml });
+
+      typeAndSend('add a validation step');
+
+      await waitFor(() =>
+        expect(mockInvalidateQueriesList).toHaveBeenCalledTimes(1),
+      );
+      expect(chatService.startStreamChatResponse).toHaveBeenCalled();
     });
   });
 
@@ -563,8 +583,10 @@ describe('StudioChatPanel', () => {
         expect(chatService.startStreamChatResponse).toHaveBeenCalled(),
       );
       const call = vi.mocked(chatService.startStreamChatResponse).mock.calls[0];
-      expect(call[4]).toBe('argo-make-default-my-workflow');
-      expect(call[5]).toBe('conv-prev');
+      expect(call[4]).toMatchObject({
+        sessionId: 'argo-make-default-my-workflow',
+        conversationId: 'conv-prev',
+      });
     });
   });
 
@@ -658,7 +680,8 @@ describe('StudioChatPanel', () => {
         expect(chatService.startStreamChatResponse).toHaveBeenCalledTimes(2),
       );
       expect(
-        vi.mocked(chatService.startStreamChatResponse).mock.calls[1][5],
+        vi.mocked(chatService.startStreamChatResponse).mock.calls[1][4]
+          ?.conversationId,
       ).toBe('conv-1');
       await waitForTurnComplete();
 
@@ -670,7 +693,8 @@ describe('StudioChatPanel', () => {
         expect(chatService.startStreamChatResponse).toHaveBeenCalledTimes(3),
       );
       expect(
-        vi.mocked(chatService.startStreamChatResponse).mock.calls[2][5],
+        vi.mocked(chatService.startStreamChatResponse).mock.calls[2][4]
+          ?.conversationId,
       ).toBeUndefined();
     });
   });

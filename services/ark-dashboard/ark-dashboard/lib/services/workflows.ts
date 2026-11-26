@@ -46,17 +46,39 @@ export async function expandCompressedNodes(
   }
 }
 
+export type WorkflowLifecycleAction =
+  | 'suspend'
+  | 'resume'
+  | 'stop'
+  | 'terminate'
+  | 'retry'
+  | 'resubmit';
+
 export interface WorkflowFilters {
   workflowName?: string;
   workflowTemplateName?: string;
   status?: string;
 }
 
+export interface WorkflowListOptions {
+  limit?: number;
+  continueToken?: string;
+  signal?: AbortSignal;
+}
+
+export interface WorkflowPage {
+  items: ArgoWorkflow[];
+  continueToken?: string;
+  hasMore: boolean;
+  remainingItemCount?: number;
+}
+
 export const workflowsService = {
   async list(
     namespace: string,
     filters?: WorkflowFilters,
-  ): Promise<ArgoWorkflow[]> {
+    options?: WorkflowListOptions,
+  ): Promise<WorkflowPage> {
     const params = new URLSearchParams({ namespace });
 
     if (filters?.workflowName) {
@@ -68,16 +90,46 @@ export const workflowsService = {
     if (filters?.status) {
       params.append('status', filters.status);
     }
+    if (options?.limit) {
+      params.append('limit', String(options.limit));
+    }
+    if (options?.continueToken) {
+      params.append('continue', options.continueToken);
+    }
 
-    const response = await apiClient.get<ArgoWorkflowList>(
-      `/api/v1/resources/apis/argoproj.io/v1alpha1/Workflow?${params.toString()}`,
-    );
-    return Promise.all(response.items.map(expandCompressedNodes));
+    const url = `/api/v1/resources/apis/argoproj.io/v1alpha1/Workflow?${params.toString()}`;
+    const response = options?.signal
+      ? await apiClient.get<ArgoWorkflowList>(url, { signal: options.signal })
+      : await apiClient.get<ArgoWorkflowList>(url);
+    const items = await Promise.all(response.items.map(expandCompressedNodes));
+    const continueToken = response.metadata?.continue || undefined;
+    const remainingItemCount = response.metadata?.remainingItemCount;
+
+    return {
+      items,
+      continueToken,
+      hasMore: Boolean(continueToken),
+      remainingItemCount:
+        remainingItemCount === undefined
+          ? undefined
+          : Number(remainingItemCount),
+    };
   },
 
   async get(namespace: string, name: string): Promise<ArgoWorkflow> {
     const response = await apiClient.get<ArgoWorkflow>(
       `/api/v1/resources/apis/argoproj.io/v1alpha1/Workflow/${name}?namespace=${namespace}`,
+    );
+    return expandCompressedNodes(response);
+  },
+
+  async runLifecycleAction(
+    namespace: string,
+    name: string,
+    action: WorkflowLifecycleAction,
+  ): Promise<ArgoWorkflow> {
+    const response = await apiClient.put<ArgoWorkflow>(
+      `/api/v1/resources/apis/argoproj.io/v1alpha1/namespaces/${encodeURIComponent(namespace)}/workflows/${encodeURIComponent(name)}/${action}`,
     );
     return expandCompressedNodes(response);
   },

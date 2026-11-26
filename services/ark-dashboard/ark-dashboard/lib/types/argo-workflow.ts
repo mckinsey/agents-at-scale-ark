@@ -20,6 +20,8 @@ export interface ArgoWorkflowSpec {
   workflowTemplateRef?: {
     name: string;
   };
+  suspend?: boolean;
+  shutdown?: 'Stop' | 'Terminate';
 }
 
 export interface ArgoNodeStatus {
@@ -31,6 +33,7 @@ export interface ArgoNodeStatus {
     | 'Steps'
     | 'StepGroup'
     | 'DAG'
+    | 'TaskGroup'
     | 'Retry'
     | 'Container'
     | 'Script'
@@ -98,4 +101,8 @@ export interface ArgoWorkflowList {
   apiVersion: string;
   kind: string;
   items: ArgoWorkflow[];
+  metadata?: {
+    continue?: string;
+    remainingItemCount?: string | number;
+  };
 }
