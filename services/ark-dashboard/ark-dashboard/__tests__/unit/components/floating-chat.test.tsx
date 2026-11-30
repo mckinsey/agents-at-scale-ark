@@ -10,10 +10,21 @@ import {
 } from '@/atoms/experimental-features';
 import { lastConversationIdAtom } from '@/atoms/internal-states';
 import FloatingChat from '@/components/floating-chat';
+import { buildChatKey } from '@/lib/hooks/use-chat-session';
 import type { QueryDetailResponse } from '@/lib/services';
 import { chatService } from '@/lib/services';
 
 const mockInvalidateQueriesList = vi.fn();
+
+vi.mock('@/lib/hooks/use-query-mcp-headers', () => ({
+  useQueryMcpHeaders: () => ({
+    visible: false,
+    rows: [],
+    errors: {},
+    hasErrors: false,
+    toApiOverrides: () => undefined,
+  }),
+}));
 
 vi.mock('@/lib/services/queries-hooks', () => ({
   useInvalidateQueriesList: () => mockInvalidateQueriesList,
@@ -73,6 +84,9 @@ vi.mock('jotai', async importOriginal => {
   };
 });
 
+const MESSAGE_PLACEHOLDER = 'Write here to chat with your agent...';
+const PROCESSING_PLACEHOLDER = 'Processing...';
+
 // Shaped like the DOM AbortError the real fetch throws, so the hook's
 // `err.name === 'AbortError'` swallow path is exercised.
 function makeAbortError(): Error {
@@ -84,7 +98,6 @@ function renderFloatingChat(
     id: string;
     name: string;
     type: 'agent' | 'model' | 'team';
-    position: number;
     onClose: () => void;
   },
   store?: ReturnType<typeof createStore>,
@@ -106,7 +119,6 @@ describe('FloatingChat', () => {
     id: 'test-chat',
     name: 'Test Agent',
     type: 'agent' as const,
-    position: 0,
     onClose: vi.fn(),
   };
 
@@ -158,7 +170,7 @@ describe('FloatingChat', () => {
 
       renderFloatingChat(defaultProps);
 
-      const input = screen.getByPlaceholderText('Type your message...');
+      const input = screen.getByPlaceholderText(MESSAGE_PLACEHOLDER);
       await user.type(input, 'Hi there');
 
       const sendButton = screen.getByRole('button', { name: /send/i });
@@ -201,7 +213,7 @@ describe('FloatingChat', () => {
 
       renderFloatingChat(defaultProps);
 
-      const input = screen.getByPlaceholderText('Type your message...');
+      const input = screen.getByPlaceholderText(MESSAGE_PLACEHOLDER);
       await user.type(input, 'Test');
 
       const sendButton = screen.getByRole('button', { name: /send/i });
@@ -228,7 +240,7 @@ describe('FloatingChat', () => {
 
       renderFloatingChat(defaultProps);
 
-      const input = screen.getByPlaceholderText('Type your message...');
+      const input = screen.getByPlaceholderText(MESSAGE_PLACEHOLDER);
       await user.type(input, 'Test');
 
       const sendButton = screen.getByRole('button', { name: /send/i });
@@ -262,7 +274,7 @@ describe('FloatingChat', () => {
 
       renderFloatingChat(defaultProps);
 
-      const input = screen.getByPlaceholderText('Type your message...');
+      const input = screen.getByPlaceholderText(MESSAGE_PLACEHOLDER);
       await user.type(input, 'Test');
 
       const sendButton = screen.getByRole('button', { name: /send/i });
@@ -298,7 +310,7 @@ describe('FloatingChat', () => {
 
       renderFloatingChat(defaultProps);
 
-      const input = screen.getByPlaceholderText('Type your message...');
+      const input = screen.getByPlaceholderText(MESSAGE_PLACEHOLDER);
       await user.type(input, 'Test');
 
       const sendButton = screen.getByRole('button', { name: /send/i });
@@ -307,7 +319,7 @@ describe('FloatingChat', () => {
       // Should show "Processing..." placeholder
       await waitFor(() => {
         expect(
-          screen.getByPlaceholderText('Processing...'),
+          screen.getByPlaceholderText(PROCESSING_PLACEHOLDER),
         ).toBeInTheDocument();
       });
 
@@ -316,7 +328,7 @@ describe('FloatingChat', () => {
       // Should return to normal placeholder
       await waitFor(() => {
         expect(
-          screen.getByPlaceholderText('Type your message...'),
+          screen.getByPlaceholderText(MESSAGE_PLACEHOLDER),
         ).toBeInTheDocument();
       });
     });
@@ -334,7 +346,7 @@ describe('FloatingChat', () => {
 
       renderFloatingChat(defaultProps);
 
-      const input = screen.getByPlaceholderText('Type your message...');
+      const input = screen.getByPlaceholderText(MESSAGE_PLACEHOLDER);
 
       // Send first message
       await user.type(input, 'First message');
@@ -372,15 +384,12 @@ describe('FloatingChat', () => {
           _input,
           _targetType,
           _targetName,
-          _sessionId,
-          _conversationId,
-          _timeout,
-          abortSignal,
+          options,
         ) {
           yield { choices: [{ delta: { content: 'partial' } }] };
           await new Promise<void>((_resolve, reject) => {
-            if (abortSignal?.aborted) return reject(makeAbortError());
-            abortSignal?.addEventListener(
+            if (options?.abortSignal?.aborted) return reject(makeAbortError());
+            options?.abortSignal?.addEventListener(
               'abort',
               () => reject(makeAbortError()),
               { once: true },
@@ -406,7 +415,7 @@ describe('FloatingChat', () => {
 
       renderFloatingChat(defaultProps);
 
-      const input = screen.getByPlaceholderText('Type your message...');
+      const input = screen.getByPlaceholderText(MESSAGE_PLACEHOLDER);
       await user.type(input, 'Hi');
       await user.click(screen.getByRole('button', { name: /send/i }));
 
@@ -444,16 +453,13 @@ describe('FloatingChat', () => {
           _input,
           _targetType,
           _targetName,
-          _sessionId,
-          _conversationId,
-          _timeout,
-          abortSignal,
+          options,
         ) {
           yield { choices: [{ delta: { content: 'part1' } }] };
           const late = new Promise<void>(resolve => setTimeout(resolve, 50));
           const released = new Promise<never>((_resolve, reject) => {
-            if (abortSignal?.aborted) return reject(makeAbortError());
-            abortSignal?.addEventListener(
+            if (options?.abortSignal?.aborted) return reject(makeAbortError());
+            options?.abortSignal?.addEventListener(
               'abort',
               () => reject(makeAbortError()),
               { once: true },
@@ -481,7 +487,7 @@ describe('FloatingChat', () => {
 
       renderFloatingChat(defaultProps);
 
-      const input = screen.getByPlaceholderText('Type your message...');
+      const input = screen.getByPlaceholderText(MESSAGE_PLACEHOLDER);
       await user.type(input, 'Hi');
       await user.click(screen.getByRole('button', { name: /send/i }));
 
@@ -508,15 +514,12 @@ describe('FloatingChat', () => {
           _input,
           _targetType,
           _targetName,
-          _sessionId,
-          _conversationId,
-          _timeout,
-          abortSignal,
+          options,
         ) {
           yield { choices: [{ delta: { content: 'partial' } }] };
           await new Promise<void>((_resolve, reject) => {
-            if (abortSignal?.aborted) return reject(makeAbortError());
-            abortSignal?.addEventListener(
+            if (options?.abortSignal?.aborted) return reject(makeAbortError());
+            options?.abortSignal?.addEventListener(
               'abort',
               () => reject(makeAbortError()),
               { once: true },
@@ -538,7 +541,7 @@ describe('FloatingChat', () => {
       );
 
       renderFloatingChat(defaultProps);
-      const input = screen.getByPlaceholderText('Type your message...');
+      const input = screen.getByPlaceholderText(MESSAGE_PLACEHOLDER);
       await user.type(input, 'Hi');
       await user.click(screen.getByRole('button', { name: /send/i }));
 
@@ -560,15 +563,12 @@ describe('FloatingChat', () => {
           _input,
           _targetType,
           _targetName,
-          _sessionId,
-          _conversationId,
-          _timeout,
-          abortSignal,
+          options,
         ) {
           yield { choices: [{ delta: { content: 'partial' } }] };
           await new Promise<void>((_resolve, reject) => {
-            if (abortSignal?.aborted) return reject(makeAbortError());
-            abortSignal?.addEventListener(
+            if (options?.abortSignal?.aborted) return reject(makeAbortError());
+            options?.abortSignal?.addEventListener(
               'abort',
               () => reject(makeAbortError()),
               { once: true },
@@ -590,7 +590,7 @@ describe('FloatingChat', () => {
       );
 
       renderFloatingChat(defaultProps);
-      const input = screen.getByPlaceholderText('Type your message...');
+      const input = screen.getByPlaceholderText(MESSAGE_PLACEHOLDER);
       await user.type(input, 'Hi');
       await user.click(screen.getByRole('button', { name: /send/i }));
 
@@ -615,16 +615,13 @@ describe('FloatingChat', () => {
           _input,
           _targetType,
           _targetName,
-          _sessionId,
-          _conversationId,
-          _timeout,
-          abortSignal,
+          options,
         ) {
           yield { choices: [{ delta: { content: 'part1' } }] };
           const late = new Promise<void>(resolve => setTimeout(resolve, 500));
           const released = new Promise<never>((_resolve, reject) => {
-            if (abortSignal?.aborted) return reject(makeAbortError());
-            abortSignal?.addEventListener(
+            if (options?.abortSignal?.aborted) return reject(makeAbortError());
+            options?.abortSignal?.addEventListener(
               'abort',
               () => reject(makeAbortError()),
               { once: true },
@@ -650,7 +647,7 @@ describe('FloatingChat', () => {
       );
 
       renderFloatingChat(defaultProps);
-      const input = screen.getByPlaceholderText('Type your message...');
+      const input = screen.getByPlaceholderText(MESSAGE_PLACEHOLDER);
       await user.type(input, 'Hi');
       await user.click(screen.getByRole('button', { name: /send/i }));
 
@@ -674,7 +671,7 @@ describe('FloatingChat', () => {
         renderFloatingChat(defaultProps);
 
         expect(
-          screen.getByPlaceholderText('Type your message...'),
+          screen.getByPlaceholderText(MESSAGE_PLACEHOLDER),
         ).toBeInTheDocument();
         expect(
           screen.getByText(/start a conversation with the agent/i),
@@ -711,7 +708,7 @@ describe('FloatingChat', () => {
         await user.click(minimizeButton);
 
         expect(
-          screen.queryByPlaceholderText('Type your message...'),
+          screen.queryByPlaceholderText(MESSAGE_PLACEHOLDER),
         ).not.toBeInTheDocument();
         expect(
           screen.queryByText(/start a conversation with the agent/i),
@@ -758,7 +755,7 @@ describe('FloatingChat', () => {
         await user.click(restoreButton);
 
         expect(
-          screen.getByPlaceholderText('Type your message...'),
+          screen.getByPlaceholderText(MESSAGE_PLACEHOLDER),
         ).toBeInTheDocument();
       });
 
@@ -771,13 +768,19 @@ describe('FloatingChat', () => {
         });
         await user.click(minimizeButton);
 
+        expect(
+          screen.queryByRole('button', { name: /maximize chat/i }),
+        ).not.toBeInTheDocument();
+
+        await user.click(screen.getByRole('button', { name: /restore chat/i }));
+
         const maximizeButton = screen.getByRole('button', {
           name: /maximize chat/i,
         });
         await user.click(maximizeButton);
 
         expect(
-          screen.getByPlaceholderText('Type your message...'),
+          screen.getByPlaceholderText(MESSAGE_PLACEHOLDER),
         ).toBeInTheDocument();
         const restoreSizeButton = screen.getByRole('button', {
           name: /restore size/i,
@@ -837,7 +840,7 @@ describe('FloatingChat', () => {
         await user.click(minimizeButton);
 
         expect(
-          screen.queryByPlaceholderText('Type your message...'),
+          screen.queryByPlaceholderText(MESSAGE_PLACEHOLDER),
         ).not.toBeInTheDocument();
         const restoreButton = screen.getByRole('button', {
           name: /restore chat/i,
@@ -933,7 +936,7 @@ describe('FloatingChat', () => {
 
       renderFloatingChat(defaultProps);
 
-      const input = screen.getByPlaceholderText('Type your message...');
+      const input = screen.getByPlaceholderText(MESSAGE_PLACEHOLDER);
       await user.type(input, 'What is the weather?');
 
       const sendButton = screen.getByRole('button', { name: /send/i });
@@ -991,7 +994,7 @@ describe('FloatingChat', () => {
       });
       await user.click(debugSwitch);
 
-      const input = screen.getByPlaceholderText('Type your message...');
+      const input = screen.getByPlaceholderText(MESSAGE_PLACEHOLDER);
       await user.type(input, 'What is the weather?');
 
       const sendButton = screen.getByRole('button', { name: /send/i });
@@ -1048,7 +1051,7 @@ describe('FloatingChat', () => {
         name: /tool calls/i,
       });
 
-      const input = screen.getByPlaceholderText('Type your message...');
+      const input = screen.getByPlaceholderText(MESSAGE_PLACEHOLDER);
       await user.type(input, 'What is the weather?');
 
       const sendButton = screen.getByRole('button', { name: /send/i });
@@ -1096,7 +1099,7 @@ describe('FloatingChat', () => {
 
       renderFloatingChat(defaultProps);
 
-      const input = screen.getByPlaceholderText('Type your message...');
+      const input = screen.getByPlaceholderText(MESSAGE_PLACEHOLDER);
       await user.type(input, 'Test message');
 
       const sendButton = screen.getByRole('button', { name: /send/i });
@@ -1108,17 +1111,22 @@ describe('FloatingChat', () => {
           'Test message',
           'agent',
           'Test Agent',
-          expect.any(String),
-          undefined, // conversationId
-          '5m', // timeout
-          undefined, // parameters
-          undefined, // annotations
+          {
+            sessionId: expect.any(String),
+            conversationId: undefined,
+            timeout: '5m',
+            parameters: undefined,
+            annotations: undefined,
+          },
         );
       });
 
       // Should call getQueryResult
       await waitFor(() => {
-        expect(chatService.getQueryResult).toHaveBeenCalledWith('default', 'query-123');
+        expect(chatService.getQueryResult).toHaveBeenCalledWith(
+          'default',
+          'query-123',
+        );
       });
 
       // Should eventually show the response
@@ -1174,7 +1182,7 @@ describe('FloatingChat', () => {
 
       renderFloatingChat(defaultProps);
 
-      const input = screen.getByPlaceholderText('Type your message...');
+      const input = screen.getByPlaceholderText(MESSAGE_PLACEHOLDER);
       await user.type(input, 'Test message');
 
       const sendButton = screen.getByRole('button', { name: /send/i });
@@ -1193,7 +1201,7 @@ describe('FloatingChat', () => {
       expect(storedHistory).not.toBe(null);
 
       const parsedHistory = JSON.parse(storedHistory!);
-      const chatKey = 'agent-Test Agent';
+      const chatKey = buildChatKey('default', 'agent', 'Test Agent');
       expect(parsedHistory[chatKey]).toBeDefined();
       expect(parsedHistory[chatKey].messages).toHaveLength(2);
       expect(parsedHistory[chatKey].messages[0].content).toBe('Test message');
@@ -1226,7 +1234,7 @@ describe('FloatingChat', () => {
 
       renderFloatingChat(defaultProps);
 
-      const input = screen.getByPlaceholderText('Type your message...');
+      const input = screen.getByPlaceholderText(MESSAGE_PLACEHOLDER);
       await user.type(input, 'Test message');
 
       const sendButton = screen.getByRole('button', { name: /send/i });
@@ -1238,11 +1246,13 @@ describe('FloatingChat', () => {
           'Test message',
           'agent',
           'Test Agent',
-          expect.any(String),
-          undefined,
-          '5m',
-          undefined, // parameters
-          undefined, // annotations
+          {
+            sessionId: expect.any(String),
+            conversationId: undefined,
+            timeout: '5m',
+            parameters: undefined,
+            annotations: undefined,
+          },
         );
       });
 
@@ -1291,7 +1301,7 @@ describe('FloatingChat', () => {
 
       renderFloatingChat(defaultProps);
 
-      const input = screen.getByPlaceholderText('Type your message...');
+      const input = screen.getByPlaceholderText(MESSAGE_PLACEHOLDER);
       await user.type(input, 'Test');
 
       const sendButton = screen.getByRole('button', { name: /send/i });
@@ -1318,7 +1328,7 @@ describe('FloatingChat', () => {
 
       renderFloatingChat(defaultProps);
 
-      const input = screen.getByPlaceholderText('Type your message...');
+      const input = screen.getByPlaceholderText(MESSAGE_PLACEHOLDER);
       await user.type(input, 'Test message');
 
       const sendButton = screen.getByRole('button', { name: /send/i });
@@ -1343,7 +1353,7 @@ describe('FloatingChat', () => {
 
       renderFloatingChat(defaultProps);
 
-      const input = screen.getByPlaceholderText('Type your message...');
+      const input = screen.getByPlaceholderText(MESSAGE_PLACEHOLDER);
       await user.type(input, 'First message');
 
       const sendButton = screen.getByRole('button', { name: /send/i });
@@ -1379,7 +1389,7 @@ describe('FloatingChat', () => {
 
       renderFloatingChat(defaultProps, store);
 
-      const input = screen.getByPlaceholderText('Type your message...');
+      const input = screen.getByPlaceholderText(MESSAGE_PLACEHOLDER);
       await user.type(input, 'First message');
 
       const sendButton = screen.getByRole('button', { name: /send/i });
@@ -1425,7 +1435,7 @@ describe('FloatingChat', () => {
 
       renderFloatingChat(defaultProps);
 
-      const input = screen.getByPlaceholderText('Type your message...');
+      const input = screen.getByPlaceholderText(MESSAGE_PLACEHOLDER);
       await user.type(input, 'Test message');
 
       const sendButton = screen.getByRole('button', { name: /send/i });
@@ -1438,7 +1448,7 @@ describe('FloatingChat', () => {
       const storedHistoryBefore = sessionStorage.getItem('agent-chat-history');
       expect(storedHistoryBefore).not.toBe(null);
       const parsedHistoryBefore = JSON.parse(storedHistoryBefore!);
-      const chatKey = 'agent-Test Agent';
+      const chatKey = buildChatKey('default', 'agent', 'Test Agent');
       expect(parsedHistoryBefore[chatKey].messages).toHaveLength(2);
 
       const clearButton = screen.getByRole('button', { name: /new chat/i });

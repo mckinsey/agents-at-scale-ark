@@ -122,6 +122,8 @@ type Config struct {
 	AuthMode        string
 	TLSCertFile     string
 	TLSKeyFile      string
+
+	PostgresMaxOpenConns int
 	// K8sClient reads Secrets and ConfigMaps for valueFrom parameter resolution. It is the
 	// uncached reader, so a Get hits the host apiserver directly instead of populating a
 	// cluster-wide informer. That keeps the apiserver ServiceAccount at get-only on those
@@ -153,6 +155,21 @@ type Config struct {
 	ThirdPartyWebhooksRequired bool
 }
 
+func (c Config) postgresConfig() postgresql.Config {
+	return postgresql.Config{
+		Host:         c.PostgresHost,
+		Port:         c.PostgresPort,
+		Database:     c.PostgresDB,
+		User:         c.PostgresUser,
+		Password:     c.PostgresPass,
+		SSLMode:      c.PostgresSSL,
+		SSLRootCert:  c.PostgresSSLRoot,
+		SSLCert:      c.PostgresSSLCert,
+		SSLKey:       c.PostgresSSLKey,
+		MaxOpenConns: c.PostgresMaxOpenConns,
+	}
+}
+
 const readyzPingTimeout = 2 * time.Second
 
 type Server struct {
@@ -176,9 +193,6 @@ func New(cfg Config) *Server {
 	}
 }
 
-// walConsumer starts the backend's WAL consumer once this replica holds the
-// leader lease. The replication slot is single-consumer: without this gate,
-// extra replicas error-loop trying to acquire the slot.
 type walConsumer struct {
 	ready <-chan struct{}
 	start func()
@@ -190,14 +204,14 @@ func (w *walConsumer) Start(ctx context.Context) error {
 		return nil
 	case <-w.ready:
 	}
-	klog.Info("Leader lease acquired; starting WAL consumer")
+	klog.Info("Storage backend ready; starting WAL consumer")
 	w.start()
 	<-ctx.Done()
 	return nil
 }
 
 func (w *walConsumer) NeedLeaderElection() bool {
-	return true
+	return false
 }
 
 func (s *Server) WALConsumer() *walConsumer {
@@ -217,23 +231,12 @@ func (s *Server) Start(ctx context.Context) error {
 	converter := NewRegistryTypeConverter()
 	var err error
 
-	cfg := postgresql.Config{
-		Host:        s.config.PostgresHost,
-		Port:        s.config.PostgresPort,
-		Database:    s.config.PostgresDB,
-		User:        s.config.PostgresUser,
-		Password:    s.config.PostgresPass,
-		SSLMode:     s.config.PostgresSSL,
-		SSLRootCert: s.config.PostgresSSLRoot,
-		SSLCert:     s.config.PostgresSSLCert,
-		SSLKey:      s.config.PostgresSSLKey,
-	}
+	cfg := s.config.postgresConfig()
 	s.backend, err = postgresql.New(cfg, converter)
 	if err != nil {
 		return fmt.Errorf("failed to create PostgreSQL backend: %w", err)
 	}
 	close(s.backendReady)
-	s.backend.StartNotifyListener()
 	klog.Infof("Using PostgreSQL storage backend: %s:%d/%s", cfg.Host, cfg.Port, cfg.Database)
 
 	secureServing := genericoptions.NewSecureServingOptions().WithLoopback()

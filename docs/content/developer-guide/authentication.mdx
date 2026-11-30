@@ -402,7 +402,7 @@ API keys use HTTP Basic Authentication where:
 GET /v1/api-keys
 ```
 
-The list response includes `last_used_at`. Ark updates this timestamp after successful API-key authentication, so operators can monitor for unexpected use of issued keys.
+The list response includes `last_used_at`. Ark updates this timestamp after successful API-key authentication, so operators can monitor for unexpected use of issued keys. To avoid a read and a patch on every authenticated request, writes are coalesced per key: the timestamp is only persisted when more than `API_KEY_LAST_USED_INTERVAL_SECONDS` (default 300) has passed since the last recorded write, so `last_used_at` has that resolution. Set the interval to `0` to persist on every authentication.
 
 When impersonation is enabled, listing and revoking API keys is scoped to the keys created by the requesting user.
 
@@ -535,6 +535,8 @@ Dot-path notation is supported for nested claims (e.g., `realm_access.roles`).
 | Okta | `email` | `groups` |
 | Auth0 | `email` | `https://custom/claims/groups` |
 | Google | `email` | `groups` |
+
+The groups claim should be a JSON list. Each element becomes one Kubernetes group, even when it contains commas, and a string claim counts as a single group. With impersonation enabled, ark-api rejects a token with `401` when its username or one of its groups starts with `system:`, the prefix Kubernetes reserves for its own identities.
 
 ### RBAC setup
 

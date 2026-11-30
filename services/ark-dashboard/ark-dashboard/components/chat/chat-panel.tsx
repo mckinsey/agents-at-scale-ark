@@ -9,6 +9,7 @@ import { MemoryChatNotice } from '@/components/chat/memory-chat-notice';
 import { OutputSchemaField } from '@/components/common/output-schema-field';
 import { Autorenew, Build, Code, Info, Send, Stop } from '@/components/icons';
 import { Button } from '@/components/ui/button';
+import { ChatMcpHeaderFields } from '@/components/ui/chat-mcp-header-fields';
 import { ChatParameterFields } from '@/components/ui/chat-parameter-fields';
 import { IconShell } from '@/components/ui/icon-shell';
 import { ScrollArea } from '@/components/ui/scroll-area';
@@ -80,6 +81,7 @@ export function ChatPanel({
     outputSchemaOverride,
     setOutputSchemaOverride,
     isOutputSchemaOverrideValid,
+    mcpHeaders,
   } = useChatSession({ name, type });
 
   const [currentMessage, setCurrentMessage] = useState('');
@@ -94,7 +96,8 @@ export function ChatPanel({
 
   const toolCallCount = messages.reduce(
     (total, msg) =>
-      total + ('tool_calls' in msg && msg.tool_calls ? msg.tool_calls.length : 0),
+      total +
+      ('tool_calls' in msg && msg.tool_calls ? msg.tool_calls.length : 0),
     0,
   );
 
@@ -178,6 +181,25 @@ export function ChatPanel({
             <MemoryChatNotice notice={memoryNotice} />
           </div>
         )}
+        {mcpHeaders.visible && (
+          <div className="px-4 pt-4">
+            <ChatMcpHeaderFields
+              rows={mcpHeaders.rows}
+              nameOptionsFor={mcpHeaders.nameOptionsFor}
+              namesForServer={mcpHeaders.namesForServer}
+              serverIssueFor={mcpHeaders.serverIssueFor}
+              canAddRow={mcpHeaders.canAddRow}
+              errors={mcpHeaders.errors}
+              serverNames={mcpHeaders.serverNames}
+              effectiveCount={mcpHeaders.effectiveCount}
+              hasErrors={mcpHeaders.hasErrors}
+              onAddRow={mcpHeaders.addRow}
+              onUpdateRow={mcpHeaders.updateRow}
+              onRemoveRow={mcpHeaders.removeRow}
+              disabled={isProcessing}
+            />
+          </div>
+        )}
         {hasParameters && (
           <div className="px-4 pt-4">
             {parameterVariant === 'team' ? (
@@ -233,13 +255,15 @@ export function ChatPanel({
             autoResize
             maxRows={17}
             placeholder={
-              isProcessing ? 'Processing...' : 'Type your message...'
+              isProcessing
+                ? 'Processing...'
+                : `Write here to chat with your ${type}...`
             }
             value={currentMessage}
             onChange={e => setCurrentMessage(e.target.value)}
             onKeyDown={handleKeyPress}
             disabled={isProcessing}
-            className="min-h-0 w-full resize-none border-0 bg-transparent px-0 py-1 text-sm font-normal leading-5 shadow-none hover:bg-transparent focus-visible:bg-transparent focus-visible:ring-0 disabled:bg-transparent disabled:hover:bg-transparent placeholder:text-fg-tertiary"
+            className="placeholder:text-fg-secondary min-h-0 w-full resize-none border-0 bg-transparent px-0 py-1 text-sm leading-5 font-normal shadow-none hover:bg-transparent focus-visible:bg-transparent focus-visible:ring-0 disabled:bg-transparent disabled:hover:bg-transparent"
           />
 
           <TooltipProvider>
@@ -288,7 +312,7 @@ export function ChatPanel({
                       </IconShell>
                       <span
                         className={cn(
-                          'absolute -right-0.5 -top-0.5 size-2 rounded-full',
+                          'absolute -top-0.5 -right-0.5 size-2 rounded-full',
                           debugMode ? 'bg-status-success' : 'bg-fg-disabled',
                         )}
                       />
@@ -394,6 +418,7 @@ export function ChatPanel({
                   disabled={
                     !currentMessage.trim() ||
                     missingParameters.length > 0 ||
+                    mcpHeaders.hasErrors ||
                     isOutputSchemaOverrideInvalid
                   }
                   variant="ghost"
