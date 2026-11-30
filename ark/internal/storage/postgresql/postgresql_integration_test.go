@@ -980,7 +980,7 @@ func TestWatchResumeOverlapEmitsModifiedNotAdded_Integration(t *testing.T) {
 	}
 	defer w.Stop()
 
-	time.Sleep(500 * time.Millisecond)
+	time.Sleep(resumeTimeSlack + 500*time.Millisecond)
 
 	// A genuine change above the resume point. Relist/stream emit ascending by rv, so
 	// overlap-1 (rv == baselineRV) arrives no later than this sentinel — making the
