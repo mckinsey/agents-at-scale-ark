@@ -13,7 +13,7 @@ func (p *PostgreSQLBackend) resumeTime(ctx context.Context, startRV int64) (time
 	}
 	var updatedAt time.Time
 	err := p.db.QueryRowContext(ctx,
-		`SELECT updated_at FROM resources WHERE resource_version <= $1 ORDER BY resource_version DESC LIMIT 1`,
+		`SELECT updated_at FROM resources WHERE resource_version >= $1 ORDER BY resource_version ASC LIMIT 1`,
 		startRV).Scan(&updatedAt)
 	if err != nil {
 		return time.Time{}, false
