@@ -34,12 +34,24 @@ def get_argo_server_url() -> str:
     return os.getenv(ARGO_SERVER_URL_ENV, "").rstrip("/")
 
 
+class ArgoServerAuthError(Exception):
+    def __init__(self, message: str, status_code: Optional[int] = None):
+        super().__init__(message)
+        self.status_code = status_code
+
+
 def _auth_headers() -> dict:
     token_file = os.getenv(ARGO_SERVER_TOKEN_FILE_ENV, "")
     if not token_file:
         return {}
-    with open(token_file) as f:
-        return {"Authorization": f"Bearer {f.read().strip()}"}
+    try:
+        with open(token_file) as f:
+            return {"Authorization": f"Bearer {f.read().strip()}"}
+    except OSError as e:
+        raise ArgoServerAuthError(
+            f"Cannot read the Argo Server token file {token_file} "
+            f"(ark-api chart value argoServer.tokenFile): {e.strerror}"
+        ) from e
 
 
 async def get_argo_server_version(base_url: str) -> Optional[str]:
@@ -55,7 +67,7 @@ async def get_argo_server_version(base_url: str) -> Optional[str]:
             response = await http_client.get(url, headers=_auth_headers())
         response.raise_for_status()
         data = response.json()
-    except (httpx.HTTPError, httpx.InvalidURL, ValueError) as e:
+    except (httpx.HTTPError, httpx.InvalidURL, ValueError, ArgoServerAuthError) as e:
         logger.warning(f"Argo Server version check failed: {e}")
         return None
     version = data.get("version") if isinstance(data, dict) else None
@@ -143,7 +155,7 @@ async def list_workflows(
             response = await http_client.get(url, params=params, headers=_auth_headers())
         response.raise_for_status()
         body = response.json()
-    except (httpx.HTTPError, ValueError) as e:
+    except (httpx.HTTPError, ValueError, ArgoServerAuthError) as e:
         logger.warning(f"Argo Server workflow list failed, falling back to the Kubernetes API: {e}")
         return None
 
@@ -155,18 +167,14 @@ async def list_workflows(
     return _workflow_list(items, next_offset, remaining)
 
 
-class ArgoServerAuthError(Exception):
-    def __init__(self, status_code: int):
-        super().__init__(
-            f"Argo Server rejected ark-api's request (HTTP {status_code}). "
-            "If Argo Server requires login, set the ark-api chart value argoServer.tokenFile."
-        )
-        self.status_code = status_code
-
-
 def _raise_on_auth_error(error: httpx.HTTPStatusError) -> None:
-    if error.response.status_code in ARGO_SERVER_AUTH_STATUSES:
-        raise ArgoServerAuthError(error.response.status_code) from error
+    status_code = error.response.status_code
+    if status_code in ARGO_SERVER_AUTH_STATUSES:
+        raise ArgoServerAuthError(
+            f"Argo Server rejected ark-api's request (HTTP {status_code}). "
+            "If Argo Server requires login, set the ark-api chart value argoServer.tokenFile.",
+            status_code,
+        ) from error
 
 
 def _started_at(workflow: dict) -> str:

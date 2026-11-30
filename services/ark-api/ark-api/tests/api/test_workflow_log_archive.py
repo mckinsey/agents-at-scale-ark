@@ -148,6 +148,30 @@ class TestGetWorkflowLog(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(captured["auth"])
 
 
+class TestUnreadableTokenFile(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        patcher = patch.dict(os.environ, {"ARGO_SERVER_TOKEN_FILE": "/nonexistent/argo-token"})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    async def test_log_fetch_raises_auth_error_naming_the_file(self):
+        with self.assertRaises(argo_server.ArgoServerAuthError) as ctx:
+            await argo_server.get_workflow_log(ARGO_URL, "default", "wf", "wf-1")
+
+        self.assertIn("/nonexistent/argo-token", str(ctx.exception))
+        self.assertIn("argoServer.tokenFile", str(ctx.exception))
+
+    async def test_archived_lookup_raises_auth_error(self):
+        with self.assertRaises(argo_server.ArgoServerAuthError):
+            await argo_server.find_archived_workflow_uid(ARGO_URL, "default", "wf")
+
+    async def test_workflow_list_falls_back_to_kubernetes(self):
+        self.assertIsNone(await argo_server.list_workflows(ARGO_URL, "default", None, None, 10, 0))
+
+    async def test_version_check_returns_none(self):
+        self.assertIsNone(await argo_server.get_argo_server_version(ARGO_URL))
+
+
 class TestFindArchivedWorkflowUid(unittest.IsolatedAsyncioTestCase):
     async def test_returns_uid_of_exact_name_match(self):
         captured = {}
@@ -477,6 +501,23 @@ class TestArchivedLogRoutes(unittest.TestCase):
             r = self.client.get(WF_WINDOW_PATH)
         self.assertEqual(r.status_code, 502)
         self.assertIn("argoServer.tokenFile", r.json()["detail"])
+
+
+    @patch.dict(os.environ, {"ARGO_SERVER_TOKEN_FILE": "/nonexistent/argo-token"})
+    @patch("ark_api.api.v1.resources.CoreV1Api")
+    @patch("ark_api.api.v1.resources._resolve_workflow_pod_name", new_callable=AsyncMock)
+    @patch("ark_api.api.v1.resources.create_dynamic_client")
+    @patch("ark_api.api.v1.resources.client.AuthorizationV1Api")
+    def test_log_unreadable_token_file_returns_502(self, mock_auth, mock_dyn, mock_resolve, mock_core, _ctx, _api):
+        mock_auth.return_value = access_review(True)
+        mock_resolve.side_effect = HTTPException(status_code=404, detail="gone")
+        mock_core.return_value = Mock()
+        self._workflow_dynamic_client(mock_dyn, workflow_node())
+
+        r = self.client.get(WF_LOG_PATH)
+
+        self.assertEqual(r.status_code, 502)
+        self.assertIn("/nonexistent/argo-token", r.text)
 
 
 if __name__ == "__main__":
