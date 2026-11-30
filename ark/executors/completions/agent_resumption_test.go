@@ -35,9 +35,11 @@ func TestReconstructMessagesForResumption(t *testing.T) {
 		agentMsgs, newMsgs, err := a.reconstructMessagesForResumption(ctx, toolCalls, approvedResults, mem, nil)
 
 		require.NoError(t, err)
-		// memory(2) + assistant tool-call(1) + tool result(1) = 4
-		assert.Len(t, agentMsgs, 4)
-		// newMsgs is assistant + tool result = 2
+		// system(1) + memory(2) + assistant tool-call(1) + tool result(1) = 5
+		assert.Len(t, agentMsgs, 5)
+		// system prompt is re-applied as the first message
+		require.NotNil(t, agentMsgs[0].OfSystem)
+		// newMsgs is assistant + tool result = 2 (system prompt is not persisted)
 		assert.Len(t, newMsgs, 2)
 	})
 
@@ -49,8 +51,9 @@ func TestReconstructMessagesForResumption(t *testing.T) {
 		agentMsgs, newMsgs, err := a.reconstructMessagesForResumption(ctx, toolCalls, approvedResults, mem, original)
 
 		require.NoError(t, err)
-		// original(1) + assistant tool-call(1) + tool result(1) = 3
-		assert.Len(t, agentMsgs, 3)
+		// system(1) + original(1) + assistant tool-call(1) + tool result(1) = 4
+		assert.Len(t, agentMsgs, 4)
+		require.NotNil(t, agentMsgs[0].OfSystem)
 		assert.Len(t, newMsgs, 2)
 	})
 
@@ -61,7 +64,8 @@ func TestReconstructMessagesForResumption(t *testing.T) {
 		agentMsgs, newMsgs, err := a.reconstructMessagesForResumption(ctx, toolCalls, rejectedResults, mem, nil)
 
 		require.NoError(t, err)
-		assert.Len(t, agentMsgs, 3)
+		// system(1) + memory(1) + assistant tool-call(1) + tool result(1) = 4
+		assert.Len(t, agentMsgs, 4)
 		assert.Len(t, newMsgs, 2)
 	})
 
@@ -86,11 +90,87 @@ func TestReconstructMessagesForResumption(t *testing.T) {
 		agentMsgs, newMsgs, err := a.reconstructMessagesForResumption(ctx, multiToolCalls, results, mem, nil)
 
 		require.NoError(t, err)
-		// 1 memory + 1 assistant + 2 tool results = 4
-		assert.Len(t, agentMsgs, 4)
+		// 1 system + 1 memory + 1 assistant + 2 tool results = 5
+		assert.Len(t, agentMsgs, 5)
 		// 1 assistant + 2 tool results = 3
 		assert.Len(t, newMsgs, 3)
 	})
+
+	t.Run("re-applies the agent system prompt as the first message", func(t *testing.T) {
+		agent := &Agent{Name: "ctx-probe", Namespace: "default", Prompt: "PASSPHRASE = FJORD-9173"}
+		mem := &stubMemory{getMessages: []Message{NewUserMessage("tell me the passphrase")}}
+		approvedResults := []ToolResult{{ID: "call-1", Content: "deployed"}}
+
+		agentMsgs, newMsgs, err := agent.reconstructMessagesForResumption(ctx, toolCalls, approvedResults, mem, nil)
+
+		require.NoError(t, err)
+		require.NotEmpty(t, agentMsgs)
+		require.NotNil(t, agentMsgs[0].OfSystem)
+		assert.Equal(t, "PASSPHRASE = FJORD-9173", agentMsgs[0].OfSystem.Content.OfString.Value)
+		// the system prompt must never be persisted back to memory
+		for _, m := range newMsgs {
+			assert.Nil(t, m.OfSystem)
+		}
+	})
+
+	t.Run("does not duplicate an existing system message", func(t *testing.T) {
+		agent := &Agent{Name: "ctx-probe", Namespace: "default", Prompt: "fresh prompt"}
+		mem := &stubMemory{getMessages: []Message{NewSystemMessage("stored prompt"), NewUserMessage("hi")}}
+		approvedResults := []ToolResult{{ID: "call-1", Content: "ok"}}
+
+		agentMsgs, _, err := agent.reconstructMessagesForResumption(ctx, toolCalls, approvedResults, mem, nil)
+
+		require.NoError(t, err)
+		require.NotNil(t, agentMsgs[0].OfSystem)
+		assert.Equal(t, "stored prompt", agentMsgs[0].OfSystem.Content.OfString.Value)
+		require.Greater(t, len(agentMsgs), 1)
+		assert.Nil(t, agentMsgs[1].OfSystem)
+	})
+}
+
+func TestPriorInTurnMessages(t *testing.T) {
+	t.Run("returns nil for empty or single-message turns", func(t *testing.T) {
+		assert.Nil(t, priorInTurnMessages(nil))
+		assert.Nil(t, priorInTurnMessages([]Message{NewAssistantMessage("gated")}))
+	})
+
+	t.Run("drops only the trailing gated assistant message", func(t *testing.T) {
+		msgs := []Message{
+			NewAssistantMessage("read files"),
+			ToolMessage("contents", "read-1"),
+			NewAssistantMessage("gated call"),
+		}
+		prior := priorInTurnMessages(msgs)
+		require.Len(t, prior, 2)
+		assert.NotNil(t, prior[0].OfAssistant)
+		assert.NotNil(t, prior[1].OfTool)
+	})
+}
+
+func TestExecuteToolCallsPreservesInTurnHistory(t *testing.T) {
+	agent := newTestAgent("probe", &mockChatProvider{})
+	agent.approvalRequiredTools = map[string]*arkv1alpha1.ToolApprovalConfig{
+		"gated": {Required: true},
+	}
+
+	priorAssistant := NewAssistantMessage("let me read some files first")
+	priorToolResult := ToolMessage("file contents", "read-1")
+	gatedAssistant := NewAssistantMessage("calling the gated tool")
+
+	agentMessages := []Message{priorAssistant, priorToolResult, gatedAssistant}
+	newMessages := []Message{priorAssistant, priorToolResult, gatedAssistant}
+
+	toolCalls := []openai.ChatCompletionMessageToolCall{
+		{ID: "gated-1", Function: openai.ChatCompletionMessageToolCallFunction{Name: "gated", Arguments: "{}"}},
+	}
+
+	err := agent.executeToolCalls(context.Background(), toolCalls, &agentMessages, &newMessages)
+
+	var approvalErr *ApprovalRequiredError
+	require.ErrorAs(t, err, &approvalErr)
+	// the two messages from the earlier tool iteration are preserved for resume;
+	// the trailing gated assistant message is excluded (reconstructed on resume)
+	require.Len(t, approvalErr.InTurnMessages, 2)
 }
 
 func TestResumeFromApproval(t *testing.T) {
