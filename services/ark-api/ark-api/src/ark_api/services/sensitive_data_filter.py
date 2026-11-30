@@ -30,6 +30,7 @@ SENSITIVE_KEYS = frozenset({
     "apikey",
     "api-key",
     "secret",
+    "secret_key",
     "client_key",
     "aws_secret_access_key",
     "secret_access_key",

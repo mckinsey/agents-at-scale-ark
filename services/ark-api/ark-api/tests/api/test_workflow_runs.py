@@ -255,5 +255,23 @@ class TestGetWorkflowRun(unittest.TestCase):
         self.assertEqual((inputs["max_tokens"], inputs["tokenizer"]), ("500", "cl100k"))
 
 
+    @patch("ark_api.api.v1.workflow_runs.CoreV1Api")
+    @patch("ark_api.api.v1.workflow_runs.create_dynamic_client")
+    def test_redacts_secret_key_from_a_with_items_entry(self, mock_dyn, mock_core, _api):
+        run = workflow()
+        step = run["status"]["nodes"]["wf-123"]
+        step["name"] = "wf[0].ask(1:secret_key:sk-opaque-333,user:bob)"
+        step["displayName"] = "ask(1:secret_key:sk-opaque-333,user:bob)"
+        step["inputs"] = {"parameters": [{"name": "item", "value": '{"secret_key":"sk-opaque-333","user":"bob"}'}]}
+        self._dynamic_client(mock_dyn, run)
+        self._core(mock_core, [pod()], log_text="x\n")
+
+        node = self.client.get(RUN_PATH).json()["nodes"][1]
+
+        for value in (node["name"], node["display_name"], node["inputs"][0]["value"]):
+            self.assertNotIn("sk-opaque-333", value)
+            self.assertIn("bob", value)
+
+
 if __name__ == "__main__":
     unittest.main()
