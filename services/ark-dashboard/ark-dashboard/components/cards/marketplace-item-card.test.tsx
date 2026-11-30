@@ -7,6 +7,7 @@ import { describe, expect, it, vi, beforeEach } from 'vitest';
 
 import { storedIsMarketplaceInstallEnabledAtom } from '@/atoms/experimental-features';
 import { apiClient } from '@/lib/api/client';
+import { APIError } from '@/lib/api/errors';
 import type { MarketplaceItem } from '@/lib/api/generated/marketplace-types';
 import type * as MarketplaceCommands from '@/lib/services/marketplace-commands';
 import { buildInstallCommand } from '@/lib/services/marketplace-commands';
@@ -416,6 +417,66 @@ describe('MarketplaceItemCard', () => {
       expect(
         screen.queryByRole('button', { name: /get/i }),
       ).not.toBeInTheDocument();
+    });
+
+    it('opens the install preview instead of the command', async () => {
+      mockCapability({ enabled: true });
+      vi.mocked(apiClient.post).mockResolvedValue({
+        blocked: false,
+        chartName: 'test-item',
+        chartRef: 'oci://ghcr.io/x/charts/test-item',
+        chartVersion: '1.0.0',
+        digest: 'sha256:abc',
+        expiresAt: '2026-11-30T12:00:00Z',
+        itemName: 'test-item',
+        namespace: 'test-namespace',
+        releaseName: 'test-item',
+        resources: [],
+        source: 'agents-at-scale-marketplace',
+      });
+      const user = userEvent.setup();
+      renderWithProviders(<MarketplaceItemCard item={makeItem()} />, {
+        installFlag: true,
+      });
+
+      await user.click(await screen.findByRole('button', { name: /install/i }));
+
+      expect(await screen.findByText('Install Test Item')).toBeInTheDocument();
+      expect(apiClient.post).toHaveBeenCalledWith(
+        '/api/v1/namespaces/test-namespace/marketplace-installs/test-item/preview',
+        { source: 'agents-at-scale-marketplace' },
+      );
+      expect(mockBuildInstallCommand).not.toHaveBeenCalled();
+    });
+
+    it('falls back to the command when the preview fails', async () => {
+      mockCapability({ enabled: true });
+      vi.mocked(apiClient.post).mockRejectedValue(
+        new APIError('unprocessable', 422, {
+          detail: {
+            code: 'registry-not-allowed',
+            message: 'oci://ghcr.io/x is not in the allowlist',
+          },
+        }),
+      );
+      const user = userEvent.setup();
+      renderWithProviders(<MarketplaceItemCard item={makeItem()} />, {
+        installFlag: true,
+      });
+
+      await user.click(await screen.findByRole('button', { name: /install/i }));
+      await user.click(
+        await screen.findByRole('button', { name: 'Show the install command' }),
+      );
+
+      expect(
+        await screen.findByText(
+          'The dashboard could not prepare this install: oci://ghcr.io/x is not in the allowlist',
+        ),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText(/helm upgrade --install test-item/),
+      ).toBeInTheDocument();
     });
 
     it('keeps View on demo items', async () => {
