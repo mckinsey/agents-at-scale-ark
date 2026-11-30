@@ -1103,6 +1103,7 @@ func (p *PostgreSQLBackend) Watch(ctx context.Context, kind, namespace string, o
 		allowBookmarks:    opts.AllowWatchBookmarks,
 	}
 	w.lastSeenRV.Store(startRV)
+	w.resumeAt, w.resumeAtKnown = p.resumeTime(ctx, startRV)
 
 	// The broadcaster is a shared per-kind singleton that outlives any single
 	// Watch request; its relist deliberately uses the backend lifetime context
@@ -1276,7 +1277,9 @@ type postgresWatcher struct {
 	// startRV is the client-supplied resume point. Relists floor at resumeFloor()
 	// (a lookback window below it) so out-of-order commits are recovered; seenRVs
 	// then dedups within the session. Zero means replay all current state.
-	startRV int64
+	startRV       int64
+	resumeAt      time.Time
+	resumeAtKnown bool
 	// behind is set by the broadcaster when this watcher's inputCh is full and a row
 	// was dropped; run() then does a private catch-up relist to recover it.
 	behind atomic.Bool
