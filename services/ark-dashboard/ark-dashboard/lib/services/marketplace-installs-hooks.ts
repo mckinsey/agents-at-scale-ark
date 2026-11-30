@@ -95,6 +95,18 @@ export function useMarketplaceInstalls({
   });
 }
 
+export function useMarketplaceInstallRecords(
+  options: MarketplaceInstallsOptions = {},
+): MarketplaceInstallRecord[] | undefined {
+  const flagEnabled = useAtomValue(isMarketplaceInstallEnabledAtom);
+  const capability = useMarketplaceInstallCapability();
+  const installs = useMarketplaceInstalls(options);
+  if (!flagEnabled || capability.data?.enabled !== true) {
+    return undefined;
+  }
+  return installs.data;
+}
+
 export function usePreviewMarketplaceInstall() {
   const { namespace } = useNamespace();
   const queryClient = useQueryClient();

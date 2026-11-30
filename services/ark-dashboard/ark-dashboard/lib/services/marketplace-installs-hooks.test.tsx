@@ -15,6 +15,7 @@ import {
   MARKETPLACE_INSTALL_POLL_INTERVAL_MS,
   installPollInterval,
   useMarketplaceInstallCapability,
+  useMarketplaceInstallRecords,
   useMarketplaceInstalls,
   usePreviewMarketplaceInstall,
   useStartMarketplaceInstall,
@@ -125,6 +126,43 @@ describe('marketplace install polling', () => {
     await flush(100);
     await flush(MARKETPLACE_INSTALL_POLL_INTERVAL_MS * 2);
     expect(service.list).toHaveBeenCalledTimes(3);
+  });
+
+  it('hides records when the setting is turned off', async () => {
+    service.list.mockResolvedValue([record('installing')]);
+    const { wrapper, store } = createWrapper(true);
+    const { result } = renderHook(() => useMarketplaceInstallRecords(), {
+      wrapper,
+    });
+    await flush(100);
+    expect(result.current).toEqual([record('installing')]);
+
+    act(() => store.set(storedIsMarketplaceInstallEnabledAtom, false));
+    await flush(100);
+    expect(result.current).toBeUndefined();
+  });
+
+  it('hides records when the capability turns off in the same session', async () => {
+    service.list.mockResolvedValue([record('installed')]);
+    const { wrapper, queryClient } = createWrapper(true);
+    const { result } = renderHook(() => useMarketplaceInstallRecords(), {
+      wrapper,
+    });
+    await flush(100);
+    expect(result.current).toEqual([record('installed')]);
+
+    service.getCapability.mockResolvedValue({
+      enabled: false,
+      reason: 'policy-missing',
+    });
+    await act(async () => {
+      await queryClient.refetchQueries({
+        queryKey: ['marketplace-install-capability'],
+      });
+    });
+    await flush(100);
+    expect(service.getCapability).toHaveBeenCalledTimes(2);
+    expect(result.current).toBeUndefined();
   });
 
   it('stops everything when the setting is turned off', async () => {
@@ -280,6 +318,28 @@ describe('marketplace install hooks', () => {
     await waitFor(() =>
       expect(service.getCapability.mock.calls.length).toBeGreaterThan(1),
     );
+  });
+
+  it('exposes records only while the capability is on', async () => {
+    service.getCapability.mockResolvedValue({ enabled: true });
+    service.list.mockResolvedValue([record('installed')]);
+    const { wrapper } = createWrapper(true);
+    const { result } = renderHook(() => useMarketplaceInstallRecords(), {
+      wrapper,
+    });
+    await waitFor(() => expect(result.current).toEqual([record('installed')]));
+
+    service.getCapability.mockResolvedValue({
+      enabled: false,
+      reason: 'policy-missing',
+    });
+    const off = createWrapper(true);
+    const { result: offResult } = renderHook(
+      () => useMarketplaceInstallRecords(),
+      { wrapper: off.wrapper },
+    );
+    await waitFor(() => expect(service.getCapability).toHaveBeenCalledTimes(2));
+    expect(offResult.current).toBeUndefined();
   });
 
   it('previews and starts installs in the namespace and refreshes the list', async () => {

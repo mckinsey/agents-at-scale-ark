@@ -27,6 +27,7 @@ export interface GitHubMarketplaceItem {
     namespace?: string;
     helmReleaseName?: string;
     installArgs?: string[];
+    installable?: unknown;
     k8sServiceName?: string;
     k8sServicePort?: number;
     k8sPortForwardLocalPort?: number;
@@ -199,6 +200,7 @@ export function transformGitHubItemToMarketplaceItem(
         helmReleaseName: item.ark?.helmReleaseName,
         namespace: item.ark?.namespace,
         installArgs: item.ark?.installArgs,
+        installable: item.ark?.installable === true,
       },
     }),
   };
