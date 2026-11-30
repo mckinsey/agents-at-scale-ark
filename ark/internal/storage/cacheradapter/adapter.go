@@ -125,7 +125,8 @@ func (a *Adapter) Watch(ctx context.Context, key string, opts storage.ListOption
 	if err != nil {
 		return nil, mapError(err)
 	}
-	return w, nil
+	startRV, _ := a.versioner.ParseResourceVersion(opts.ResourceVersion)
+	return newOrderGuard(w, startRV, !sendInitial), nil
 }
 
 func (a *Adapter) GetCurrentResourceVersion(ctx context.Context) (uint64, error) {

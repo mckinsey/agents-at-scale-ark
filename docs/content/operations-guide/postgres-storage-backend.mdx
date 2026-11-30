@@ -518,6 +518,7 @@ What the cache serves and what it does not:
 
 - Served from the cache: lists and gets that carry a `resourceVersion` (including `resourceVersion=0`), and watches, including their initial state.
 - Still read from PostgreSQL: lists and gets without a `resourceVersion` (what `kubectl get` sends), paginated lists (`limit` or `continue`), every write, and requests with a field selector other than `metadata.name` and `metadata.namespace`.
+- When a write commits after a newer one (two concurrent transactions), the cache cannot replay the late row to open watches. It ends them with `410 Expired` and rebuilds from PostgreSQL, and clients list and watch again.
 
 A test on a two-replica install (minikube, PostgreSQL 16, 1000 Agents of 100 KB, default 1 Gi limit, all traffic through kube-apiserver, so one replica served it) compared the cache off and on:
 

@@ -145,6 +145,19 @@ func (e *env) cacheNames(t *testing.T, rv string, pred storage.SelectionPredicat
 	return names
 }
 
+func (e *env) waitWALStreaming(t *testing.T) {
+	t.Helper()
+	deadline := time.Now().Add(20 * time.Second)
+	for time.Now().Before(deadline) {
+		var n int
+		if err := e.db.QueryRow("SELECT count(*) FROM pg_stat_replication WHERE state = 'streaming'").Scan(&n); err == nil && n > 0 {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatal("the WAL consumer never started streaming")
+}
+
 func everything() storage.SelectionPredicate {
 	return storage.SelectionPredicate{Label: labels.Everything(), Field: fields.Everything(), GetAttrs: cacheradapter.GetAttrs}
 }
@@ -302,5 +315,132 @@ func TestWatchCache_UnsetRVListSeesWriteAfterOtherKindWrites_Integration(t *test
 	}
 	if elapsed := time.Since(start); elapsed > 3*time.Second {
 		t.Fatalf("unset-RV list took %v, the cache is waiting for a version its kind never reaches", elapsed)
+	}
+}
+
+func TestWatchCache_LateCommitEndsWatchAndRelistSeesRow_Integration(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	e.waitWALStreaming(t)
+
+	tx, err := e.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `INSERT INTO resources (kind, namespace, name, uid) VALUES ($1, $2, 'late', 'uid-late')`, agentKind, e.ns); err != nil {
+		t.Fatalf("insert late: %v", err)
+	}
+
+	if err := e.backend.Create(ctx, agentKind, e.ns, "early", e.agent("early", nil)); err != nil {
+		t.Fatalf("create early: %v", err)
+	}
+	rv := e.headRV(t)
+	if got := e.cacheNames(t, rv, everything()); len(got) != 1 || got[0] != "early" {
+		t.Fatalf("expected [early] before the late commit, got %v", got)
+	}
+
+	wctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	w, err := e.store.Watch(wctx, "/agents/"+e.ns, storage.ListOptions{
+		ResourceVersion: rv, Recursive: true, Predicate: everything(),
+	})
+	if err != nil {
+		t.Fatalf("watch: %v", err)
+	}
+	defer w.Stop()
+
+	if err := tx.Commit(); err != nil {
+		t.Fatalf("commit late: %v", err)
+	}
+
+	delivered := false
+	for ended := false; !ended; {
+		select {
+		case ev, ok := <-w.ResultChan():
+			if !ok {
+				ended = true
+				break
+			}
+			if a, isAgent := ev.Object.(*arkv1alpha1.Agent); isAgent && a.Name == "late" {
+				delivered = true
+				ended = true
+			}
+		case <-wctx.Done():
+			t.Fatal("a row committed out of order neither reached the watch nor ended it")
+		}
+	}
+	if delivered {
+		return
+	}
+
+	deadline := time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		lctx, lcancel := context.WithTimeout(ctx, 3*time.Second)
+		list := &arkv1alpha1.AgentList{}
+		err := e.store.GetList(lctx, "/agents/"+e.ns, storage.ListOptions{
+			ResourceVersion: "0", Recursive: true, Predicate: everything(),
+		}, list)
+		lcancel()
+		if err == nil {
+			names := map[string]bool{}
+			for _, item := range list.Items {
+				names[item.Name] = true
+			}
+			if names["late"] && names["early"] {
+				return
+			}
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	t.Fatal("after the watch ended, a relist from the cache never contained the late row")
+}
+
+func TestWatchCache_BackendBaselineOutOfOrder_Integration(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	e.waitWALStreaming(t)
+
+	tx, err := e.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `INSERT INTO resources (kind, namespace, name, uid) VALUES ($1, $2, 'late', 'uid-late')`, agentKind, e.ns); err != nil {
+		t.Fatalf("insert late: %v", err)
+	}
+
+	if err := e.backend.Create(ctx, agentKind, e.ns, "early", e.agent("early", nil)); err != nil {
+		t.Fatalf("create early: %v", err)
+	}
+	rv := e.headRV(t)
+	if got := e.cacheNames(t, rv, everything()); len(got) != 1 || got[0] != "early" {
+		t.Fatalf("expected [early] before the late commit, got %v", got)
+	}
+
+	if err := tx.Commit(); err != nil {
+		t.Fatalf("commit late: %v", err)
+	}
+
+	wctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	w, err := e.backend.Watch(wctx, agentKind, e.ns, arkstorage.WatchOptions{ResourceVersion: rv})
+	if err != nil {
+		t.Fatalf("watch: %v", err)
+	}
+	defer w.Stop()
+
+	for {
+		select {
+		case ev, ok := <-w.ResultChan():
+			if !ok {
+				t.Fatal("watch closed before delivering the late row")
+			}
+			if a, isAgent := ev.Object.(*arkv1alpha1.Agent); isAgent && a.Name == "late" {
+				return
+			}
+		case <-wctx.Done():
+			t.Fatalf("watch from %s never delivered the row that committed after it", rv)
+		}
 	}
 }
