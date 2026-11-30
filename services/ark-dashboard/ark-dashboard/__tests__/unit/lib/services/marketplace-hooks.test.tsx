@@ -8,7 +8,6 @@ import {
   useCreateMarketplaceSource,
   useDeleteMarketplaceSource,
   useGetMarketplaceItems,
-  useInstallMarketplaceItem,
   useMarketplaceCanEdit,
   useMarketplaceSources,
 } from '@/lib/services/marketplace-hooks';
@@ -27,7 +26,6 @@ vi.mock('@/lib/services/marketplace', () => ({
     getMarketplaceSourcePermissions: vi.fn(),
     createMarketplaceSource: vi.fn(),
     deleteMarketplaceSource: vi.fn(),
-    installMarketplaceItem: vi.fn(),
   },
 }));
 
@@ -115,21 +113,5 @@ describe('marketplace mutation hooks', () => {
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(marketplaceService.deleteMarketplaceSource).toHaveBeenCalledWith('team-a', 'internal');
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['marketplace'] });
-  });
-
-  it('useInstallMarketplaceItem invalidates on success and toasts on error', async () => {
-    vi.mocked(marketplaceService.installMarketplaceItem).mockResolvedValueOnce({});
-    const { result } = renderHook(() => useInstallMarketplaceItem(), { wrapper: createWrapper() });
-    result.current.mutate('phoenix');
-    await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(marketplaceService.installMarketplaceItem).toHaveBeenCalledWith('phoenix', 'team-a');
-
-    vi.mocked(marketplaceService.installMarketplaceItem).mockRejectedValueOnce(new Error('boom'));
-    const { result: errResult } = renderHook(() => useInstallMarketplaceItem(), {
-      wrapper: createWrapper(),
-    });
-    errResult.current.mutate('phoenix');
-    await waitFor(() => expect(errResult.current.isError).toBe(true));
-    expect(toast.error).toHaveBeenCalled();
   });
 });

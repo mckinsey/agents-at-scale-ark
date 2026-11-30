@@ -4,7 +4,10 @@ import type { ComponentType, SVGProps } from 'react';
 import { useState } from 'react';
 import { toast } from 'sonner';
 
-import { MarketplaceCommandDialog } from '@/components/cards/marketplace-command-dialog';
+import {
+  type MarketplaceCommand,
+  MarketplaceCommandDialog,
+} from '@/components/cards/marketplace-command-dialog';
 import {
   AutoReadPlay,
   Check,
@@ -16,7 +19,6 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { IconShell } from '@/components/ui/icon-shell';
-import { Spinner } from '@/components/ui/spinner';
 import {
   Tooltip,
   TooltipContent,
@@ -24,7 +26,10 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip';
 import type { MarketplaceItem } from '@/lib/api/generated/marketplace-types';
-import { useInstallMarketplaceItem } from '@/lib/services/marketplace-hooks';
+import {
+  MISSING_INSTALL_CONFIGURATION,
+  buildInstallCommand,
+} from '@/lib/services/marketplace-commands';
 import { cn } from '@/lib/utils';
 
 const VISIBLE_TAGS = 3;
@@ -57,90 +62,25 @@ export function MarketplaceItemCard({
   item,
   className,
 }: MarketplaceItemCardProps) {
-  const [isInstalling, setIsInstalling] = useState(false);
-  const [justInstalled, setJustInstalled] = useState(false);
   const [showCommandDialog, setShowCommandDialog] = useState(false);
-  const [installCommand, setInstallCommand] = useState<{
-    helmCommand?: string;
-    arkCommand?: string;
-    name?: string;
-  }>({});
-  const installMutation = useInstallMarketplaceItem();
+  const [installCommand, setInstallCommand] = useState<MarketplaceCommand>({});
 
-  const handleInstall = async () => {
-    setIsInstalling(true);
-    try {
-      const result = await installMutation.mutateAsync(item.id);
-
-      // Check if we got a command back instead of a successful installation
-      if (result && typeof result === 'object' && 'status' in result) {
-        const data = result as Record<string, unknown>;
-        if (data.status === 'command') {
-          // Show command dialog
-          setInstallCommand({
-            helmCommand: data.helmCommand as string | undefined,
-            arkCommand: data.arkCommand as string | undefined,
-            name: (data.name as string | undefined) || item.name,
-          });
-          setShowCommandDialog(true);
-        } else if (data.status === 'installed') {
-          setJustInstalled(true);
-          toast.success(`${item.name} installed successfully`);
-        }
-      } else {
-        // Assume success if no specific status
-        setJustInstalled(true);
-        toast.success(`${item.name} installed successfully`);
-      }
-    } catch (error) {
-      console.error('Installation error:', error);
-
-      // Extract error details from APIError
-      let errorMessage = 'Unknown error occurred';
-      let errorDetails = '';
-
-      if (error && typeof error === 'object' && 'data' in error) {
-        // Check if it's actually a command response
-        const data = error.data;
-        if (typeof data === 'object' && data !== null) {
-          const errorData = data as Record<string, unknown>;
-
-          // Check if this is actually a command response, not an error
-          if (errorData.status === 'command') {
-            setInstallCommand({
-              helmCommand: errorData.helmCommand as string,
-              arkCommand: errorData.arkCommand as string,
-              name: (errorData.name as string) || item.name,
-            });
-            setShowCommandDialog(true);
-            setIsInstalling(false);
-            return;
-          }
-
-          errorMessage =
-            (errorData.error as string) ||
-            ('message' in error && typeof error.message === 'string'
-              ? error.message
-              : errorMessage);
-          errorDetails =
-            (errorData.details as string) ||
-            (errorData.instructions as string) ||
-            '';
-        }
-      } else if (error instanceof Error) {
-        errorMessage = error.message;
-      }
-
+  const handleInstall = () => {
+    const result = item.catalog
+      ? buildInstallCommand(item.id, item.catalog)
+      : { error: MISSING_INSTALL_CONFIGURATION };
+    if (result.error !== undefined) {
       toast.error(`Failed to install ${item.name}`, {
-        description: errorDetails || errorMessage,
+        description: result.error,
         duration: 8000,
       });
-    } finally {
-      setIsInstalling(false);
+      return;
     }
+    setInstallCommand(result.command);
+    setShowCommandDialog(true);
   };
 
-  const isInstalled = justInstalled || item.status === 'installed';
+  const isInstalled = item.status === 'installed';
   const { label: typeLabel, icon: TypeIcon } = typeBadge(item);
   const hiddenTagCount = item.tags.length - VISIBLE_TAGS;
 
@@ -258,22 +198,17 @@ export function MarketplaceItemCard({
                 variant="outline"
                 size="sm"
                 onClick={handleInstall}
-                disabled={isInstalling || isInstalled}>
-                {isInstalled && (
+                disabled={isInstalled}>
+                {isInstalled ? (
                   <>
                     Installed
                     <IconShell size="sm" variant="secondary">
                       <Check />
                     </IconShell>
                   </>
+                ) : (
+                  'Get'
                 )}
-                {isInstalling && !isInstalled && (
-                  <>
-                    <Spinner className="mr-1 h-3 w-3" />
-                    Loading...
-                  </>
-                )}
-                {!isInstalling && !isInstalled && 'Get'}
               </Button>
             )}
           </div>
