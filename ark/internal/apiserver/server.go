@@ -200,10 +200,10 @@ func cachesReady(checks []readyChecker) error {
 	return nil
 }
 
-func (s *Server) newCaches(resources []ResourceDef) (map[string]*cacheradapter.CachedStore, error) {
+func (s *Server) newCaches(backend storage.Backend, resources []ResourceDef) (map[string]*cacheradapter.CachedStore, error) {
 	out := make(map[string]*cacheradapter.CachedStore, len(resources))
 	for _, res := range resources {
-		adapter := cacheradapter.New(s.backend, res.Kind, !res.ClusterScoped, res.NewFunc, res.NewListFunc)
+		adapter := cacheradapter.New(backend, res.Kind, !res.ClusterScoped, res.NewFunc, res.NewListFunc)
 		codec := Codecs.LegacyCodec(schema.GroupVersion{Group: arkv1alpha1.GroupVersion.Group, Version: res.Version})
 		store, err := cacheradapter.NewCachedStore(adapter, res.Resource, codec, watchCacheEventsWindow)
 		if err != nil {
@@ -409,10 +409,10 @@ func (s *Server) installAPIGroups(server *genericapiserver.GenericAPIServer, con
 	var alphaCaches, prealphaCaches map[string]*cacheradapter.CachedStore
 	if s.config.WatchCache {
 		var err error
-		if alphaCaches, err = s.newCaches(V1Alpha1Resources); err != nil {
+		if alphaCaches, err = s.newCaches(s.backend, V1Alpha1Resources); err != nil {
 			return err
 		}
-		if prealphaCaches, err = s.newCaches(V1PreAlpha1Resources); err != nil {
+		if prealphaCaches, err = s.newCaches(s.backend, V1PreAlpha1Resources); err != nil {
 			return err
 		}
 		s.markCachesBuilt()

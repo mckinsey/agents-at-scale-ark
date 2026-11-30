@@ -9,6 +9,11 @@ import (
 	"net/http/httptest"
 	"testing"
 	"time"
+
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/watch"
+
+	"mckinsey.com/ark/internal/storage"
 )
 
 func TestServerReadyz_NotInitialized(t *testing.T) {
@@ -149,4 +154,56 @@ func TestStorageReady(t *testing.T) {
 			t.Fatal("expected error when backend is not ready")
 		}
 	})
+}
+
+type unreachableBackend struct {
+	storage.Backend
+}
+
+func (unreachableBackend) List(context.Context, string, string, storage.ListOptions) ([]runtime.Object, string, int64, error) {
+	return nil, "", 0, errors.New("backend unreachable")
+}
+
+func (unreachableBackend) Watch(context.Context, string, string, storage.WatchOptions) (watch.Interface, error) {
+	return nil, errors.New("backend unreachable")
+}
+
+func TestNewCaches_BuildsOneStorePerResourceAndStops(t *testing.T) {
+	t.Parallel()
+
+	s := New(Config{WatchCache: true})
+	caches, err := s.newCaches(unreachableBackend{}, V1Alpha1Resources)
+	if err != nil {
+		t.Fatalf("newCaches: %v", err)
+	}
+	t.Cleanup(s.stopCaches)
+	if len(caches) != len(V1Alpha1Resources) {
+		t.Fatalf("expected %d caches, got %d", len(V1Alpha1Resources), len(caches))
+	}
+	for _, res := range V1Alpha1Resources {
+		if caches[res.Resource] == nil {
+			t.Fatalf("missing cache for %s", res.Resource)
+		}
+	}
+
+	s.markCachesBuilt()
+	if err := s.cachesReadiness(); err == nil {
+		t.Fatal("caches that cannot reach the backend must not be ready")
+	}
+}
+
+func TestResourceStorageWithCaches_AttachesCache(t *testing.T) {
+	t.Parallel()
+
+	s := New(Config{WatchCache: true})
+	caches, err := s.newCaches(unreachableBackend{}, V1PreAlpha1Resources)
+	if err != nil {
+		t.Fatalf("newCaches: %v", err)
+	}
+	t.Cleanup(s.stopCaches)
+
+	out := resourceStorageWithCaches(unreachableBackend{}, NewRegistryTypeConverter(), V1PreAlpha1Resources, nil, nil, caches)
+	if len(out) != 2*len(V1PreAlpha1Resources) {
+		t.Fatalf("expected %d storages, got %d", 2*len(V1PreAlpha1Resources), len(out))
+	}
 }

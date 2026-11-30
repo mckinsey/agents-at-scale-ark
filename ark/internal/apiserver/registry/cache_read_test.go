@@ -4,6 +4,7 @@ package registry
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"testing"
 
@@ -26,6 +27,8 @@ type fakeReadCache struct {
 	listItems []runtime.Object
 	listRV    string
 	watcher   watch.Interface
+	listErr   error
+	watchErr  error
 
 	calls     []string
 	getKey    string
@@ -49,6 +52,9 @@ func (f *fakeReadCache) Get(_ context.Context, key string, opts k8sstorage.GetOp
 func (f *fakeReadCache) GetList(_ context.Context, key string, opts k8sstorage.ListOptions, out runtime.Object) error {
 	f.calls = append(f.calls, "list")
 	f.listKey, f.listOpts = key, opts
+	if f.listErr != nil {
+		return f.listErr
+	}
 	if err := meta.SetList(out, f.listItems); err != nil {
 		return err
 	}
@@ -59,6 +65,9 @@ func (f *fakeReadCache) GetList(_ context.Context, key string, opts k8sstorage.L
 func (f *fakeReadCache) Watch(_ context.Context, key string, opts k8sstorage.ListOptions) (watch.Interface, error) {
 	f.calls = append(f.calls, "watch")
 	f.watchKey, f.watchOpts = key, opts
+	if f.watchErr != nil {
+		return nil, f.watchErr
+	}
 	return f.watcher, nil
 }
 
@@ -255,5 +264,66 @@ func TestGenericStorage_NoCacheKeepsBackendPath(t *testing.T) {
 	got, err := gs.Get(contextWithNamespace(testNS()), testAgentName, &metav1.GetOptions{})
 	if err != nil || got.(*arkv1alpha1.Agent).Name != testAgentName {
 		t.Fatalf("expected the backend object, got %v, %v", got, err)
+	}
+}
+
+func TestGenericStorage_CacheErrorsAreMapped(t *testing.T) {
+	t.Parallel()
+	status := apierrors.NewTooManyRequests("not ready", 1)
+	cache := &fakeReadCache{getErr: errors.New("boom"), listErr: status, watchErr: errors.New("boom")}
+	gs, _ := cachedTestStorage(cache)
+	ctx := contextWithNamespace(testNS())
+
+	if _, err := gs.Get(ctx, testAgentName, &metav1.GetOptions{}); !apierrors.IsInternalError(err) {
+		t.Fatalf("Get: expected InternalError, got %v", err)
+	}
+	if _, err := gs.List(ctx, &metainternalversion.ListOptions{}); !apierrors.IsTooManyRequests(err) {
+		t.Fatalf("List: expected the API status to pass through, got %v", err)
+	}
+	if _, err := gs.Watch(ctx, &metainternalversion.ListOptions{}); !apierrors.IsInternalError(err) {
+		t.Fatalf("Watch: expected InternalError, got %v", err)
+	}
+}
+
+func TestGenericStorage_NilOptionsUseTheCache(t *testing.T) {
+	t.Parallel()
+	w := watch.NewFake()
+	cache := &fakeReadCache{getObj: &arkv1alpha1.Agent{}, listRV: "1", watcher: w}
+	gs, _ := cachedTestStorage(cache)
+	ctx := contextWithNamespace(testNS())
+
+	if _, err := gs.Get(ctx, testAgentName, nil); err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if _, err := gs.List(ctx, nil); err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	if _, err := gs.Watch(ctx, nil); err != nil {
+		t.Fatalf("Watch: %v", err)
+	}
+	if len(cache.calls) != 3 {
+		t.Fatalf("expected 3 cache calls, got %v", cache.calls)
+	}
+}
+
+func TestGenericStorage_FieldSelectorOnNameUsesCache(t *testing.T) {
+	t.Parallel()
+	cache := &fakeReadCache{listRV: "1"}
+	gs, _ := cachedTestStorage(cache)
+
+	fs, _ := fields.ParseSelector("metadata.name=" + testAgentName)
+	if _, err := gs.List(contextWithNamespace(testNS()), &metainternalversion.ListOptions{FieldSelector: fs}); err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	if cache.listOpts.Predicate.Field.String() != "metadata.name="+testAgentName {
+		t.Fatalf("expected the field selector to reach the cache, got %q", cache.listOpts.Predicate.Field.String())
+	}
+}
+
+func TestGenericStorage_CacheKeyClusterScoped(t *testing.T) {
+	t.Parallel()
+	gs, _ := newTestStorage()
+	if got := gs.cacheKey("", ""); got != "/"+gs.config.Resource {
+		t.Fatalf("unexpected key %q", got)
 	}
 }
