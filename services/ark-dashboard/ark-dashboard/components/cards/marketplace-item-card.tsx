@@ -23,6 +23,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { IconShell } from '@/components/ui/icon-shell';
+import { StatusIndicator } from '@/components/ui/status-indicator';
 import {
   Tooltip,
   TooltipContent,
@@ -39,8 +40,19 @@ import {
   MISSING_INSTALL_CONFIGURATION,
   buildInstallCommand,
 } from '@/lib/services/marketplace-commands';
-import type { MarketplaceInstallCapability } from '@/lib/services/marketplace-installs';
-import { useMarketplaceInstallCapability } from '@/lib/services/marketplace-installs-hooks';
+import {
+  findInstallRecord,
+  isInstalledState,
+  resolveInstallState,
+} from '@/lib/services/marketplace-install-state';
+import type {
+  MarketplaceInstallCapability,
+  MarketplaceInstallRecordState,
+} from '@/lib/services/marketplace-installs';
+import {
+  useMarketplaceInstallCapability,
+  useMarketplaceInstallRecords,
+} from '@/lib/services/marketplace-installs-hooks';
 import { cn } from '@/lib/utils';
 import { useNamespace } from '@/providers/NamespaceProvider';
 
@@ -54,6 +66,70 @@ interface MarketplaceItemCardProps {
 interface TypeBadge {
   readonly label: string;
   readonly icon?: ComponentType<SVGProps<SVGSVGElement>>;
+}
+
+interface InstallStatusConfig {
+  readonly label: string;
+  readonly dotClass: string;
+  readonly tooltip: string;
+  readonly opensDialog: boolean;
+}
+
+const INSTALL_STATUS: Readonly<
+  Partial<Record<MarketplaceInstallRecordState, InstallStatusConfig>>
+> = {
+  installing: {
+    label: 'Installing…',
+    dotClass: 'bg-status-information',
+    tooltip: 'This install is running. It continues if you navigate away.',
+    opensDialog: true,
+  },
+  failed: {
+    label: 'Failed to install',
+    dotClass: 'bg-status-error',
+    tooltip: 'The install failed. Contact the platform team.',
+    opensDialog: true,
+  },
+  'timed-out': {
+    label: 'Timed out',
+    dotClass: 'bg-status-error',
+    tooltip: 'The install did not finish in time. Contact the platform team.',
+    opensDialog: true,
+  },
+  'platform-managed': {
+    label: 'Platform managed',
+    dotClass: 'bg-fg-tertiary',
+    tooltip:
+      'The platform team manages this release. Contact them to change it.',
+    opensDialog: false,
+  },
+};
+
+function InstallStatus({
+  config,
+  onOpen,
+}: Readonly<{ config: InstallStatusConfig; onOpen: () => void }>) {
+  const indicator = (
+    <StatusIndicator label={config.label} dotClass={config.dotClass} />
+  );
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        {config.opensDialog ? (
+          <Button variant="ghost" size="sm" onClick={onOpen}>
+            {indicator}
+          </Button>
+        ) : (
+          <span tabIndex={0} className="cursor-default">
+            {indicator}
+          </span>
+        )}
+      </TooltipTrigger>
+      <TooltipContent side="top" className="max-w-[320px] text-pretty">
+        {config.tooltip}
+      </TooltipContent>
+    </Tooltip>
+  );
 }
 
 interface CapabilityState {
@@ -111,6 +187,16 @@ export function MarketplaceItemCard({
     capability.data?.enabled === true &&
     item.catalog?.installable === true;
   const checkingCapability = installFlagEnabled && capability.isLoading;
+  const installRecords = useMarketplaceInstallRecords();
+  const installState = installRecords
+    ? resolveInstallState(item, installRecords)
+    : undefined;
+  const ownRecord = findInstallRecord(item, installRecords);
+  const otherInstall = installRecords?.find(
+    record => record.state === 'installing' && record !== ownRecord,
+  );
+  const installStatus =
+    canInstall && installState ? INSTALL_STATUS[installState] : undefined;
 
   const handleInstall = () => {
     const result = item.catalog
@@ -127,7 +213,9 @@ export function MarketplaceItemCard({
     setShowCommandDialog(true);
   };
 
-  const isInstalled = item.status === 'installed';
+  const isInstalled = installState
+    ? isInstalledState(installState)
+    : item.status === 'installed';
   const { label: typeLabel, icon: TypeIcon } = typeBadge(item);
   const hiddenTagCount = item.tags.length - VISIBLE_TAGS;
 
@@ -240,16 +328,37 @@ export function MarketplaceItemCard({
                   <OpenInNew />
                 </IconShell>
               </Button>
+            ) : installStatus ? (
+              <InstallStatus
+                config={installStatus}
+                onOpen={() => setShowInstallDialog(true)}
+              />
             ) : canInstall && !isInstalled ? (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setShowInstallDialog(true)}>
-                <IconShell size="sm" variant="secondary">
-                  <SaveAlt />
-                </IconShell>
-                Install
-              </Button>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <span
+                    tabIndex={otherInstall ? 0 : -1}
+                    className="inline-flex">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={Boolean(otherInstall)}
+                      onClick={() => setShowInstallDialog(true)}>
+                      <IconShell size="sm" variant="secondary">
+                        <SaveAlt />
+                      </IconShell>
+                      Install
+                    </Button>
+                  </span>
+                </TooltipTrigger>
+                {otherInstall && (
+                  <TooltipContent
+                    side="top"
+                    className="max-w-[320px] text-pretty">
+                    {`Installing ${otherInstall.itemName ?? otherInstall.release}. One install runs at a time in a namespace.`}
+                  </TooltipContent>
+                )}
+              </Tooltip>
             ) : (
               <Button
                 variant="outline"
