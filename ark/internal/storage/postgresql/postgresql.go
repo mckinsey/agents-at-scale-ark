@@ -1409,7 +1409,7 @@ func (w *postgresWatcher) forwardRow(row *changeRow) bool {
 	if w.markSeen(row.uid, row.rv) {
 		return true
 	}
-	eventType := w.resumeEventType(row.rv, row.deleted, uidNew)
+	eventType := w.resumeEventType(row.rv, row.deleted, uidNew, row.createdAt)
 	w.advanceRV(row.rv)
 	select {
 	case w.outCh <- watch.Event{Type: eventType, Object: row.obj.DeepCopyObject()}:
@@ -1511,13 +1511,13 @@ func (w *postgresWatcher) hasSeenUID(uid string) bool {
 // resyncs state it already holds instead of seeing phantom creations; a genuinely
 // missed row here is still delivered (an informer applies Modified as an add), so
 // nothing is lost. startRV is 0 when replaying all state. See #3246.
-func (w *postgresWatcher) resumeEventType(rv int64, deleted, uidNew bool) watch.EventType {
+func (w *postgresWatcher) resumeEventType(rv int64, deleted, uidNew bool, createdAt time.Time) watch.EventType {
 	switch {
 	case deleted:
 		return watch.Deleted
 	case rv <= w.startRV:
 		return watch.Modified
-	case uidNew:
+	case uidNew && (!w.resumeAtKnown || !createdAt.Before(w.resumeAt)):
 		return watch.Added
 	default:
 		return watch.Modified
@@ -1608,7 +1608,7 @@ func (w *postgresWatcher) emitRow(rv, generation int64, ns, name, uid string, sp
 	if err != nil {
 		return true
 	}
-	eventType := w.resumeEventType(rv, deletedAt.Valid, uidNew)
+	eventType := w.resumeEventType(rv, deletedAt.Valid, uidNew, createdAt)
 	w.advanceRV(rv)
 	select {
 	case w.outCh <- watch.Event{Type: eventType, Object: obj}:

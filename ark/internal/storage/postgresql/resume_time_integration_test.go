@@ -73,41 +73,34 @@ func TestResumeTime_Integration(t *testing.T) {
 		}
 	})
 
-	t.Run("falls back to the nearest lower row when startRV was overwritten", func(t *testing.T) {
+	t.Run("uses the nearest higher row when startRV was overwritten", func(t *testing.T) {
 		backend := newBackend(t, testConfig(t))
 		ctx := context.Background()
 		cleanup(backend)
 		t.Cleanup(func() { cleanup(backend) })
 
-		if err := backend.Create(ctx, testKind, testNS, "lower", mkObj("lower", "uid-lower")); err != nil {
-			t.Fatalf("create lower: %v", err)
-		}
-		marker := time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC)
-		if _, err := backend.db.ExecContext(ctx,
-			"UPDATE resources SET updated_at = $1 WHERE kind = $2 AND namespace = $3 AND name = $4",
-			marker, testKind, testNS, "lower"); err != nil {
-			t.Fatalf("set marker: %v", err)
-		}
 		if err := backend.Create(ctx, testKind, testNS, "overwritten", mkObj("overwritten", "uid-overwritten")); err != nil {
 			t.Fatalf("create overwritten: %v", err)
 		}
 		oldRV, _ := rowState(t, backend, "overwritten")
+		time.Sleep(20 * time.Millisecond)
 		if _, err := backend.db.ExecContext(ctx,
 			"UPDATE resources SET resource_version = nextval('resources_resource_version_seq'), updated_at = NOW() WHERE kind = $1 AND namespace = $2 AND name = $3",
 			testKind, testNS, "overwritten"); err != nil {
 			t.Fatalf("overwrite row: %v", err)
 		}
+		_, bumpedAt := rowState(t, backend, "overwritten")
 
 		got, ok := backend.resumeTime(ctx, oldRV)
 		if !ok {
 			t.Fatalf("resumeTime(%d) ok = false, want true", oldRV)
 		}
-		if !got.Equal(marker) {
-			t.Errorf("resumeTime(%d) = %v, want the lower row's %v", oldRV, got, marker)
+		if !got.Equal(bumpedAt) {
+			t.Errorf("resumeTime(%d) = %v, want the next higher row's %v", oldRV, got, bumpedAt)
 		}
 	})
 
-	t.Run("returns false when no row exists at or below startRV", func(t *testing.T) {
+	t.Run("returns false when no row exists at or above startRV", func(t *testing.T) {
 		backend := newBackend(t, freshDatabaseConfig(t))
 
 		if got, ok := backend.resumeTime(context.Background(), 5); ok {
