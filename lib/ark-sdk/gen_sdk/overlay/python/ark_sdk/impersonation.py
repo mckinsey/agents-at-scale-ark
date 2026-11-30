@@ -13,12 +13,15 @@ class ImpersonationConfig:
 
 
 def encode_impersonation_header_value(value: str) -> str:
-    """Encode an impersonation header value so non-Latin-1 identities survive.
+    """Encode an impersonation header value for the sync Kubernetes client.
 
-    HTTP header values are serialized as Latin-1 by the Kubernetes client stack,
-    which raises UnicodeEncodeError for characters outside Latin-1 (Greek,
-    Cyrillic, CJK, zero-width space, ...). Re-encoding the UTF-8 bytes as Latin-1
-    puts the raw UTF-8 on the wire, which the Kubernetes API server reads back as
-    the original identity. ASCII values are unchanged.
+    The sync client (``kubernetes``) serializes header values as Latin-1, which
+    raises UnicodeEncodeError for characters outside Latin-1 (Greek, Cyrillic,
+    CJK, zero-width space, ...). Re-encoding the UTF-8 bytes as Latin-1 puts the
+    raw UTF-8 on the wire, which the Kubernetes API server reads back as the
+    original identity. ASCII values are unchanged.
+
+    Do not apply this to the async client (``kubernetes_asyncio``): it already
+    serializes header values as UTF-8, so this would double-encode them.
     """
     return value.encode("utf-8").decode("latin-1")

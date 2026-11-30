@@ -14,13 +14,25 @@ NON_LATIN1_IDENTITIES = [
 ]
 
 
-def _server_sees(header_value: str) -> str:
-    """Round-trip a built header value the way the client stack and API server do.
+def _sync_server_sees(header_value: str) -> str:
+    """Round-trip a built header value the way the sync client and API server do.
 
-    The client stack serializes header values as Latin-1 onto the wire; the
-    Kubernetes API server reads those bytes back as UTF-8.
+    The sync client (``kubernetes``) serializes header values as Latin-1 onto
+    the wire; the Kubernetes API server reads those bytes back as UTF-8. The
+    ``_build_headers`` path feeds this client, so its values are pre-encoded.
     """
     return header_value.encode("latin-1").decode("utf-8")
+
+
+def _async_server_sees(header_value: str) -> str:
+    """Round-trip a built header value the way the async client and API server do.
+
+    The async client (``kubernetes_asyncio`` / aiohttp) serializes header values
+    as UTF-8; the API server reads them back as UTF-8. The value therefore
+    reaches the server unchanged, so ``apply_impersonation_headers`` must not
+    pre-encode it.
+    """
+    return header_value.encode("utf-8").decode("utf-8")
 
 
 class TestImpersonationConfig(unittest.TestCase):
@@ -70,14 +82,14 @@ class TestBuildHeaders(unittest.TestCase):
         for username in NON_LATIN1_IDENTITIES:
             with self.subTest(username=username):
                 headers = _build_headers(ImpersonationConfig(username=username))
-                self.assertEqual(_server_sees(headers["Impersonate-User"]), username)
+                self.assertEqual(_sync_server_sees(headers["Impersonate-User"]), username)
 
     def test_non_latin1_groups_encode_without_error(self):
         headers = _build_headers(
             ImpersonationConfig(username="jane@acme.com", groups=NON_LATIN1_IDENTITIES)
         )
         self.assertEqual(
-            [_server_sees(group) for group in headers["Impersonate-Group"]],
+            [_sync_server_sees(group) for group in headers["Impersonate-Group"]],
             NON_LATIN1_IDENTITIES,
         )
 
@@ -102,7 +114,11 @@ class TestApplyImpersonationHeaders(unittest.TestCase):
             with self.subTest(username=username), self.assertRaises(ValueError):
                 apply_impersonation_headers(MagicMock(), ImpersonationConfig(username=username))
 
-    def test_non_latin1_identity_encoded_on_headers(self):
+    def test_non_latin1_identity_passed_through_for_async_client(self):
+        # apply_impersonation_headers feeds the async client, which serializes
+        # headers as UTF-8. The value must be passed through unencoded so the
+        # API server reads back the original identity; pre-encoding would
+        # double-encode it on the wire.
         from ark_sdk.k8s import apply_impersonation_headers
 
         for username in NON_LATIN1_IDENTITIES:
@@ -121,8 +137,10 @@ class TestApplyImpersonationHeaders(unittest.TestCase):
                     for call in api.set_default_header.call_args_list
                     if call.args[0] == "Impersonate-Group"
                 )
-                self.assertEqual(_server_sees(user_value), username)
-                self.assertEqual([_server_sees(g) for g in group_value], [username])
+                self.assertEqual(user_value, username)
+                self.assertEqual(group_value, [username])
+                self.assertEqual(_async_server_sees(user_value), username)
+                self.assertEqual([_async_server_sees(g) for g in group_value], [username])
 
 
 class TestGetClientImpersonation(unittest.TestCase):
