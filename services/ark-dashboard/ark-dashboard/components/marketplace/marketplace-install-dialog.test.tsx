@@ -105,17 +105,19 @@ function renderDialog(records: MarketplaceInstallRecord[] = [], open = true) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
-  return render(
+  const tree = (isOpen: boolean) => (
     <Provider store={store}>
       <QueryClientProvider client={queryClient}>
         <MarketplaceInstallDialog
           item={item}
-          open={open}
+          open={isOpen}
           onOpenChange={vi.fn()}
         />
       </QueryClientProvider>
-    </Provider>,
+    </Provider>
   );
+  const view = render(tree(open));
+  return { ...view, setOpen: (isOpen: boolean) => view.rerender(tree(isOpen)) };
 }
 
 describe('MarketplaceInstallDialog preview', () => {
@@ -341,6 +343,364 @@ describe('MarketplaceInstallDialog preview', () => {
     await waitFor(() => expect(service.list).toHaveBeenCalled());
     expect(
       await screen.findByText(/^Installing fixture-slow\. One install runs/),
+    ).toBeInTheDocument();
+  });
+});
+
+describe('MarketplaceInstallDialog install', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  function installing(
+    overrides: Partial<MarketplaceInstallRecord> = {},
+  ): MarketplaceInstallRecord {
+    return {
+      release: 'fixture-ok',
+      itemName: 'fixture-ok',
+      source: 'fixtures',
+      state: 'installing',
+      stage: 'resolve',
+      events: [],
+      ...overrides,
+    };
+  }
+
+  async function clickInstall() {
+    const user = userEvent.setup();
+    const button = await screen.findByRole('button', { name: /^install$/i });
+    await waitFor(() => expect(button).toBeEnabled());
+    await user.click(button);
+  }
+
+  function rejectStart(status: number, code: string, message = code) {
+    service.start.mockRejectedValue(
+      new APIError(message, status, { detail: { code, message } }),
+    );
+  }
+
+  it('starts with the digest of the preview and follows the server', async () => {
+    service.preview.mockResolvedValue(preview());
+    service.start.mockResolvedValue(installing());
+    renderDialog();
+    service.list
+      .mockResolvedValueOnce([])
+      .mockResolvedValue([installing({ stage: 'apply' })]);
+
+    await clickInstall();
+
+    expect(service.start).toHaveBeenCalledWith(
+      'tenant-a',
+      'fixture-ok',
+      'fixtures',
+      DIGEST,
+    );
+    expect(
+      await screen.findByText(
+        'Installing. You can close this, it keeps running.',
+      ),
+    ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        screen.getByText('Creating resources').closest('li'),
+      ).toHaveAttribute('data-state', 'running'),
+    );
+  });
+
+  it('shows the current stage when opened during an install', async () => {
+    renderDialog([installing({ stage: 'apply' })]);
+    expect(
+      await screen.findByText(
+        'Installing. You can close this, it keeps running.',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText('Resolving chart').closest('li')).toHaveAttribute(
+      'data-state',
+      'done',
+    );
+    expect(service.preview).not.toHaveBeenCalled();
+  });
+
+  it('shows timed-out only when the server reports it', async () => {
+    renderDialog([installing({ state: 'timed-out', failedStage: 'ready' })]);
+    expect(
+      await screen.findByText(
+        'The install did not finish in time and was stopped. Contact the platform team.',
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it('names the stage that failed', async () => {
+    renderDialog([installing({ state: 'failed', failedStage: 'apply' })]);
+    expect(
+      await screen.findByText(
+        'The install failed while creating resources. Contact the platform team.',
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it.each([
+    [
+      'preview-expired',
+      'The preview expired. Review it again before installing.',
+    ],
+    [
+      'conflicts-changed',
+      'Something in the namespace changed since the preview. Review it again before installing.',
+    ],
+  ])('previews again after %s', async (code, message) => {
+    service.preview.mockResolvedValue(preview());
+    rejectStart(409, code);
+    renderDialog();
+
+    await clickInstall();
+
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    await waitFor(() => expect(service.preview).toHaveBeenCalledTimes(2));
+  });
+
+  it('waits for the server after busy instead of posting again', async () => {
+    service.preview.mockResolvedValue(preview());
+    rejectStart(503, 'busy');
+    renderDialog();
+
+    await clickInstall();
+
+    expect(
+      await screen.findByText(
+        'The install is taking a while to start. Its progress will show here.',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^install$/i })).toBeDisabled();
+    expect(service.start).toHaveBeenCalledTimes(1);
+  });
+
+  it('names the install that holds the namespace', async () => {
+    service.preview.mockResolvedValue(preview());
+    rejectStart(
+      409,
+      'another-install-active',
+      'fixture-slow is being installed in tenant-a',
+    );
+    renderDialog();
+
+    await clickInstall();
+
+    expect(
+      await screen.findByText('fixture-slow is being installed in tenant-a'),
+    ).toBeInTheDocument();
+  });
+
+  it('shows the server message for other errors', async () => {
+    service.preview.mockResolvedValue(preview());
+    rejectStart(502, 'cluster-error', 'Kubernetes API answered 500');
+    renderDialog();
+
+    await clickInstall();
+
+    expect(
+      await screen.findByText(
+        'The install did not start: Kubernetes API answered 500. Contact the platform team.',
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it('cannot start a blocked preview or while another item installs', async () => {
+    service.preview.mockResolvedValue(preview({ blocked: true }));
+    renderDialog();
+    await screen.findByText('This install cannot proceed as it is.');
+    expect(screen.getByRole('button', { name: /^install$/i })).toBeDisabled();
+  });
+
+  it('cannot start while another item installs', async () => {
+    service.preview.mockResolvedValue(preview());
+    renderDialog([
+      installing({ release: 'fixture-slow', itemName: 'fixture-slow' }),
+    ]);
+    await screen.findByText(/^Installing fixture-slow\. One install runs/);
+    expect(screen.getByRole('button', { name: /^install$/i })).toBeDisabled();
+  });
+
+  it('treats another item with the same release as another install', async () => {
+    service.preview.mockResolvedValue(preview());
+    renderDialog([installing({ source: 'internal', itemName: 'fork' })]);
+    await screen.findByText(/^Installing fork\. One install runs/);
+    expect(screen.getByRole('button', { name: /^install$/i })).toBeDisabled();
+  });
+
+  it('does not take a failure at the ready stage for a time-out', async () => {
+    renderDialog([installing({ state: 'failed', failedStage: 'ready' })]);
+    expect(
+      await screen.findByText(
+        'The install failed while waiting for resources to become ready. Contact the platform team.',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/did not finish in time/)).toBeNull();
+  });
+
+  it('shows no error when the server says the item is already installed', async () => {
+    service.preview.mockResolvedValue(preview());
+    rejectStart(409, 'already-installed');
+    renderDialog();
+
+    await clickInstall();
+
+    await waitFor(() => expect(service.start).toHaveBeenCalled());
+    expect(screen.queryByText(/did not start/)).toBeNull();
+  });
+
+  it('follows the 202 record when the list still says installable', async () => {
+    service.preview.mockResolvedValue(preview());
+    service.start.mockResolvedValue(installing());
+    renderDialog([installing({ state: 'installable', stage: null })]);
+
+    await clickInstall();
+
+    expect(
+      await screen.findByText(
+        'Installing. You can close this, it keeps running.',
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it('treats a start without an answer like busy', async () => {
+    service.preview.mockResolvedValue(preview());
+    service.start.mockRejectedValue(new APIError('Gateway Timeout', 504, ''));
+    renderDialog();
+
+    await clickInstall();
+
+    expect(
+      await screen.findByText(
+        'The install is taking a while to start. Its progress will show here.',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^install$/i })).toBeDisabled();
+  });
+
+  it('reads the list again after busy until the install shows up', async () => {
+    service.preview.mockResolvedValue(preview());
+    rejectStart(503, 'busy');
+    renderDialog();
+
+    await clickInstall();
+    await screen.findByText(/taking a while to start/);
+    const calls = service.list.mock.calls.length;
+    service.list.mockResolvedValue([installing({ stage: 'apply' })]);
+
+    expect(
+      await screen.findByText(
+        'Installing. You can close this, it keeps running.',
+        {},
+        { timeout: 5000 },
+      ),
+    ).toBeInTheDocument();
+    expect(service.list.mock.calls.length).toBeGreaterThan(calls);
+    expect(screen.queryByText(/taking a while to start/)).toBeNull();
+  });
+
+  it('lets the user try again when busy left no install behind', async () => {
+    service.preview.mockResolvedValue(preview());
+    rejectStart(503, 'busy');
+    renderDialog();
+
+    await clickInstall();
+    await screen.findByText(/taking a while to start/);
+    expect(screen.getByRole('button', { name: /^install$/i })).toBeDisabled();
+
+    expect(
+      await screen.findByText(
+        /The install has not started yet/,
+        {},
+        { timeout: 10000 },
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/taking a while to start/)).toBeNull();
+    expect(screen.getByRole('button', { name: /^install$/i })).toBeEnabled();
+  }, 15000);
+
+  it('clears the other-install notice once that install ends', async () => {
+    service.preview.mockResolvedValue(preview());
+    rejectStart(
+      409,
+      'another-install-active',
+      'fixture-slow is being installed in tenant-a',
+    );
+    renderDialog();
+    service.list
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([
+        installing({ release: 'fixture-slow', itemName: 'fixture-slow' }),
+      ])
+      .mockResolvedValue([
+        installing({
+          release: 'fixture-slow',
+          itemName: 'fixture-slow',
+          state: 'installed',
+        }),
+      ]);
+
+    await clickInstall();
+
+    await waitFor(
+      () =>
+        expect(
+          screen.getByRole('button', { name: /^install$/i }),
+        ).toBeEnabled(),
+      { timeout: 8000 },
+    );
+    expect(
+      screen.queryByText('fixture-slow is being installed in tenant-a'),
+    ).toBeNull();
+  }, 12000);
+
+  it('starts fresh when reopened after busy', async () => {
+    service.preview.mockResolvedValue(preview());
+    rejectStart(503, 'busy');
+    const { setOpen } = renderDialog();
+
+    await clickInstall();
+    await screen.findByText(/taking a while to start/);
+
+    setOpen(false);
+    setOpen(true);
+
+    const button = await screen.findByRole('button', { name: /^install$/i });
+    await waitFor(() => expect(button).toBeEnabled());
+    expect(screen.queryByText(/taking a while to start/)).toBeNull();
+  });
+
+  it('previews even when the install state cannot be read', async () => {
+    service.preview.mockResolvedValue(preview());
+    service.getCapability.mockResolvedValue({ enabled: true });
+    renderDialog();
+    service.list.mockRejectedValue(
+      new APIError('Forbidden', 403, {
+        detail: { code: 'not-permitted', message: 'cannot list jobs' },
+      }),
+    );
+
+    expect(
+      await screen.findByText(
+        'Could not read the install state of this namespace: cannot list jobs',
+      ),
+    ).toBeInTheDocument();
+    expect(await screen.findByText('fixture-ok-config')).toBeInTheDocument();
+  });
+
+  it('drops the final period of server messages', async () => {
+    service.preview.mockResolvedValue(preview());
+    rejectStart(
+      409,
+      'foreign-job',
+      'Job marketplace-install-fixture-ok is not ours.',
+    );
+    renderDialog();
+
+    await clickInstall();
+
+    expect(
+      await screen.findByText(
+        'The install did not start: Job marketplace-install-fixture-ok is not ours. Contact the platform team.',
+      ),
     ).toBeInTheDocument();
   });
 });
