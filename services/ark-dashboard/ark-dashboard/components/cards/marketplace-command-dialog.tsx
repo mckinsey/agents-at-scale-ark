@@ -54,12 +54,14 @@ export function MarketplaceCommandDialog({
   command,
   itemName,
   action,
+  reason,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   command: MarketplaceCommand;
   itemName: string;
   action: 'install' | 'uninstall';
+  reason?: string;
 }) {
   const verb = action === 'install' ? 'Install' : 'Uninstall';
   const commandCount = [command.arkCommand, command.helmCommand].filter(
@@ -90,6 +92,10 @@ export function MarketplaceCommandDialog({
           </DialogTitle>
           <DialogDescription>{intro}</DialogDescription>
         </DialogHeader>
+
+        {reason && (
+          <p className="text-fg-secondary paragraph-small-primary">{reason}</p>
+        )}
 
         <div className="flex flex-col gap-4">
           {command.arkCommand && (
