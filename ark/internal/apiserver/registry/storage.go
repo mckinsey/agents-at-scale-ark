@@ -312,14 +312,7 @@ func (s *GenericStorage) Update(ctx context.Context, name string, objInfo rest.U
 	existing, err := s.backend.Get(sctx, s.config.Kind, namespace, name)
 	if err != nil {
 		if forceAllowCreate {
-			obj, err := objInfo.UpdatedObject(ctx, nil)
-			if err != nil {
-				return nil, false, err
-			}
-			// This update is an upsert: propagate the dry-run strategy so a
-			// dry-run request does not persist via the create path.
-			created, err := s.Create(ctx, obj, createValidation, &metav1.CreateOptions{DryRun: dryRunStrategy})
-			return created, true, err
+			return s.createOnMissingUpdate(ctx, objInfo, createValidation, dryRunStrategy)
 		}
 		metrics.RecordStorageOperation("update", s.config.Kind, "not_found")
 		return nil, false, apierrors.NewNotFound(schema.GroupResource{Group: arkv1alpha1.GroupVersion.Group, Resource: s.config.Resource}, name)
@@ -331,28 +324,7 @@ func (s *GenericStorage) Update(ctx context.Context, name string, objInfo rest.U
 		return nil, false, fmt.Errorf("failed to get updated object: %w", err)
 	}
 
-	// Preserve resourceVersion from existing object if patch didn't include it.
-	// kubectl strategic merge patches may send resourceVersion: null, but PostgreSQL
-	// backend requires a non-zero resourceVersion for optimistic concurrency control.
-	existingAccessor, _ := meta.Accessor(existing)
-	updatedAccessor, _ := meta.Accessor(updated)
-	if updatedAccessor.GetResourceVersion() == "" && existingAccessor.GetResourceVersion() != "" {
-		updatedAccessor.SetResourceVersion(existingAccessor.GetResourceVersion())
-	}
-
-	// Carry over server-owned identity the client cannot change; a PUT body omitting these
-	// would blank them, and hand admission below an object with empty uid/creationTimestamp.
-	// Mirrors upstream rest.BeforeUpdate. The namespace is always taken from the stored
-	// object: for namespaced kinds it is the request namespace the object was fetched under,
-	// for cluster-scoped kinds it is empty, so a stray metadata.namespace in the body is
-	// normalized away on update just as Create clears it.
-	if updatedAccessor.GetUID() == "" {
-		updatedAccessor.SetUID(existingAccessor.GetUID())
-	}
-	if ts := updatedAccessor.GetCreationTimestamp(); ts.IsZero() {
-		updatedAccessor.SetCreationTimestamp(existingAccessor.GetCreationTimestamp())
-	}
-	updatedAccessor.SetNamespace(existingAccessor.GetNamespace())
+	updatedAccessor := carryOverServerManagedFields(existing, updated)
 
 	// `updated` is passed live, not copied: AdmissionStorage runs Ark's defaulting inside this
 	// callback, so copying would silently drop those defaults. Upstream can copy because its
@@ -391,6 +363,47 @@ func (s *GenericStorage) Update(ctx context.Context, name string, objInfo rest.U
 	return result, false, err
 }
 
+// createOnMissingUpdate handles an update to a missing object when forceAllowCreate
+// is set: the update becomes an upsert. The dry-run strategy is propagated so a
+// dry-run request does not persist via the create path.
+func (s *GenericStorage) createOnMissingUpdate(ctx context.Context, objInfo rest.UpdatedObjectInfo, createValidation rest.ValidateObjectFunc, dryRunStrategy []string) (runtime.Object, bool, error) {
+	obj, err := objInfo.UpdatedObject(ctx, nil)
+	if err != nil {
+		return nil, false, err
+	}
+	created, err := s.Create(ctx, obj, createValidation, &metav1.CreateOptions{DryRun: dryRunStrategy})
+	return created, true, err
+}
+
+// carryOverServerManagedFields copies server-owned metadata from the stored object
+// onto the updated one and returns the updated accessor.
+//
+// resourceVersion is preserved when the patch omitted it: kubectl strategic merge
+// patches may send resourceVersion: null, but the PostgreSQL backend requires a
+// non-zero resourceVersion for optimistic concurrency control.
+//
+// uid and creationTimestamp are carried over because a PUT body omitting them would
+// blank them and hand admission an object with empty identity. Mirrors upstream
+// rest.BeforeUpdate. The namespace is always taken from the stored object: for
+// namespaced kinds it is the request namespace the object was fetched under, for
+// cluster-scoped kinds it is empty, so a stray metadata.namespace in the body is
+// normalized away on update just as Create clears it.
+func carryOverServerManagedFields(existing, updated runtime.Object) metav1.Object {
+	existingAccessor, _ := meta.Accessor(existing)
+	updatedAccessor, _ := meta.Accessor(updated)
+	if updatedAccessor.GetResourceVersion() == "" && existingAccessor.GetResourceVersion() != "" {
+		updatedAccessor.SetResourceVersion(existingAccessor.GetResourceVersion())
+	}
+	if updatedAccessor.GetUID() == "" {
+		updatedAccessor.SetUID(existingAccessor.GetUID())
+	}
+	if ts := updatedAccessor.GetCreationTimestamp(); ts.IsZero() {
+		updatedAccessor.SetCreationTimestamp(existingAccessor.GetCreationTimestamp())
+	}
+	updatedAccessor.SetNamespace(existingAccessor.GetNamespace())
+	return updatedAccessor
+}
+
 func (s *GenericStorage) Delete(ctx context.Context, name string, deleteValidation rest.ValidateObjectFunc, options *metav1.DeleteOptions) (runtime.Object, bool, error) {
 	start := time.Now()
 	namespace := s.config.namespace(ctx)
@@ -415,35 +428,15 @@ func (s *GenericStorage) Delete(ctx context.Context, name string, deleteValidati
 		return nil, false, fmt.Errorf("failed to access object metadata: %w", err)
 	}
 
-	if options != nil && options.Preconditions != nil {
-		gr := schema.GroupResource{Group: arkv1alpha1.GroupVersion.Group, Resource: s.config.Resource}
-		pc := options.Preconditions
-		if pc.UID != nil && *pc.UID != accessor.GetUID() {
-			metrics.RecordStorageOperation("delete", s.config.Kind, "conflict")
-			return nil, false, apierrors.NewConflict(gr, name,
-				fmt.Errorf("the UID in the precondition (%v) does not match the UID in record (%v)", *pc.UID, accessor.GetUID()))
-		}
-		if pc.ResourceVersion != nil && *pc.ResourceVersion != accessor.GetResourceVersion() {
-			metrics.RecordStorageOperation("delete", s.config.Kind, "conflict")
-			return nil, false, apierrors.NewConflict(gr, name,
-				fmt.Errorf("the ResourceVersion in the precondition (%v) does not match the ResourceVersion in record (%v)", *pc.ResourceVersion, accessor.GetResourceVersion()))
-		}
+	if err := s.checkDeletePreconditions(options, accessor, name); err != nil {
+		return nil, false, err
 	}
 
 	if dryRun {
-		if len(accessor.GetFinalizers()) > 0 {
-			marked := existing.DeepCopyObject()
-			if markedAccessor, mErr := meta.Accessor(marked); mErr == nil {
-				now := metav1.NewTime(time.Now())
-				markedAccessor.SetDeletionTimestamp(&now)
-			}
-			metrics.RecordStorageOperation("delete", s.config.Kind, "dry_run")
-			metrics.RecordStorageLatency("delete", s.config.Kind, start)
-			return marked, false, nil
-		}
+		obj, deleted := s.dryRunDelete(existing, accessor)
 		metrics.RecordStorageOperation("delete", s.config.Kind, "dry_run")
 		metrics.RecordStorageLatency("delete", s.config.Kind, start)
-		return existing, true, nil
+		return obj, deleted, nil
 	}
 
 	// Graceful deletion: an object with finalizers is not removed yet. Mark it by
@@ -473,6 +466,42 @@ func (s *GenericStorage) Delete(ctx context.Context, name string, deleteValidati
 	metrics.RecordStorageOperation("delete", s.config.Kind, "success")
 	metrics.RecordStorageLatency("delete", s.config.Kind, start)
 	return existing, true, nil
+}
+
+// checkDeletePreconditions returns a conflict error when the request's UID or
+// resourceVersion preconditions do not match the stored object.
+func (s *GenericStorage) checkDeletePreconditions(options *metav1.DeleteOptions, accessor metav1.Object, name string) error {
+	if options == nil || options.Preconditions == nil {
+		return nil
+	}
+	gr := schema.GroupResource{Group: arkv1alpha1.GroupVersion.Group, Resource: s.config.Resource}
+	pc := options.Preconditions
+	if pc.UID != nil && *pc.UID != accessor.GetUID() {
+		metrics.RecordStorageOperation("delete", s.config.Kind, "conflict")
+		return apierrors.NewConflict(gr, name,
+			fmt.Errorf("the UID in the precondition (%v) does not match the UID in record (%v)", *pc.UID, accessor.GetUID()))
+	}
+	if pc.ResourceVersion != nil && *pc.ResourceVersion != accessor.GetResourceVersion() {
+		metrics.RecordStorageOperation("delete", s.config.Kind, "conflict")
+		return apierrors.NewConflict(gr, name,
+			fmt.Errorf("the ResourceVersion in the precondition (%v) does not match the ResourceVersion in record (%v)", *pc.ResourceVersion, accessor.GetResourceVersion()))
+	}
+	return nil
+}
+
+// dryRunDelete computes the result of a dry-run delete without touching the backend.
+// An object with finalizers is returned with deletionTimestamp set (deleted=false),
+// mirroring graceful deletion; otherwise the stored object is returned as removed.
+func (s *GenericStorage) dryRunDelete(existing runtime.Object, accessor metav1.Object) (runtime.Object, bool) {
+	if len(accessor.GetFinalizers()) == 0 {
+		return existing, true
+	}
+	marked := existing.DeepCopyObject()
+	if markedAccessor, mErr := meta.Accessor(marked); mErr == nil {
+		now := metav1.NewTime(time.Now())
+		markedAccessor.SetDeletionTimestamp(&now)
+	}
+	return marked, false
 }
 
 func (s *GenericStorage) readForDelete(sctx context.Context, namespace, name string, start time.Time) (runtime.Object, error) {
