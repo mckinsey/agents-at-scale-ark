@@ -122,13 +122,16 @@ type Config struct {
 	AuthMode        string
 	TLSCertFile     string
 	TLSKeyFile      string
+
+	PostgresMaxOpenConns int
 	// K8sClient reads Secrets and ConfigMaps for valueFrom parameter resolution. It is the
 	// uncached reader, so a Get hits the host apiserver directly instead of populating a
 	// cluster-wide informer. That keeps the apiserver ServiceAccount at get-only on those
 	// resources rather than needing list and watch across every namespace.
 	K8sClient client.Reader
 	// RestConfig points at the host kube-apiserver, where the policy objects live.
-	RestConfig *clientrest.Config
+	RestConfig        *clientrest.Config
+	WALLeaderElection bool
 	// AuditLogPath "-" writes JSON to stdout. AuditPolicyFile is mandatory when AuditEnabled.
 	AuditEnabled    bool
 	AuditPolicyFile string
@@ -151,6 +154,21 @@ type Config struct {
 	// either alone. A cluster that mandates Kyverno on Ark resources but does not use CEL policy
 	// needs strict webhooks with CEL off, which one shared flag cannot express.
 	ThirdPartyWebhooksRequired bool
+}
+
+func (c Config) postgresConfig() postgresql.Config {
+	return postgresql.Config{
+		Host:         c.PostgresHost,
+		Port:         c.PostgresPort,
+		Database:     c.PostgresDB,
+		User:         c.PostgresUser,
+		Password:     c.PostgresPass,
+		SSLMode:      c.PostgresSSL,
+		SSLRootCert:  c.PostgresSSLRoot,
+		SSLCert:      c.PostgresSSLCert,
+		SSLKey:       c.PostgresSSLKey,
+		MaxOpenConns: c.PostgresMaxOpenConns,
+	}
 }
 
 const readyzPingTimeout = 2 * time.Second
@@ -176,37 +194,6 @@ func New(cfg Config) *Server {
 	}
 }
 
-// walConsumer starts the backend's WAL consumer once this replica holds the
-// leader lease. The replication slot is single-consumer: without this gate,
-// extra replicas error-loop trying to acquire the slot.
-type walConsumer struct {
-	ready <-chan struct{}
-	start func()
-}
-
-func (w *walConsumer) Start(ctx context.Context) error {
-	select {
-	case <-ctx.Done():
-		return nil
-	case <-w.ready:
-	}
-	klog.Info("Leader lease acquired; starting WAL consumer")
-	w.start()
-	<-ctx.Done()
-	return nil
-}
-
-func (w *walConsumer) NeedLeaderElection() bool {
-	return true
-}
-
-func (s *Server) WALConsumer() *walConsumer {
-	return &walConsumer{
-		ready: s.backendReady,
-		start: func() { s.backend.StartWALConsumer() },
-	}
-}
-
 func (s *Server) Start(ctx context.Context) error {
 	if s.config.AuthMode != AuthModeDelegated && s.config.AuthMode != AuthModeOff {
 		return fmt.Errorf("invalid auth mode %q: must be %q or %q", s.config.AuthMode, AuthModeDelegated, AuthModeOff)
@@ -217,17 +204,7 @@ func (s *Server) Start(ctx context.Context) error {
 	converter := NewRegistryTypeConverter()
 	var err error
 
-	cfg := postgresql.Config{
-		Host:        s.config.PostgresHost,
-		Port:        s.config.PostgresPort,
-		Database:    s.config.PostgresDB,
-		User:        s.config.PostgresUser,
-		Password:    s.config.PostgresPass,
-		SSLMode:     s.config.PostgresSSL,
-		SSLRootCert: s.config.PostgresSSLRoot,
-		SSLCert:     s.config.PostgresSSLCert,
-		SSLKey:      s.config.PostgresSSLKey,
-	}
+	cfg := s.config.postgresConfig()
 	s.backend, err = postgresql.New(cfg, converter)
 	if err != nil {
 		return fmt.Errorf("failed to create PostgreSQL backend: %w", err)
