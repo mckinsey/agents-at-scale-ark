@@ -87,6 +87,20 @@ def custom_listing(*workflows):
     return custom
 
 
+def namespaced_listing(namespaces, count):
+    def items(namespace):
+        result = []
+        for i in range(count):
+            item = workflow()
+            item["metadata"].update(namespace=namespace, uid=f"{namespace}-{i}")
+            result.append(item)
+        return result
+
+    custom = Mock()
+    custom.list_namespaced_custom_object.side_effect = lambda group, version, namespace, plural: {"items": items(namespace)}
+    return custom
+
+
 class TestHelpers(unittest.TestCase):
     def test_traces_endpoint_accepts_base_url_and_full_url(self):
         self.assertEqual(traces_endpoint("http://otel:4318"), "http://otel:4318/v1/traces")
@@ -226,6 +240,44 @@ class TestRunOnce(unittest.TestCase):
 
         self.assertEqual(exporter.export.call_count, 2)
         self.assertIn("uid-1", state.done)
+
+    def test_failing_backend_is_skipped_for_the_rest_of_the_poll(self):
+        down = Mock()
+        down.export.return_value = SpanExportResult.FAILURE
+        up = Mock()
+        up.export.return_value = SpanExportResult.SUCCESS
+        destinations = Mock()
+        destinations.for_namespace.side_effect = lambda ns: down if ns == "team-a" else up
+        custom = namespaced_listing(["team-a", "default"], count=3)
+        state = State()
+        team_a = {"team-a-0", "team-a-1", "team-a-2"}
+
+        run_once(config(namespaces=["team-a", "default"]), custom, destinations, http_returning(run_body()), state, NOW)
+
+        down.export.assert_called_once()
+        self.assertEqual(up.export.call_count, 3)
+        self.assertFalse(team_a & state.done)
+        self.assertTrue({"default-0", "default-1", "default-2"} <= state.done)
+
+        down.export.return_value = SpanExportResult.SUCCESS
+        run_once(config(namespaces=["team-a", "default"]), custom, destinations, http_returning(run_body()), state, NOW)
+
+        self.assertTrue(team_a <= state.done)
+
+    def test_namespaces_sharing_a_failing_backend_try_it_once(self):
+        down = Mock()
+        down.export.return_value = SpanExportResult.FAILURE
+
+        run_once(
+            config(namespaces=["team-a", "team-b"]),
+            namespaced_listing(["team-a", "team-b"], count=2),
+            destinations_with(down),
+            http_returning(run_body()),
+            State(),
+            NOW,
+        )
+
+        down.export.assert_called_once()
 
     def test_skips_workflows_finished_before_lookback(self):
         exporter = Mock()

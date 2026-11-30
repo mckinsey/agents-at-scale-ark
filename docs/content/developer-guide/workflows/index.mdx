@@ -113,12 +113,14 @@ helm upgrade --install argo-workflows \
 
 The exporter sends to the endpoint in each namespace's `otel-environment-variables` Secret, the same Secret Ark uses for its own traces. Installing Langfuse or Phoenix from the marketplace creates it.
 
+The exporter reads runs from ark-api with an API key, so ark-api must run with `AUTH_MODE` set to `open`, `basic` or `hybrid`. In `sso` mode ark-api only accepts OIDC tokens and rejects the exporter.
+
 | Value | Description |
 |-------|-------------|
 | `exporter.enabled` | Deploys the exporter. Default `false`. |
 | `exporter.namespaces` | Namespaces to watch. Defaults to the release namespace. |
 | `exporter.arkApiUrl` | ark-api address. Defaults to `ark-api` in the release namespace. |
-| `exporter.arkApiKeySecret` | Secret with `ARK_API_PUBLIC_KEY` and `ARK_API_SECRET_KEY`, for ark-api in basic auth mode. |
+| `exporter.arkApiKeySecret` | Secret with `ARK_API_PUBLIC_KEY` and `ARK_API_SECRET_KEY`, for ark-api in `basic` or `hybrid` auth mode. |
 | `exporter.tracesEndpoint` | Fallback OTLP traces URL for namespaces without the Secret. |
 | `exporter.logLines` | Log lines to send per step. Default `50`. |
 | `exporter.pollIntervalSeconds` | How often to check for finished steps. Default `15`. |

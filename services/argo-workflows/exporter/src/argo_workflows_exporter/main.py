@@ -134,7 +134,7 @@ def export_workflow(
     exporter: OTLPSpanExporter,
     state: State,
     workflow: dict,
-) -> None:
+) -> bool:
     metadata = workflow["metadata"]
     uid = metadata["uid"]
     exported = state.exported.setdefault(uid, set())
@@ -142,7 +142,7 @@ def export_workflow(
     finished = status.get("phase") in FINISHED_PHASES
 
     if not finished and not _has_unexported_nodes(status, exported):
-        return
+        return True
 
     run = fetch_run(http, config, metadata["namespace"], metadata["name"])
     nodes = [node for node in run["nodes"] if is_exportable_node(node) and node["id"] not in exported]
@@ -154,11 +154,35 @@ def export_workflow(
         result = exporter.export(spans)
         if result != SpanExportResult.SUCCESS:
             logger.warning(f"Export of {len(spans)} spans for workflow {metadata['name']} failed, retrying next poll")
-            return
+            return False
         logger.info(f"Exported {len(spans)} spans for workflow {metadata['namespace']}/{metadata['name']}")
     exported.update(node["id"] for node in nodes)
     if send_root:
         state.done.add(uid)
+    return True
+
+
+def process_workflow(
+    http: httpx.Client,
+    config: Config,
+    exporter: OTLPSpanExporter,
+    state: State,
+    workflow: dict,
+    now: datetime,
+) -> bool:
+    uid = workflow["metadata"]["uid"]
+    if uid in state.done:
+        return True
+    if uid not in state.exported and _finished_before_lookback(
+        workflow.get("status") or {}, now, config.lookback_seconds
+    ):
+        state.done.add(uid)
+        return True
+    try:
+        return export_workflow(http, config, exporter, state, workflow)
+    except httpx.HTTPError as e:
+        logger.warning(f"Could not read workflow run {workflow['metadata']['name']} from ark-api: {e}")
+        return True
 
 
 def run_once(
@@ -170,6 +194,7 @@ def run_once(
     now: datetime,
 ) -> None:
     seen = set()
+    failed_exporters = set()
     for namespace in config.namespaces:
         exporter = destinations.for_namespace(namespace)
         if exporter is None:
@@ -179,19 +204,12 @@ def run_once(
             WORKFLOW_GROUP, WORKFLOW_VERSION, namespace, WORKFLOW_PLURAL
         )
         for workflow in workflows.get("items") or []:
-            uid = workflow["metadata"]["uid"]
-            seen.add(uid)
-            if uid in state.done:
+            seen.add(workflow["metadata"]["uid"])
+            if exporter in failed_exporters:
                 continue
-            if uid not in state.exported and _finished_before_lookback(
-                workflow.get("status") or {}, now, config.lookback_seconds
-            ):
-                state.done.add(uid)
-                continue
-            try:
-                export_workflow(http, config, exporter, state, workflow)
-            except httpx.HTTPError as e:
-                logger.warning(f"Could not read workflow run {workflow['metadata']['name']} from ark-api: {e}")
+            if not process_workflow(http, config, exporter, state, workflow, now):
+                failed_exporters.add(exporter)
+                logger.warning(f"Traces backend for namespace {namespace} is failing, skipping its workflows until next poll")
     state.prune(seen)
 
 
