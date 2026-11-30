@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-const resumeTimeSlack = 100 * time.Millisecond
+const resumeTimeSlack = time.Second
 
 func (p *PostgreSQLBackend) resumeTime(ctx context.Context, startRV int64) (time.Time, bool) {
 	if startRV <= 0 {
