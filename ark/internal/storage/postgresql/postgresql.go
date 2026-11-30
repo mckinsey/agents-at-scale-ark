@@ -1033,7 +1033,10 @@ func (p *PostgreSQLBackend) Watch(ctx context.Context, kind, namespace string, o
 		allowBookmarks:    opts.AllowWatchBookmarks,
 	}
 	w.lastSeenRV.Store(startRV)
-	w.resumeAt, w.resumeAtKnown = p.resumeTime(ctx, startRV)
+	if at, ok := p.resumeTime(ctx, startRV); ok {
+		w.resumeAt = at.Add(resumeTimeSlack)
+		w.resumeAtKnown = true
+	}
 
 	// The broadcaster is a shared per-kind singleton that outlives any single
 	// Watch request; its relist deliberately uses the backend lifetime context

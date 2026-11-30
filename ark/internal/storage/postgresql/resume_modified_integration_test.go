@@ -125,7 +125,7 @@ func TestWatchResumeEventTypes_Integration(t *testing.T) {
 			t.Fatalf("create maria: %v", err)
 		}
 		resumeRV := maxRV(t, backend, ctx)
-		time.Sleep(20 * time.Millisecond)
+		time.Sleep(resumeTimeSlack + 100*time.Millisecond)
 		if err := backend.Create(ctx, testKind, testNS, "pedro", mkObj("pedro", "uid-pedro")); err != nil {
 			t.Fatalf("create pedro: %v", err)
 		}
