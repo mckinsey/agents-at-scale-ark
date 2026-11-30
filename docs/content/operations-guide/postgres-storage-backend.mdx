@@ -510,6 +510,30 @@ The resource version is a single counter for the whole `resources` table, so eve
 
 client-go reflectors recover from these errors by listing again at the current state. A plain watch resumed from a newer `resourceVersion` is accepted, as in kube-apiserver, and can skip changes that carry lower versions.
 
+### Watch cache
+
+Set `watchCache.enabled=true` in the chart (`ARK_APISERVER_WATCH_CACHE_ENABLED=true` in the container) to keep every object of every kind in memory in each replica, using the `k8s.io/apiserver` cacher. The cache is loaded from PostgreSQL and then kept current by that replica's own replication slot. A replica is not ready until its caches have loaded.
+
+What the cache serves and what it does not:
+
+- Served from the cache: lists and gets that carry a `resourceVersion` (including `resourceVersion=0`), and watches, including their initial state.
+- Still read from PostgreSQL: lists and gets without a `resourceVersion` (what `kubectl get` sends), paginated lists (`limit` or `continue`), every write, and requests with a field selector other than `metadata.name` and `metadata.namespace`.
+
+A test on a two-replica install (minikube, PostgreSQL 16, 1000 Agents of 100 KB, default 1 Gi limit, all traffic through kube-apiserver, so one replica served it) compared the cache off and on:
+
+| | Cache off | Cache on |
+|---|---|---|
+| List with `resourceVersion=0`, 100 MB response, p50 | 1.27 s | 0.57 s |
+| List without `resourceVersion`, p50 | 1.36 s | 1.29 s |
+| Replica memory after load, before any list | 105 MB | 324 MB |
+| Replica memory peak during repeated 100 MB lists | 744 MB | 1029 MB |
+| PostgreSQL time on `resources` queries, 5 watchers and 10 updates per second for 30 s | 23.6 s | 0.5 s |
+| Watch lag p99 in the same run | 2.5 s | 46 ms |
+
+The cache does not lower the memory of a large list: the response is still built in full before it is sent, and the cache adds its own copy of the data. Size the memory limit for the whole data set plus the largest list. The 1 Gi default sat at its limit in the test above.
+
+The saving is in PostgreSQL: each watch no longer reads the whole table for its initial state. It matters most when many clients, such as controllers and dashboards, start or reconnect watches at the same time.
+
 ## Backups and restore
 
 Treat the `resources` table like any other application table:

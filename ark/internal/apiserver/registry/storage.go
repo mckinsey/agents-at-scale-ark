@@ -64,6 +64,7 @@ type GenericStorage struct {
 	converter      storage.TypeConverter
 	config         ResourceConfig
 	printerColumns *PrinterColumnRegistry
+	cache          ReadCache
 }
 
 var (
@@ -106,6 +107,9 @@ func (s *GenericStorage) GetSingularName() string {
 }
 
 func (s *GenericStorage) Get(ctx context.Context, name string, options *metav1.GetOptions) (runtime.Object, error) {
+	if s.cache != nil {
+		return s.getFromCache(ctx, name, options)
+	}
 	return getResource(ctx, s.backend, s.config, name, options, "get")
 }
 
@@ -132,6 +136,13 @@ func getResource(ctx context.Context, backend storage.Backend, config ResourceCo
 }
 
 func (s *GenericStorage) List(ctx context.Context, options *metainternalversion.ListOptions) (runtime.Object, error) {
+	if s.useCache(options) {
+		return s.listFromCache(ctx, options)
+	}
+	return s.listFromBackend(ctx, options)
+}
+
+func (s *GenericStorage) listFromBackend(ctx context.Context, options *metainternalversion.ListOptions) (runtime.Object, error) {
 	start := time.Now()
 	namespace := s.config.namespace(ctx)
 	opts := storage.ListOptions{}
@@ -247,7 +258,7 @@ func (s *GenericStorage) Create(ctx context.Context, obj runtime.Object, createV
 
 	metrics.RecordStorageOperation("create", s.config.Kind, "success")
 	metrics.RecordStorageLatency("create", s.config.Kind, start)
-	return s.Get(ctx, accessor.GetName(), &metav1.GetOptions{})
+	return getResource(ctx, s.backend, s.config, accessor.GetName(), &metav1.GetOptions{}, "get")
 }
 
 // createWithGeneratedName resolves a generateName request. Each attempt picks a fresh name and
@@ -269,7 +280,7 @@ func (s *GenericStorage) createWithGeneratedName(ctx context.Context, obj runtim
 		case err == nil:
 			metrics.RecordStorageOperation("create", s.config.Kind, "success")
 			metrics.RecordStorageLatency("create", s.config.Kind, start)
-			return s.Get(ctx, accessor.GetName(), &metav1.GetOptions{})
+			return getResource(ctx, s.backend, s.config, accessor.GetName(), &metav1.GetOptions{}, "get")
 		case !errors.Is(err, storage.ErrAlreadyExists):
 			metrics.RecordStorageLatency("create", s.config.Kind, start)
 			metrics.RecordStorageOperation("create", s.config.Kind, "error")
@@ -359,7 +370,7 @@ func (s *GenericStorage) Update(ctx context.Context, name string, objInfo rest.U
 
 	metrics.RecordStorageOperation("update", s.config.Kind, "success")
 	metrics.RecordStorageLatency("update", s.config.Kind, start)
-	result, err := s.Get(ctx, name, &metav1.GetOptions{})
+	result, err := getResource(ctx, s.backend, s.config, name, &metav1.GetOptions{}, "get")
 	return result, false, err
 }
 
@@ -456,7 +467,7 @@ func (s *GenericStorage) DeleteCollection(ctx context.Context, deleteValidation 
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		page, err := s.List(ctx, listOptions)
+		page, err := s.listFromBackend(ctx, listOptions)
 		if err != nil {
 			return nil, err
 		}
@@ -579,6 +590,9 @@ func (s *GenericStorage) refreshForDeletion(ctx, sctx context.Context, namespace
 }
 
 func (s *GenericStorage) Watch(ctx context.Context, options *metainternalversion.ListOptions) (watch.Interface, error) {
+	if s.useCache(options) {
+		return s.watchFromCache(ctx, options)
+	}
 	namespace := s.config.namespace(ctx)
 	opts := storage.WatchOptions{}
 	if options != nil {

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sync"
 	"time"
 
 	authorizationv1 "k8s.io/api/authorization/v1"
@@ -36,6 +37,7 @@ import (
 	"mckinsey.com/ark/internal/apiserver/metrics"
 	"mckinsey.com/ark/internal/apiserver/registry"
 	"mckinsey.com/ark/internal/storage"
+	"mckinsey.com/ark/internal/storage/cacheradapter"
 	"mckinsey.com/ark/internal/storage/postgresql"
 	"mckinsey.com/ark/internal/validation"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -124,6 +126,7 @@ type Config struct {
 	TLSKeyFile      string
 
 	PostgresMaxOpenConns int
+	WatchCache           bool
 	// K8sClient reads Secrets and ConfigMaps for valueFrom parameter resolution. It is the
 	// uncached reader, so a Get hits the host apiserver directly instead of populating a
 	// cluster-wide informer. That keeps the apiserver ServiceAccount at get-only on those
@@ -177,6 +180,71 @@ type Server struct {
 	backend      *postgresql.PostgreSQLBackend
 	backendReady chan struct{}
 	stopCh       chan struct{}
+	cachesMu     sync.RWMutex
+	caches       []*cacheradapter.CachedStore
+	cachesBuilt  bool
+}
+
+type readyChecker interface {
+	Ready() error
+}
+
+const watchCacheEventsWindow = 75 * time.Second
+
+func cachesReady(checks []readyChecker) error {
+	for _, c := range checks {
+		if err := c.Ready(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Server) newCaches(resources []ResourceDef) (map[string]*cacheradapter.CachedStore, error) {
+	out := make(map[string]*cacheradapter.CachedStore, len(resources))
+	for _, res := range resources {
+		adapter := cacheradapter.New(s.backend, res.Kind, !res.ClusterScoped, res.NewFunc, res.NewListFunc)
+		codec := Codecs.LegacyCodec(schema.GroupVersion{Group: arkv1alpha1.GroupVersion.Group, Version: res.Version})
+		store, err := cacheradapter.NewCachedStore(adapter, res.Resource, codec, watchCacheEventsWindow)
+		if err != nil {
+			return nil, fmt.Errorf("failed to create watch cache for %s: %w", res.Resource, err)
+		}
+		s.cachesMu.Lock()
+		s.caches = append(s.caches, store)
+		s.cachesMu.Unlock()
+		out[res.Resource] = store
+	}
+	return out, nil
+}
+
+func (s *Server) stopCaches() {
+	s.cachesMu.RLock()
+	defer s.cachesMu.RUnlock()
+	for _, c := range s.caches {
+		c.Stop()
+	}
+}
+
+func (s *Server) markCachesBuilt() {
+	s.cachesMu.Lock()
+	s.cachesBuilt = true
+	s.cachesMu.Unlock()
+}
+
+func (s *Server) cachesReadiness() error {
+	if !s.config.WatchCache {
+		return nil
+	}
+	s.cachesMu.RLock()
+	defer s.cachesMu.RUnlock()
+	if !s.cachesBuilt {
+		return errors.New("watch caches not initialized")
+	}
+	checks := make([]readyChecker, 0, len(s.caches))
+	for _, c := range s.caches {
+		checks = append(checks, c)
+	}
+	return cachesReady(checks)
 }
 
 func New(cfg Config) *Server {
@@ -303,12 +371,14 @@ func (s *Server) Start(ctx context.Context) error {
 	}
 
 	if err := s.installAPIGroups(server, converter); err != nil {
+		s.stopCaches()
 		return err
 	}
 
 	go func() {
 		<-ctx.Done()
 		close(s.stopCh)
+		s.stopCaches()
 		_ = s.backend.Close()
 	}()
 
@@ -336,8 +406,21 @@ func (s *Server) installAPIGroups(server *genericapiserver.GenericAPIServer, con
 		v.SAAuthorizer = &validation.ServiceAccountAuthorizer{Client: authzClient}
 	}
 
-	apiGroupInfo.VersionedResourcesStorageMap[arkv1alpha1.GroupVersion.Version] = resourceStorage(s.backend, converter, V1Alpha1Resources, v, lookup)
-	apiGroupInfo.VersionedResourcesStorageMap[arkv1prealpha1.GroupVersion.Version] = resourceStorage(s.backend, converter, V1PreAlpha1Resources, v, lookup)
+	var alphaCaches, prealphaCaches map[string]*cacheradapter.CachedStore
+	if s.config.WatchCache {
+		var err error
+		if alphaCaches, err = s.newCaches(V1Alpha1Resources); err != nil {
+			return err
+		}
+		if prealphaCaches, err = s.newCaches(V1PreAlpha1Resources); err != nil {
+			return err
+		}
+		s.markCachesBuilt()
+		klog.Info("Watch cache enabled for all Ark resources")
+	}
+
+	apiGroupInfo.VersionedResourcesStorageMap[arkv1alpha1.GroupVersion.Version] = resourceStorageWithCaches(s.backend, converter, V1Alpha1Resources, v, lookup, alphaCaches)
+	apiGroupInfo.VersionedResourcesStorageMap[arkv1prealpha1.GroupVersion.Version] = resourceStorageWithCaches(s.backend, converter, V1PreAlpha1Resources, v, lookup, prealphaCaches)
 
 	if err := server.InstallAPIGroup(&apiGroupInfo); err != nil {
 		return fmt.Errorf("failed to install API group: %w", err)
@@ -347,6 +430,10 @@ func (s *Server) installAPIGroups(server *genericapiserver.GenericAPIServer, con
 }
 
 func resourceStorage(backend storage.Backend, converter storage.TypeConverter, resources []ResourceDef, v *validation.Validator, lookup validation.DefaultsLookup) map[string]rest.Storage {
+	return resourceStorageWithCaches(backend, converter, resources, v, lookup, nil)
+}
+
+func resourceStorageWithCaches(backend storage.Backend, converter storage.TypeConverter, resources []ResourceDef, v *validation.Validator, lookup validation.DefaultsLookup, caches map[string]*cacheradapter.CachedStore) map[string]rest.Storage {
 	printerColumns := GetPrinterColumnRegistry()
 	out := make(map[string]rest.Storage, 2*len(resources))
 	for _, res := range resources {
@@ -359,6 +446,9 @@ func resourceStorage(backend storage.Backend, converter storage.TypeConverter, r
 			NewListFunc:   res.NewListFunc,
 		}
 		inner := registry.NewGenericStorage(backend, converter, cfg, printerColumns)
+		if cache, ok := caches[res.Resource]; ok {
+			inner.WithCache(cache)
+		}
 		out[res.Resource] = NewAdmissionStorage(inner, v, lookup)
 		out[res.Resource+"/status"] = registry.NewStatusStorage(backend, converter, cfg)
 	}
@@ -728,7 +818,10 @@ func validatingAdmissionPolicyServed(d discovery.DiscoveryInterface) (bool, erro
 }
 
 func (s *Server) Readyz(r *http.Request) error {
-	return storageReady(r.Context(), s.backendReady, func(ctx context.Context) error { return s.backend.Ping(ctx) })
+	if err := storageReady(r.Context(), s.backendReady, func(ctx context.Context) error { return s.backend.Ping(ctx) }); err != nil {
+		return err
+	}
+	return s.cachesReadiness()
 }
 
 func storageReady(parent context.Context, ready <-chan struct{}, ping func(context.Context) error) error {

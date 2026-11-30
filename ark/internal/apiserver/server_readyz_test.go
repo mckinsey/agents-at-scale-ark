@@ -20,6 +20,44 @@ func TestServerReadyz_NotInitialized(t *testing.T) {
 	}
 }
 
+type fakeReadyChecker struct{ err error }
+
+func (f fakeReadyChecker) Ready() error { return f.err }
+
+func TestCachesReady(t *testing.T) {
+	t.Parallel()
+
+	if err := cachesReady(nil); err != nil {
+		t.Fatalf("no caches must be ready, got %v", err)
+	}
+	if err := cachesReady([]readyChecker{fakeReadyChecker{}, fakeReadyChecker{}}); err != nil {
+		t.Fatalf("all ready must pass, got %v", err)
+	}
+	notReady := errors.New("watch cache is not ready")
+	err := cachesReady([]readyChecker{fakeReadyChecker{}, fakeReadyChecker{err: notReady}})
+	if !errors.Is(err, notReady) {
+		t.Fatalf("expected the not-ready error, got %v", err)
+	}
+}
+
+func TestCachesReadiness_NotReadyUntilBuilt(t *testing.T) {
+	t.Parallel()
+
+	off := New(Config{})
+	if err := off.cachesReadiness(); err != nil {
+		t.Fatalf("watch cache off must not gate readiness, got %v", err)
+	}
+
+	on := New(Config{WatchCache: true})
+	if err := on.cachesReadiness(); err == nil {
+		t.Fatal("watch cache on must not be ready before the caches are built")
+	}
+	on.markCachesBuilt()
+	if err := on.cachesReadiness(); err != nil {
+		t.Fatalf("built with no caches to wait for must be ready, got %v", err)
+	}
+}
+
 func TestStorageReady(t *testing.T) {
 	t.Parallel()
 
