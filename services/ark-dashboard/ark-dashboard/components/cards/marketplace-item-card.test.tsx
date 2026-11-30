@@ -418,6 +418,36 @@ describe('MarketplaceItemCard', () => {
       ).not.toBeInTheDocument();
     });
 
+    it('opens the install preview instead of the command', async () => {
+      mockCapability({ enabled: true });
+      vi.mocked(apiClient.post).mockResolvedValue({
+        blocked: false,
+        chartName: 'test-item',
+        chartRef: 'oci://ghcr.io/x/charts/test-item',
+        chartVersion: '1.0.0',
+        digest: 'sha256:abc',
+        expiresAt: '2026-11-30T12:00:00Z',
+        itemName: 'test-item',
+        namespace: 'test-namespace',
+        releaseName: 'test-item',
+        resources: [],
+        source: 'agents-at-scale-marketplace',
+      });
+      const user = userEvent.setup();
+      renderWithProviders(<MarketplaceItemCard item={makeItem()} />, {
+        installFlag: true,
+      });
+
+      await user.click(await screen.findByRole('button', { name: /install/i }));
+
+      expect(await screen.findByText('Install Test Item')).toBeInTheDocument();
+      expect(apiClient.post).toHaveBeenCalledWith(
+        '/api/v1/namespaces/test-namespace/marketplace-installs/test-item/preview',
+        { source: 'agents-at-scale-marketplace' },
+      );
+      expect(mockBuildInstallCommand).not.toHaveBeenCalled();
+    });
+
     it('keeps View on demo items', async () => {
       mockCapability({ enabled: true });
       renderWithProviders(

@@ -18,6 +18,7 @@ import {
   SaveAlt,
   SmartToy,
 } from '@/components/icons';
+import { MarketplaceInstallDialog } from '@/components/marketplace/marketplace-install-dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -41,6 +42,7 @@ import {
 import type { MarketplaceInstallCapability } from '@/lib/services/marketplace-installs';
 import { useMarketplaceInstallCapability } from '@/lib/services/marketplace-installs-hooks';
 import { cn } from '@/lib/utils';
+import { useNamespace } from '@/providers/NamespaceProvider';
 
 const VISIBLE_TAGS = 3;
 
@@ -96,6 +98,8 @@ export function MarketplaceItemCard({
   className,
 }: MarketplaceItemCardProps) {
   const [showCommandDialog, setShowCommandDialog] = useState(false);
+  const [showInstallDialog, setShowInstallDialog] = useState(false);
+  const { namespace } = useNamespace();
   const [installCommand, setInstallCommand] = useState<MarketplaceCommand>({});
   const installFlagEnabled = useAtomValue(isMarketplaceInstallEnabledAtom);
   const capability = useMarketplaceInstallCapability();
@@ -237,7 +241,10 @@ export function MarketplaceItemCard({
                 </IconShell>
               </Button>
             ) : canInstall && !isInstalled ? (
-              <Button variant="outline" size="sm" onClick={handleInstall}>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setShowInstallDialog(true)}>
                 <IconShell size="sm" variant="secondary">
                   <SaveAlt />
                 </IconShell>
@@ -263,6 +270,15 @@ export function MarketplaceItemCard({
             )}
           </div>
         </div>
+
+        {canInstall && (
+          <MarketplaceInstallDialog
+            key={namespace}
+            item={item}
+            open={showInstallDialog}
+            onOpenChange={setShowInstallDialog}
+          />
+        )}
 
         <MarketplaceCommandDialog
           open={showCommandDialog}
