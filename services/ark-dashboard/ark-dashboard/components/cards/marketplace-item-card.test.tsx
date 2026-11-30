@@ -293,14 +293,21 @@ describe('MarketplaceItemCard', () => {
   });
 
   describe('with the marketplace install setting on', () => {
-    function mockCapability(response: unknown) {
+    function mockCapability(response: unknown, records: unknown[] = []) {
       vi.mocked(apiClient.get).mockImplementation(async (url: string) => {
         if (url.endsWith('/marketplace-installs/capability')) {
           if (response instanceof Error) throw response;
           return response;
         }
+        if (url.endsWith('/marketplace-installs')) {
+          return { items: records };
+        }
         return { items: [] };
       });
+    }
+
+    function serverRecord(state: string, release = 'test-item') {
+      return { release, state, events: [] };
     }
 
     it('asks for the capability of the namespace', async () => {
@@ -447,6 +454,105 @@ describe('MarketplaceItemCard', () => {
         { source: 'agents-at-scale-marketplace' },
       );
       expect(mockBuildInstallCommand).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['installing', 'Installing…'],
+      ['failed', 'Failed to install'],
+      ['timed-out', 'Timed out'],
+    ])('opens the install dialog from the %s status', async (state, label) => {
+      mockCapability({ enabled: true }, [serverRecord(state)]);
+      const user = userEvent.setup();
+      renderWithProviders(<MarketplaceItemCard item={makeItem()} />, {
+        installFlag: true,
+      });
+
+      await user.click(await screen.findByRole('button', { name: label }));
+
+      expect(await screen.findByRole('dialog')).toBeInTheDocument();
+    });
+
+    it('lets the server state win over the badge of today', async () => {
+      mockCapability({ enabled: true }, [serverRecord('installable')]);
+      renderWithProviders(
+        <MarketplaceItemCard item={makeItem({ status: 'installed' })} />,
+        { installFlag: true },
+      );
+      expect(
+        await screen.findByRole('button', { name: /^install$/i }),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole('button', { name: /installed/i }),
+      ).not.toBeInTheDocument();
+    });
+
+    it('keeps a non-installable item on the command even with a record', async () => {
+      mockCapability({ enabled: true }, [serverRecord('failed')]);
+      const item = makeItem();
+      renderWithProviders(
+        <MarketplaceItemCard
+          item={{ ...item, catalog: { ...item.catalog!, installable: false } }}
+        />,
+        { installFlag: true },
+      );
+      expect(
+        await screen.findByRole('button', { name: /get/i }),
+      ).toBeInTheDocument();
+      expect(screen.queryByText('Failed to install')).not.toBeInTheDocument();
+    });
+
+    it('shows a platform managed item installed, with its UIs', async () => {
+      mockCapability({ enabled: true }, [serverRecord('platform-managed')]);
+      const item = makeItem({
+        uis: [{ url: 'https://ui.example.org', label: 'Open UI' }],
+      });
+      renderWithProviders(
+        <MarketplaceItemCard
+          item={{ ...item, catalog: { ...item.catalog!, installable: false } }}
+        />,
+        { installFlag: true },
+      );
+      expect(
+        await screen.findByRole('button', { name: /installed/i }),
+      ).toBeDisabled();
+      expect(
+        screen.getByRole('button', { name: /open ui/i }),
+      ).toBeInTheDocument();
+    });
+
+    it('shows platform managed releases without an action', async () => {
+      mockCapability({ enabled: true }, [serverRecord('platform-managed')]);
+      renderWithProviders(<MarketplaceItemCard item={makeItem()} />, {
+        installFlag: true,
+      });
+      expect(await screen.findByText('Platform managed')).toBeInTheDocument();
+      expect(
+        screen.queryByRole('button', { name: 'Platform managed' }),
+      ).toBeNull();
+      expect(
+        screen.queryByRole('button', { name: /install/i }),
+      ).not.toBeInTheDocument();
+    });
+
+    it('shows Installed from the server even when helm-releases does not', async () => {
+      mockCapability({ enabled: true }, [serverRecord('installed')]);
+      renderWithProviders(<MarketplaceItemCard item={makeItem()} />, {
+        installFlag: true,
+      });
+      expect(
+        await screen.findByRole('button', { name: /installed/i }),
+      ).toBeDisabled();
+    });
+
+    it('disables Install while another item installs', async () => {
+      mockCapability({ enabled: true }, [
+        serverRecord('installing', 'other-item'),
+      ]);
+      renderWithProviders(<MarketplaceItemCard item={makeItem()} />, {
+        installFlag: true,
+      });
+      const install = await screen.findByRole('button', { name: /install/i });
+      await waitFor(() => expect(install).toBeDisabled());
     });
 
     it('falls back to the command when the preview fails', async () => {
