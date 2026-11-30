@@ -243,7 +243,7 @@ func setupManager(cfg config) (ctrl.Manager, *certwatcher.CertWatcher, *certwatc
 		Metrics:                metricsServerOptions,
 		WebhookServer:          webhookServer,
 		HealthProbeBindAddress: cfg.probeAddr,
-		LeaderElection:         cfg.enableLeaderElection,
+		LeaderElection:         cfg.enableLeaderElection && cfg.role != RoleAPIServer,
 		LeaderElectionID:       leaderElectionID(cfg.role),
 		EventBroadcaster: record.NewBroadcasterWithCorrelatorOptions(record.CorrelatorOptions{
 			BurstSize: 100,

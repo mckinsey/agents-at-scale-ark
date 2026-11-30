@@ -193,9 +193,6 @@ func New(cfg Config) *Server {
 	}
 }
 
-// walConsumer starts the backend's WAL consumer once this replica holds the
-// leader lease. The replication slot is single-consumer: without this gate,
-// extra replicas error-loop trying to acquire the slot.
 type walConsumer struct {
 	ready <-chan struct{}
 	start func()
@@ -207,14 +204,14 @@ func (w *walConsumer) Start(ctx context.Context) error {
 		return nil
 	case <-w.ready:
 	}
-	klog.Info("Leader lease acquired; starting WAL consumer")
+	klog.Info("Storage backend ready; starting WAL consumer")
 	w.start()
 	<-ctx.Done()
 	return nil
 }
 
 func (w *walConsumer) NeedLeaderElection() bool {
-	return true
+	return false
 }
 
 func (s *Server) WALConsumer() *walConsumer {
@@ -240,7 +237,6 @@ func (s *Server) Start(ctx context.Context) error {
 		return fmt.Errorf("failed to create PostgreSQL backend: %w", err)
 	}
 	close(s.backendReady)
-	s.backend.StartNotifyListener()
 	klog.Infof("Using PostgreSQL storage backend: %s:%d/%s", cfg.Host, cfg.Port, cfg.Database)
 
 	secureServing := genericoptions.NewSecureServingOptions().WithLoopback()
