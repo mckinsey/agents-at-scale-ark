@@ -2,10 +2,7 @@ import { NextRequest } from 'next/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { getArkApiAuthHeaders } from '@/lib/auth/server-auth-headers';
-import {
-  getMarketplaceItemById,
-  getRawMarketplaceItemById,
-} from '@/lib/services/marketplace-server';
+import { getMarketplaceItemById } from '@/lib/services/marketplace-server';
 
 const { mockGet } = vi.hoisted(() => ({ mockGet: vi.fn() }));
 
@@ -45,7 +42,7 @@ describe('marketplace-server', () => {
     });
 
     const request = createRequest();
-    await getRawMarketplaceItemById(request, 'phoenix', 'team-a');
+    await getMarketplaceItemById(request, 'phoenix', 'team-a');
 
     expect(getArkApiAuthHeaders).toHaveBeenCalledWith(request);
     expect(mockGet).toHaveBeenCalledWith(
@@ -65,43 +62,19 @@ describe('marketplace-server', () => {
     );
   });
 
-  it('returns the source key separately from its display label', async () => {
+  it('returns the item of the first source that lists it', async () => {
     mockGroups([
-      {
-        ...group,
-        source: 'internal-mirror',
-        displayName: 'Internal Mirror',
-        url: 'https://internal.example.com/marketplace.json',
-      },
+      { ...group, source: 'agents-at-scale-marketplace', displayName: 'Ark' },
+      { ...group, source: 'internal-mirror', displayName: 'Internal Mirror' },
     ]);
 
-    const resolved = await getRawMarketplaceItemById(
+    const item = await getMarketplaceItemById(
       createRequest(),
       'phoenix',
       'team-a',
     );
 
-    expect(resolved).toEqual({
-      item: group.items[0],
-      source: 'internal-mirror',
-      sourceLabel: 'Internal Mirror',
-      sourceUrl: 'https://internal.example.com/marketplace.json',
-    });
-  });
-
-  it('returns the first matching source when an item exists in several', async () => {
-    mockGroups([
-      { ...group, source: 'agents-at-scale-marketplace' },
-      { ...group, source: 'internal-mirror' },
-    ]);
-
-    const resolved = await getRawMarketplaceItemById(
-      createRequest(),
-      'phoenix',
-      'team-a',
-    );
-
-    expect(resolved?.source).toBe('agents-at-scale-marketplace');
+    expect(item?.source).toBe('Ark');
   });
 
   it('labels the item with the source display name', async () => {
