@@ -115,14 +115,6 @@ const marketplaceService = {
     }
     return { items, total: items.length, page: 1, pageSize: items.length, sourceErrors };
   },
-
-  async installMarketplaceItem(id: string, namespace: string): Promise<unknown> {
-    return await apiClient.post(
-      `/api/marketplace/${id}/install`,
-      { mode: 'command' },
-      { params: { namespace } },
-    );
-  },
 };
 
 export { marketplaceService };
