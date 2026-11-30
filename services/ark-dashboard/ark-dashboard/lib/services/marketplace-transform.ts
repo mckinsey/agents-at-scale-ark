@@ -55,6 +55,11 @@ interface ServiceUi {
   label: string;
 }
 
+export interface MarketplaceItemOrigin {
+  source: string;
+  url?: string;
+}
+
 function mapCategoryFromGitHub(category?: string): MarketplaceCategory {
   const categoryMap: Record<string, MarketplaceCategory> = {
     observability: 'observability',
@@ -151,6 +156,7 @@ export function transformGitHubItemToMarketplaceItem(
   isInstalled: boolean = false,
   source?: string,
   uis?: ServiceUi[],
+  origin?: MarketplaceItemOrigin,
 ): MarketplaceItem {
   const id = generateItemId(item);
   const now = new Date().toISOString();
@@ -183,6 +189,18 @@ export function transformGitHubItemToMarketplaceItem(
     updatedAt: now,
     source: source ?? 'Unknown source',
     uis: uis ?? [],
+    ...(origin && {
+      catalog: {
+        source: origin.source,
+        sourceUrl: origin.url,
+        name: item.name,
+        type: item.type,
+        chartPath: item.ark?.chartPath,
+        helmReleaseName: item.ark?.helmReleaseName,
+        namespace: item.ark?.namespace,
+        installArgs: item.ark?.installArgs,
+      },
+    }),
   };
 }
 
@@ -284,6 +302,7 @@ export async function buildItemsFromGroups(
         installInfo?.isInstalled ?? false,
         sourceLabel,
         installInfo?.uis ?? [],
+        { source: group.source, url: group.url },
       );
       if (!itemsById.has(item.id)) itemsById.set(item.id, item);
     }
