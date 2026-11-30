@@ -2,8 +2,11 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import copy from 'copy-to-clipboard';
+import { Provider, createStore } from 'jotai';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 
+import { storedIsMarketplaceInstallEnabledAtom } from '@/atoms/experimental-features';
+import { apiClient } from '@/lib/api/client';
 import type { MarketplaceItem } from '@/lib/api/generated/marketplace-types';
 import type * as MarketplaceCommands from '@/lib/services/marketplace-commands';
 import { buildInstallCommand } from '@/lib/services/marketplace-commands';
@@ -15,6 +18,18 @@ vi.mock('@/lib/services/marketplace-commands', async importOriginal => {
   return { ...actual, buildInstallCommand: vi.fn(actual.buildInstallCommand) };
 });
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock('@/lib/api/client', async () => ({
+  APIError: (await import('@/lib/api/errors')).APIError,
+  apiClient: { get: vi.fn(), post: vi.fn() },
+}));
+vi.mock('@/providers/NamespaceProvider', () => ({
+  useNamespace: () => ({
+    namespace: 'test-namespace',
+    isNamespaceResolved: true,
+    isPending: false,
+    readOnlyMode: false,
+  }),
+}));
 vi.mock('copy-to-clipboard');
 
 const mockBuildInstallCommand = vi.mocked(buildInstallCommand);
@@ -47,12 +62,18 @@ function makeItem(overrides?: Partial<MarketplaceItem>): MarketplaceItem {
       helmReleaseName: 'test-item',
       namespace: 'tools',
       installArgs: ['--create-namespace'],
+      installable: true,
     },
     ...overrides,
   };
 }
 
-function renderWithProviders(ui: React.ReactElement) {
+function renderWithProviders(
+  ui: React.ReactElement,
+  { installFlag = false }: { installFlag?: boolean } = {},
+) {
+  const store = createStore();
+  store.set(storedIsMarketplaceInstallEnabledAtom, installFlag);
   const queryClient = new QueryClient({
     defaultOptions: {
       queries: { retry: false },
@@ -60,8 +81,18 @@ function renderWithProviders(ui: React.ReactElement) {
     },
   });
   return render(
-    <QueryClientProvider client={queryClient}>{ui}</QueryClientProvider>,
+    <Provider store={store}>
+      <QueryClientProvider client={queryClient}>{ui}</QueryClientProvider>
+    </Provider>,
   );
+}
+
+function installRequests(): unknown[][] {
+  return vi
+    .mocked(apiClient.get)
+    .mock.calls.filter(([url]) =>
+      String(url).includes('/marketplace-installs'),
+    );
 }
 
 describe('MarketplaceItemCard', () => {
@@ -243,6 +274,166 @@ describe('MarketplaceItemCard', () => {
     );
 
     expect(screen.getByRole('button', { name: /installed/i })).toBeDisabled();
+  });
+
+  describe('with the marketplace install setting off', () => {
+    it('sends no request to the install API', async () => {
+      const user = userEvent.setup();
+      renderWithProviders(<MarketplaceItemCard item={makeItem()} />);
+
+      await user.click(screen.getByRole('button', { name: /get/i }));
+
+      expect(screen.getByRole('dialog')).toBeInTheDocument();
+      expect(installRequests()).toHaveLength(0);
+      expect(
+        screen.queryByText(/not enabled|permission|can't be installed/i),
+      ).not.toBeInTheDocument();
+    });
+  });
+
+  describe('with the marketplace install setting on', () => {
+    function mockCapability(response: unknown) {
+      vi.mocked(apiClient.get).mockImplementation(async (url: string) => {
+        if (url.endsWith('/marketplace-installs/capability')) {
+          if (response instanceof Error) throw response;
+          return response;
+        }
+        return { items: [] };
+      });
+    }
+
+    it('asks for the capability of the namespace', async () => {
+      mockCapability({ enabled: true });
+      renderWithProviders(<MarketplaceItemCard item={makeItem()} />, {
+        installFlag: true,
+      });
+      await screen.findByRole('button', { name: /install/i });
+      expect(apiClient.get).toHaveBeenCalledWith(
+        '/api/v1/namespaces/test-namespace/marketplace-installs/capability',
+      );
+    });
+
+    it.each([
+      ['read-only', 'This namespace is read-only.'],
+      [
+        'api-key-not-supported',
+        'Installs need a signed-in user, not an API key.',
+      ],
+      [
+        'impersonation-disabled',
+        'Installs need user impersonation, which is turned off.',
+      ],
+      ['namespace-not-enabled', 'Installs are not enabled in this namespace.'],
+      [
+        'policy-missing',
+        'The install policy for this namespace is missing. Contact the platform team.',
+      ],
+      [
+        'not-permitted',
+        'You do not have permission to install in this namespace.',
+      ],
+    ])('shows the command with the reason %s', async (reason, message) => {
+      mockCapability({ enabled: false, reason });
+      const user = userEvent.setup();
+      renderWithProviders(<MarketplaceItemCard item={makeItem()} />, {
+        installFlag: true,
+      });
+      const get = await screen.findByRole('button', { name: /get/i });
+      await waitFor(() => expect(get).toBeEnabled());
+
+      await user.click(get);
+
+      expect(screen.getByText(message)).toBeInTheDocument();
+      expect(
+        screen.getByText(/helm upgrade --install test-item/),
+      ).toBeInTheDocument();
+    });
+
+    it('shows a generic reason when the server gives none', async () => {
+      mockCapability({ enabled: false });
+      const user = userEvent.setup();
+      renderWithProviders(<MarketplaceItemCard item={makeItem()} />, {
+        installFlag: true,
+      });
+      const get = await screen.findByRole('button', { name: /get/i });
+      await waitFor(() => expect(get).toBeEnabled());
+
+      await user.click(get);
+
+      expect(
+        screen.getByText(
+          'Could not check whether installs are available in this namespace.',
+        ),
+      ).toBeInTheDocument();
+    });
+
+    it('shows the command for an item not marked installable', async () => {
+      mockCapability({ enabled: true });
+      const user = userEvent.setup();
+      const item = makeItem();
+      renderWithProviders(
+        <MarketplaceItemCard
+          item={{ ...item, catalog: { ...item.catalog!, installable: false } }}
+        />,
+        { installFlag: true },
+      );
+      const get = await screen.findByRole('button', { name: /get/i });
+      await waitFor(() => expect(get).toBeEnabled());
+
+      await user.click(get);
+
+      expect(
+        screen.getByText("This item can't be installed from the dashboard."),
+      ).toBeInTheDocument();
+    });
+
+    it('shows the command when the capability cannot be read', async () => {
+      mockCapability(new Error('Failed to fetch'));
+      const user = userEvent.setup();
+      renderWithProviders(<MarketplaceItemCard item={makeItem()} />, {
+        installFlag: true,
+      });
+      const get = await screen.findByRole('button', { name: /get/i });
+      await waitFor(() => expect(get).toBeEnabled(), { timeout: 4000 });
+
+      await user.click(get);
+
+      expect(
+        screen.getByText(
+          'Could not check whether installs are available in this namespace.',
+        ),
+      ).toBeInTheDocument();
+    });
+
+    it('offers Install for an installable item', async () => {
+      mockCapability({ enabled: true });
+      renderWithProviders(<MarketplaceItemCard item={makeItem()} />, {
+        installFlag: true,
+      });
+      expect(
+        await screen.findByRole('button', { name: /install/i }),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole('button', { name: /get/i }),
+      ).not.toBeInTheDocument();
+    });
+
+    it('keeps View on demo items', async () => {
+      mockCapability({ enabled: true });
+      renderWithProviders(
+        <MarketplaceItemCard
+          item={makeItem({
+            type: 'demo',
+            repository: 'https://example.org/demo',
+          })}
+        />,
+        { installFlag: true },
+      );
+      expect(screen.getByRole('button', { name: /view/i })).toBeInTheDocument();
+      expect(
+        screen.queryByRole('button', { name: /install/i }),
+      ).not.toBeInTheDocument();
+    });
   });
 
   describe('UI buttons for installed items', () => {
