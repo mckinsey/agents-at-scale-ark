@@ -1,9 +1,11 @@
 'use client';
 
+import { useAtomValue } from 'jotai';
 import type { ComponentType, SVGProps } from 'react';
 import { useState } from 'react';
 import { toast } from 'sonner';
 
+import { isMarketplaceInstallEnabledAtom } from '@/atoms/experimental-features';
 import {
   type MarketplaceCommand,
   MarketplaceCommandDialog,
@@ -13,6 +15,7 @@ import {
   Check,
   Dns,
   OpenInNew,
+  SaveAlt,
   SmartToy,
 } from '@/components/icons';
 import { Badge } from '@/components/ui/badge';
@@ -27,9 +30,16 @@ import {
 } from '@/components/ui/tooltip';
 import type { MarketplaceItem } from '@/lib/api/generated/marketplace-types';
 import {
+  CAPABILITY_REASON_MESSAGES,
+  CAPABILITY_UNKNOWN_MESSAGE,
+  NOT_INSTALLABLE_MESSAGE,
+} from '@/lib/constants/marketplace-install-reasons';
+import {
   MISSING_INSTALL_CONFIGURATION,
   buildInstallCommand,
 } from '@/lib/services/marketplace-commands';
+import type { MarketplaceInstallCapability } from '@/lib/services/marketplace-installs';
+import { useMarketplaceInstallCapability } from '@/lib/services/marketplace-installs-hooks';
 import { cn } from '@/lib/utils';
 
 const VISIBLE_TAGS = 3;
@@ -42,6 +52,29 @@ interface MarketplaceItemCardProps {
 interface TypeBadge {
   readonly label: string;
   readonly icon?: ComponentType<SVGProps<SVGSVGElement>>;
+}
+
+interface CapabilityState {
+  readonly data?: MarketplaceInstallCapability;
+  readonly isError: boolean;
+}
+
+function fallbackReason(
+  item: MarketplaceItem,
+  capability: CapabilityState,
+): string | undefined {
+  if (capability.isError) {
+    return CAPABILITY_UNKNOWN_MESSAGE;
+  }
+  if (!capability.data) {
+    return undefined;
+  }
+  if (!capability.data.enabled) {
+    return capability.data.reason
+      ? CAPABILITY_REASON_MESSAGES[capability.data.reason]
+      : CAPABILITY_UNKNOWN_MESSAGE;
+  }
+  return item.catalog?.installable ? undefined : NOT_INSTALLABLE_MESSAGE;
 }
 
 function typeBadge(item: MarketplaceItem): TypeBadge {
@@ -64,6 +97,16 @@ export function MarketplaceItemCard({
 }: MarketplaceItemCardProps) {
   const [showCommandDialog, setShowCommandDialog] = useState(false);
   const [installCommand, setInstallCommand] = useState<MarketplaceCommand>({});
+  const installFlagEnabled = useAtomValue(isMarketplaceInstallEnabledAtom);
+  const capability = useMarketplaceInstallCapability();
+  const commandReason = installFlagEnabled
+    ? fallbackReason(item, capability)
+    : undefined;
+  const canInstall =
+    installFlagEnabled &&
+    capability.data?.enabled === true &&
+    item.catalog?.installable === true;
+  const checkingCapability = installFlagEnabled && capability.isLoading;
 
   const handleInstall = () => {
     const result = item.catalog
@@ -193,12 +236,19 @@ export function MarketplaceItemCard({
                   <OpenInNew />
                 </IconShell>
               </Button>
+            ) : canInstall && !isInstalled ? (
+              <Button variant="outline" size="sm" onClick={handleInstall}>
+                <IconShell size="sm" variant="secondary">
+                  <SaveAlt />
+                </IconShell>
+                Install
+              </Button>
             ) : (
               <Button
                 variant="outline"
                 size="sm"
                 onClick={handleInstall}
-                disabled={isInstalled}>
+                disabled={isInstalled || checkingCapability}>
                 {isInstalled ? (
                   <>
                     Installed
@@ -220,6 +270,7 @@ export function MarketplaceItemCard({
           command={installCommand}
           itemName={item.name}
           action="install"
+          reason={commandReason}
         />
       </Card>
     </TooltipProvider>
