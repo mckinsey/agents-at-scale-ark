@@ -21,10 +21,21 @@ func TestReplayWindowCoversWriteLockTimeout(t *testing.T) {
 	}
 }
 
-func TestLockBoundCTEMatchesWriteLockTimeout(t *testing.T) {
-	want := fmt.Sprintf("set_config('lock_timeout', '%d', true)", writeLockTimeout.Milliseconds())
-	if !strings.Contains(lockBoundCTE, want) {
-		t.Fatalf("lockBoundCTE %q does not set %q; it must follow writeLockTimeout %v", lockBoundCTE, want, writeLockTimeout)
+func TestWriteQueriesAreBoundedByWriteLockTimeout(t *testing.T) {
+	bound := fmt.Sprintf("set_config('lock_timeout', '%d', true)", writeLockTimeout.Milliseconds())
+	queries := map[string]string{
+		"insertResourceSQL": insertResourceSQL,
+		"updateResourceSQL": updateResourceSQL,
+		"updateStatusSQL":   updateStatusSQL,
+		"deleteResourceSQL": deleteResourceSQL,
+	}
+	for name, query := range queries {
+		if !strings.HasPrefix(query, "WITH lb AS MATERIALIZED (SELECT "+bound+")") {
+			t.Errorf("%s does not start with the lock bound %q; it must follow writeLockTimeout %v", name, bound, writeLockTimeout)
+		}
+		if !strings.Contains(query, "FROM lb") {
+			t.Errorf("%s never reads lb, so Postgres may skip the lock_timeout CTE", name)
+		}
 	}
 }
 
