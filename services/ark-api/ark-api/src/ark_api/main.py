@@ -116,6 +116,10 @@ async def lifespan(app: FastAPI):
     # Shutdown
     logger.info("Shutting down ARK API...")
 
+    readiness_task.cancel()
+    with suppress(asyncio.CancelledError):
+        await readiness_task
+
     if api_key_reaper:
         api_key_reaper.cancel()
         with suppress(asyncio.CancelledError):
@@ -123,10 +127,6 @@ async def lifespan(app: FastAPI):
     
     # Shutdown A2A manager
     await a2a_manager.shutdown()
-
-    readiness_task.cancel()
-    with suppress(asyncio.CancelledError):
-        await readiness_task
 
 
 app = FastAPI(

@@ -58,9 +58,9 @@ export interface paths {
          * @description Reports the result of the background Kubernetes connectivity check
          *     without calling Kubernetes, so the probe stays fast under load.
          *
-         *     Returns HTTP 200 once the Kubernetes API has been reached and HTTP 503
-         *     before the first successful check or after the configured number of
-         *     consecutive failures, so a Kubernetes readiness probe can gate traffic.
+         *     Returns HTTP 200 when the last check reached the Kubernetes API and HTTP 503
+         *     before the first check completes or when the last check failed, so a
+         *     Kubernetes readiness probe can gate traffic.
          *
          *     Returns: ReadinessResponse: Readiness status with Kubernetes connectivity check
          */
