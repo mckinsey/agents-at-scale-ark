@@ -12,7 +12,7 @@ import (
 	"mckinsey.com/ark/internal/storage"
 )
 
-func TestReplayWindowIsWellAboveWriteLockTimeout(t *testing.T) {
+func TestReplayWindowCoversWriteLockTimeout(t *testing.T) {
 	if resumeReplayWindow < 2*writeLockTimeout+resumeTimeSlack {
 		t.Fatalf("resumeReplayWindow %v must exceed 2*writeLockTimeout %v plus slack %v, or a write that waited for a lock can fall below the replay floor",
 			resumeReplayWindow, 2*writeLockTimeout, resumeTimeSlack)

@@ -15,7 +15,7 @@ import (
 	"mckinsey.com/ark/internal/storage"
 )
 
-var wrappedLockTimeout = fmt.Errorf("failed to update resource: %w", storage.ErrWriteLockTimeout)
+var errWrappedLockTimeout = fmt.Errorf("failed to update resource: %w", storage.ErrWriteLockTimeout)
 
 func assertRetryable(t *testing.T, err error) {
 	t.Helper()
@@ -30,13 +30,13 @@ func assertRetryable(t *testing.T, err error) {
 func TestHandleUpdateError_LockTimeoutTellsClientToRetry(t *testing.T) {
 	cfg := ResourceConfig{Kind: "Agent", Resource: "agents", SingularName: "agent"}
 	for _, op := range []string{"update", "update_status", "delete"} {
-		assertRetryable(t, handleUpdateError(wrappedLockTimeout, cfg, op, "a", time.Now()))
+		assertRetryable(t, handleUpdateError(errWrappedLockTimeout, cfg, op, "a", time.Now()))
 	}
 }
 
 func TestGenericStorage_Create_LockTimeoutTellsClientToRetry(t *testing.T) {
 	t.Parallel()
-	gs := newCollidingStorage(&collidingCreateBackend{mockBackend: newMockBackend(), fatalErr: wrappedLockTimeout})
+	gs := newCollidingStorage(&collidingCreateBackend{mockBackend: newMockBackend(), fatalErr: errWrappedLockTimeout})
 	agent := &arkv1alpha1.Agent{}
 	agent.Name = "locked"
 
@@ -46,7 +46,7 @@ func TestGenericStorage_Create_LockTimeoutTellsClientToRetry(t *testing.T) {
 
 func TestGenericStorage_Create_GenerateNameLockTimeoutTellsClientToRetry(t *testing.T) {
 	t.Parallel()
-	backend := &collidingCreateBackend{mockBackend: newMockBackend(), fatalErr: wrappedLockTimeout}
+	backend := &collidingCreateBackend{mockBackend: newMockBackend(), fatalErr: errWrappedLockTimeout}
 	gs := newCollidingStorage(backend)
 
 	_, err := gs.Create(contextWithNamespace(testNS()), generateNameAgent(), nil, &metav1.CreateOptions{})
