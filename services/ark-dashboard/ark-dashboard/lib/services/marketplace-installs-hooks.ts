@@ -19,6 +19,7 @@ import {
 export const MARKETPLACE_INSTALL_CAPABILITY_QUERY_KEY =
   'marketplace-install-capability';
 export const MARKETPLACE_INSTALLS_QUERY_KEY = 'marketplace-installs';
+export const MARKETPLACE_INSTALL_QUERY_KEY = 'marketplace-install';
 export const MARKETPLACE_INSTALL_POLL_INTERVAL_MS = 3000;
 
 const CAPABILITY_LOST_CODES: readonly string[] = [
@@ -105,6 +106,32 @@ export function useMarketplaceInstallRecords(
     return undefined;
   }
   return installs.data;
+}
+
+export function useMarketplaceInstall(
+  target: MarketplaceInstallTarget | undefined,
+) {
+  const { namespace } = useNamespace();
+  return useQuery({
+    queryKey: [
+      MARKETPLACE_INSTALL_QUERY_KEY,
+      target?.name,
+      target?.source,
+      namespace,
+    ],
+    queryFn: () => {
+      if (!target) {
+        throw new Error('No marketplace install selected');
+      }
+      return marketplaceInstallsService.get(
+        namespace,
+        target.name,
+        target.source,
+      );
+    },
+    enabled: Boolean(target) && Boolean(namespace),
+    retry: retryQueryHandler,
+  });
 }
 
 export function usePreviewMarketplaceInstall() {
