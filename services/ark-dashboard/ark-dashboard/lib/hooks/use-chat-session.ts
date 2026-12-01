@@ -25,6 +25,10 @@ import {
 } from '@/lib/hooks/use-agent-query-parameters';
 import { useBrokerFallbackNotice } from '@/lib/hooks/use-broker-fallback-notice';
 import {
+  type QueryMcpHeaders,
+  useQueryMcpHeaders,
+} from '@/lib/hooks/use-query-mcp-headers';
+import {
   type PendingApprovalQuery,
   useResumePendingApproval,
 } from '@/lib/hooks/use-resume-pending-approval';
@@ -36,6 +40,7 @@ import {
   type ChatResponse,
   type MemoryNotice,
   type MemoryNoticeLookup,
+  type QueryOverride,
   isBrokerUnavailableError,
 } from '@/lib/services/chat';
 import { useInvalidateQueriesList } from '@/lib/services/queries-hooks';
@@ -114,8 +119,17 @@ interface UseChatSessionParams {
   type: ChatType;
 }
 
+export function buildChatKey(
+  namespace: string,
+  type: ChatType,
+  name: string,
+): string {
+  return `${namespace}/${type}-${name}`;
+}
+
 interface ChatTurnRequest {
   parameters?: ApiQueryParameter[];
+  overrides?: QueryOverride[];
 }
 
 interface UseChatSessionReturn {
@@ -157,6 +171,7 @@ interface UseChatSessionReturn {
   outputSchemaOverride: string;
   setOutputSchemaOverride: (value: string) => void;
   isOutputSchemaOverrideValid: boolean;
+  mcpHeaders: QueryMcpHeaders;
 }
 
 export function useChatSession({
@@ -170,7 +185,7 @@ export function useChatSession({
   const [lastConversationId, setLastConversationId] = useAtom(
     lastConversationIdAtom,
   );
-  const chatKey = `${type}-${name}`;
+  const chatKey = buildChatKey(namespace, type, name);
 
   const pendingSessionIdRef = useRef<string | null>(null);
 
@@ -395,7 +410,11 @@ export function useChatSession({
     executionEngineName,
     executionEngineAnnotations,
     agentAnnotations,
+    agent,
   } = useAgentQueryParameters(name, type);
+
+  const mcpHeaders = useQueryMcpHeaders(type === 'agent' ? agent : null);
+  const { hasErrors: hasMcpHeaderErrors, toApiOverrides } = mcpHeaders;
 
   const supportsOutputSchema =
     type === 'agent' &&
@@ -416,6 +435,7 @@ export function useChatSession({
   );
   const isSendBlocked =
     missingParameters.length > 0 ||
+    hasMcpHeaderErrors ||
     (canOverrideOutputSchema && !isOutputSchemaOverrideValid);
 
   useEffect(() => {
@@ -549,6 +569,7 @@ export function useChatSession({
             timeout: queryTimeout,
             abortSignal: chatStreamAbortControllerRef.current.signal,
             parameters: turnRequest.parameters,
+            overrides: turnRequest.overrides,
             annotations: outputSchemaAnnotations,
           },
         );
@@ -671,6 +692,7 @@ export function useChatSession({
             conversationId,
             timeout: queryTimeout,
             parameters: turnRequest.parameters,
+            overrides: turnRequest.overrides,
             annotations: outputSchemaAnnotations,
           },
         );
@@ -801,6 +823,7 @@ export function useChatSession({
 
       const turnRequest: ChatTurnRequest = {
         parameters: toApiParameters(),
+        overrides: toApiOverrides(),
       };
       clearActiveQuery();
 
@@ -889,6 +912,7 @@ export function useChatSession({
       recoverViaPolling,
       refreshMemoryNotice,
       resumeAutoScroll,
+      toApiOverrides,
       toApiParameters,
       type,
       updateChatMessages,
@@ -1121,5 +1145,6 @@ export function useChatSession({
     outputSchemaOverride,
     setOutputSchemaOverride,
     isOutputSchemaOverrideValid,
+    mcpHeaders,
   };
 }
