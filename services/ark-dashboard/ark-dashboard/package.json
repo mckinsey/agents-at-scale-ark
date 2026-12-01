@@ -106,6 +106,7 @@
     "vitest": "^4.1.11"
   },
   "overrides": {
+    "cross-spawn": "^7.1.0",
     "js-yaml": "^4.3.1",
     "tar": "^7.5.11",
     "minimatch": "^10.2.3",
