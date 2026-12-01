@@ -553,12 +553,11 @@ A write that stalls for more than 5 seconds for a reason other than a row lock, 
 
 ### Write lock waits
 
-Create, update, status update, and delete wait at most 2 seconds for a row lock held by another write. When the wait runs out, the write changes nothing and fails with `500 ServerTimeout` and `Retry-After: 1`. The bound is fixed and not configurable. It keeps a write that waited on a lock from committing late with an old version and falling outside the [watch resume window](#watch-resume-window).
+Each attempt of a create, update, status update, or delete waits at most 2 seconds for a row lock held by another write. When the wait runs out, the attempt changes nothing and the apiserver retries it, up to 3 attempts. Each retry gets a new version and timestamp, so a write that waited on a lock never commits late with an old version and falls outside the [watch resume window](#watch-resume-window). The bounds are fixed and not configurable.
 
-- **kubectl and client-go** retry on `Retry-After` by themselves, so the write usually succeeds on the next attempt.
-- **The Python `kubernetes` client** does not retry. Retry the request in the caller.
+If all 3 attempts time out, after about 6 seconds, the write fails with `500 ServerTimeout` and `Retry-After: 1`. kubectl and client-go retry on `Retry-After` by themselves. The Python `kubernetes` client does not, so callers that use it see the error.
 
-Two metrics count these failures: `ark_apiserver_write_lock_timeouts_total`, labeled by `kind`, and `ark_apiserver_storage_operations_total` with `status="lock_timeout"`. A sustained non-zero rate means several writers are contending for the same objects, or the database is slow. See [Troubleshooting](#troubleshooting).
+`ark_apiserver_write_lock_timeouts_total`, labeled by `kind`, counts every attempt that timed out, including attempts that succeeded on retry. `ark_apiserver_storage_operations_total` with `status="lock_timeout"` counts only writes that failed after all attempts. A sustained non-zero rate means several writers are contending for the same objects, or the database is slow. See [Troubleshooting](#troubleshooting).
 
 ## Backups and restore
 
@@ -606,6 +605,6 @@ The `resources` table itself is yours — drop it manually if you are decommissi
 
 **`kubectl get agents` returns "the server doesn't have a resource type ...".** The APIService is not registered or not Available. Look at `kubectl get apiservice v1alpha1.ark.mckinsey.com -o yaml`.
 
-**Writes fail with `ServerTimeout` and `Retry-After: 1`.** A write waited more than 2 seconds for a row lock. Check `ark_apiserver_write_lock_timeouts_total` by `kind` to see which resource is contended, then look for the blocker in Postgres: `SELECT pid, pg_blocking_pids(pid) AS blocked_by, state, query FROM pg_stat_activity WHERE cardinality(pg_blocking_pids(pid)) > 0;`. See [Write lock waits](#write-lock-waits).
+**Writes fail with `ServerTimeout` and `Retry-After: 1`.** A write waited more than 2 seconds for a row lock on each of its 3 attempts. Check `ark_apiserver_write_lock_timeouts_total` by `kind` to see which resource is contended, then look for the blocker in Postgres: `SELECT pid, pg_blocking_pids(pid) AS blocked_by, state, query FROM pg_stat_activity WHERE cardinality(pg_blocking_pids(pid)) > 0;`. See [Write lock waits](#write-lock-waits).
 
 **Resources don't appear after `kubectl apply`, but no error.** Check `kubectl get events -A`. Confirm the apiserver pod is running and the replication slot exists in Postgres (`SELECT slot_name, active, wal_status FROM pg_replication_slots`).

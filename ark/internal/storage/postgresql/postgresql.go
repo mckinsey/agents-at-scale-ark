@@ -584,12 +584,14 @@ func (p *PostgreSQLBackend) Create(ctx context.Context, kind, namespace, name st
 
 	var rv, generation int64
 	var createdAt time.Time
-	err = p.db.QueryRowContext(ctx, insertResourceSQL, kind, namespace, name, resource.Metadata.UID, specJSON, statusJSON, string(labelsJSON), string(annotationsJSON), string(finalizersJSON), ownerRefsJSON, p.converter.APIVersion(kind)).Scan(&rv, &generation, &createdAt)
+	err = retryLockTimeout(ctx, kind, func() error {
+		return p.db.QueryRowContext(ctx, insertResourceSQL, kind, namespace, name, resource.Metadata.UID, specJSON, statusJSON, string(labelsJSON), string(annotationsJSON), string(finalizersJSON), ownerRefsJSON, p.converter.APIVersion(kind)).Scan(&rv, &generation, &createdAt)
+	})
 	if err != nil {
 		if pgErr, ok := err.(*pq.Error); ok && pgErr.Code == "23505" {
 			return storage.ErrAlreadyExists
 		}
-		return wrapWriteError(err, "insert resource", kind)
+		return wrapWriteError(err, "insert resource")
 	}
 
 	return nil
@@ -871,9 +873,11 @@ func (p *PostgreSQLBackend) Update(ctx context.Context, kind, namespace, name st
 	// so `deletion_timestamp IS NULL` detects the marking transition; a reconcile
 	// that re-sends an existing timestamp does not bump. jsonb equality is
 	// structural, so re-marshalled specs with reordered keys don't false-bump.
-	err = p.db.QueryRowContext(ctx, updateResourceSQL, specJSON, statusJSON, string(labelsJSON), string(annotationsJSON), string(finalizersJSON), ownerRefsJSON, deletionTS, kind, namespace, name, rv).Scan(&newRV, &newGen, &uid, &createdAt)
+	err = retryLockTimeout(ctx, kind, func() error {
+		return p.db.QueryRowContext(ctx, updateResourceSQL, specJSON, statusJSON, string(labelsJSON), string(annotationsJSON), string(finalizersJSON), ownerRefsJSON, deletionTS, kind, namespace, name, rv).Scan(&newRV, &newGen, &uid, &createdAt)
+	})
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return wrapWriteError(err, "update resource", kind)
+		return wrapWriteError(err, "update resource")
 	}
 
 	if errors.Is(err, sql.ErrNoRows) {
@@ -920,9 +924,11 @@ func (p *PostgreSQLBackend) UpdateStatus(ctx context.Context, kind, namespace, n
 	}
 
 	var newRV int64
-	err = p.db.QueryRowContext(ctx, updateStatusSQL, statusJSON, kind, namespace, name, rv).Scan(&newRV)
+	err = retryLockTimeout(ctx, kind, func() error {
+		return p.db.QueryRowContext(ctx, updateStatusSQL, statusJSON, kind, namespace, name, rv).Scan(&newRV)
+	})
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return wrapWriteError(err, "update resource status", kind)
+		return wrapWriteError(err, "update resource status")
 	}
 
 	if errors.Is(err, sql.ErrNoRows) {
@@ -939,12 +945,14 @@ func (p *PostgreSQLBackend) UpdateStatus(ctx context.Context, kind, namespace, n
 
 func (p *PostgreSQLBackend) Delete(ctx context.Context, kind, namespace, name string) error {
 	var rv int64
-	err := p.db.QueryRowContext(ctx, deleteResourceSQL, kind, namespace, name).Scan(&rv)
+	err := retryLockTimeout(ctx, kind, func() error {
+		return p.db.QueryRowContext(ctx, deleteResourceSQL, kind, namespace, name).Scan(&rv)
+	})
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return storage.ErrNotFound
 		}
-		return wrapWriteError(err, "delete resource", kind)
+		return wrapWriteError(err, "delete resource")
 	}
 
 	return nil

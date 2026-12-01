@@ -3,6 +3,7 @@
 package postgresql
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -39,25 +40,82 @@ func TestWriteQueriesAreBoundedByWriteLockTimeout(t *testing.T) {
 	}
 }
 
-func TestWrapWriteErrorMapsLockTimeoutAndCounts(t *testing.T) {
-	before := testutil.ToFloat64(writeLockTimeouts.WithLabelValues("WrapKind"))
-	err := wrapWriteError(&pq.Error{Code: "55P03"}, "update resource", "WrapKind")
+func TestWrapWriteErrorMapsLockTimeout(t *testing.T) {
+	err := wrapWriteError(&pq.Error{Code: "55P03"}, "update resource")
 	if !errors.Is(err, storage.ErrWriteLockTimeout) {
 		t.Fatalf("error = %v; want ErrWriteLockTimeout", err)
-	}
-	if got := testutil.ToFloat64(writeLockTimeouts.WithLabelValues("WrapKind")) - before; got != 1 {
-		t.Fatalf("counter delta = %v; want 1", got)
 	}
 }
 
 func TestWrapWriteErrorKeepsOtherErrors(t *testing.T) {
 	cause := errors.New("boom")
-	before := testutil.ToFloat64(writeLockTimeouts.WithLabelValues("WrapKind"))
-	err := wrapWriteError(cause, "update resource", "WrapKind")
+	err := wrapWriteError(cause, "update resource")
 	if errors.Is(err, storage.ErrWriteLockTimeout) || !errors.Is(err, cause) {
 		t.Fatalf("error = %v; want the original cause, not a lock timeout", err)
 	}
-	if got := testutil.ToFloat64(writeLockTimeouts.WithLabelValues("WrapKind")) - before; got != 0 {
-		t.Fatalf("counter delta = %v; want 0", got)
+}
+
+func lockTimeoutsFor(kind string) float64 {
+	return testutil.ToFloat64(writeLockTimeouts.WithLabelValues(kind))
+}
+
+func TestRetryLockTimeoutRetriesUntilWriteSucceeds(t *testing.T) {
+	before := lockTimeoutsFor("RetryOK")
+	calls := 0
+	err := retryLockTimeout(context.Background(), "RetryOK", func() error {
+		calls++
+		if calls == 1 {
+			return &pq.Error{Code: "55P03"}
+		}
+		return nil
+	})
+	if err != nil || calls != 2 {
+		t.Fatalf("error = %v, calls = %d; want nil after 2 calls", err, calls)
+	}
+	if got := lockTimeoutsFor("RetryOK") - before; got != 1 {
+		t.Fatalf("counter delta = %v; want 1", got)
+	}
+}
+
+func TestRetryLockTimeoutGivesUpAfterMaxAttempts(t *testing.T) {
+	before := lockTimeoutsFor("RetryExhausted")
+	calls := 0
+	err := retryLockTimeout(context.Background(), "RetryExhausted", func() error {
+		calls++
+		return &pq.Error{Code: "55P03"}
+	})
+	if !errors.Is(wrapWriteError(err, "update resource"), storage.ErrWriteLockTimeout) {
+		t.Fatalf("error = %v; want the lock timeout", err)
+	}
+	if calls != writeLockAttempts {
+		t.Fatalf("calls = %d; want %d", calls, writeLockAttempts)
+	}
+	if got := lockTimeoutsFor("RetryExhausted") - before; got != float64(writeLockAttempts) {
+		t.Fatalf("counter delta = %v; want %d", got, writeLockAttempts)
+	}
+}
+
+func TestRetryLockTimeoutDoesNotRetryOtherErrors(t *testing.T) {
+	cause := &pq.Error{Code: "23505"}
+	calls := 0
+	err := retryLockTimeout(context.Background(), "RetryOther", func() error {
+		calls++
+		return cause
+	})
+	if !errors.Is(err, cause) || calls != 1 {
+		t.Fatalf("error = %v, calls = %d; want the original error after 1 call", err, calls)
+	}
+}
+
+func TestRetryLockTimeoutStopsWhenContextIsDone(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	calls := 0
+	err := retryLockTimeout(ctx, "RetryCanceled", func() error {
+		calls++
+		return &pq.Error{Code: "55P03"}
+	})
+	if !errors.Is(wrapWriteError(err, "update resource"), storage.ErrWriteLockTimeout) || calls != 1 {
+		t.Fatalf("error = %v, calls = %d; want the lock timeout after 1 call", err, calls)
 	}
 }
