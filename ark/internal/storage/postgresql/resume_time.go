@@ -46,22 +46,20 @@ func (p *PostgreSQLBackend) resumeReplayFloor(ctx context.Context, startRV int64
 	if startRV <= 0 {
 		return 0
 	}
-	var anchor time.Time
+	var hasAnchor bool
+	var floor sql.NullInt64
 	err := p.db.QueryRowContext(ctx,
-		`SELECT updated_at FROM resources WHERE resource_version <= $1 ORDER BY resource_version DESC LIMIT 1`,
-		startRV).Scan(&anchor)
-	if err != nil {
+		`WITH anchor AS (
+			SELECT updated_at FROM resources WHERE resource_version <= $1 ORDER BY resource_version DESC LIMIT 1
+		)
+		SELECT
+			EXISTS (SELECT 1 FROM anchor),
+			(SELECT r.resource_version FROM resources r, anchor a
+				WHERE r.resource_version <= $1 AND r.updated_at < a.updated_at - $2::float8 * interval '1 second'
+				ORDER BY r.resource_version DESC LIMIT 1)`,
+		startRV, resumeReplayWindow.Seconds()).Scan(&hasAnchor, &floor)
+	if err != nil || !hasAnchor {
 		return fallback
 	}
-	var floor int64
-	err = p.db.QueryRowContext(ctx,
-		`SELECT resource_version FROM resources WHERE resource_version <= $1 AND updated_at < $2 ORDER BY resource_version DESC LIMIT 1`,
-		startRV, anchor.Add(-resumeReplayWindow)).Scan(&floor)
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0
-	}
-	if err != nil {
-		return fallback
-	}
-	return floor
+	return floor.Int64
 }
