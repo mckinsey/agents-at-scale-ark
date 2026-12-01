@@ -14,7 +14,7 @@ from kubernetes_asyncio.client.rest import ApiException
 from ark_sdk.impersonation import ImpersonationConfig
 from ark_sdk.k8s import get_context
 
-from ark_sdk.client import with_ark_client
+from ...core.k8s_clients import with_ark_client
 
 from ...auth.dependencies import get_impersonation_config
 from ...constants.query_param_descriptions import NAMESPACE_DESCRIPTION

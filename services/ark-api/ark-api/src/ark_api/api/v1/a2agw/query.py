@@ -4,7 +4,8 @@ import uuid
 from datetime import datetime
 from typing import Optional
 
-from ark_sdk.client import V1_ALPHA1, with_ark_client
+from ark_sdk.client import V1_ALPHA1
+from ....core.k8s_clients import with_ark_client
 from ark_sdk.impersonation import ImpersonationConfig
 from ark_sdk.models.query_v1alpha1 import QueryV1alpha1
 from ark_sdk.models.query_v1alpha1_spec import QueryV1alpha1Spec

@@ -30,6 +30,7 @@ class BaseTestCase(unittest.TestCase):
         self.mock_client_instance = Mock()
         self.mock_api_client = Mock()
         mock_client.return_value = self.mock_client_instance
+        self.mock_client_class = mock_client
         mock_custom_api.return_value = self.mock_api_client
         
         # Sample resource data

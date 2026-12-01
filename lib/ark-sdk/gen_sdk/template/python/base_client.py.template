@@ -13,7 +13,7 @@ import asyncio
 from dataclasses import dataclass
 from typing import List, Optional, Dict, Any, TypeVar, Generic, Type
 from kubernetes import client, config
-from ark_sdk.k8s import get_context, create_sync_api_client, release_api_client
+from ark_sdk.k8s import get_context, create_sync_api_client
 import yaml
 import json
 
@@ -92,8 +92,19 @@ class ARKResourceClient(Generic[T]):
         model_class: Type[T],
         namespace: str = "default",
         default_headers: Optional[Dict[str, str]] = None,
-        user_agent: Optional[str] = None
+        user_agent: Optional[str] = None,
+        api_client: Optional[client.ApiClient] = None
     ):
+        """Create a client for one ARK resource kind.
+
+        When ``api_client`` is given, the caller owns it: it must already carry
+        any user-agent and impersonation headers, and close_ark_client leaves it
+        open so it can be reused across requests. Passing ``default_headers`` as
+        well is rejected, since those headers would silently not be applied.
+        """
+        if api_client is not None and default_headers:
+            raise ValueError("default_headers cannot be combined with a caller-owned api_client")
+
         self.api_version = api_version
         self.kind = kind
         self.plural = plural
@@ -105,7 +116,8 @@ class ARKResourceClient(Generic[T]):
 
         self.user_agent = user_agent
         self.default_headers = default_headers
-        self.api_client = self._configured_api_client()
+        self.owns_api_client = api_client is None
+        self.api_client = api_client if api_client is not None else self._configured_api_client()
         self.custom_api = client.CustomObjectsApi(self.api_client)
 
     def _configured_api_client(self) -> client.ApiClient:
@@ -156,21 +168,14 @@ class ARKResourceClient(Generic[T]):
         """
         ns = namespace or self.namespace
 
-        # Create fresh client for GET to avoid caching stale data
-        fresh_api_client = self._configured_api_client()
-        fresh_custom_api = client.CustomObjectsApi(fresh_api_client)
-
-        try:
-            result = fresh_custom_api.get_namespaced_custom_object(
-                group=self.group,
-                version=self.version,
-                namespace=ns,
-                plural=self.plural,
-                name=name
-            )
-            return self._dict_to_model(result)
-        finally:
-            release_api_client(fresh_api_client)
+        result = self.custom_api.get_namespaced_custom_object(
+            group=self.group,
+            version=self.version,
+            namespace=ns,
+            plural=self.plural,
+            name=name
+        )
+        return self._dict_to_model(result)
     
     def list(self, namespace: Optional[str] = None, label_selector: Optional[str] = None) -> List[T]:
         """List all resources
@@ -187,23 +192,16 @@ class ARKResourceClient(Generic[T]):
         if label_selector:
             kwargs['label_selector'] = label_selector
 
-        # Create fresh client for LIST to avoid caching stale data
-        fresh_api_client = self._configured_api_client()
-        fresh_custom_api = client.CustomObjectsApi(fresh_api_client)
+        result = self.custom_api.list_namespaced_custom_object(
+            group=self.group,
+            version=self.version,
+            namespace=ns,
+            plural=self.plural,
+            **kwargs
+        )
 
-        try:
-            result = fresh_custom_api.list_namespaced_custom_object(
-                group=self.group,
-                version=self.version,
-                namespace=ns,
-                plural=self.plural,
-                **kwargs
-            )
-
-            items = result.get('items', [])
-            return [self._dict_to_model(item) for item in items]
-        finally:
-            release_api_client(fresh_api_client)
+        items = result.get('items', [])
+        return [self._dict_to_model(item) for item in items]
 
     def list_page(
         self,
@@ -235,28 +233,21 @@ class ARKResourceClient(Generic[T]):
         if continue_token is not None:
             kwargs['_continue'] = continue_token
 
-        # Create fresh client for LIST to avoid caching stale data
-        fresh_api_client = self._configured_api_client()
-        fresh_custom_api = client.CustomObjectsApi(fresh_api_client)
+        result = self.custom_api.list_namespaced_custom_object(
+            group=self.group,
+            version=self.version,
+            namespace=ns,
+            plural=self.plural,
+            **kwargs
+        )
 
-        try:
-            result = fresh_custom_api.list_namespaced_custom_object(
-                group=self.group,
-                version=self.version,
-                namespace=ns,
-                plural=self.plural,
-                **kwargs
-            )
-
-            metadata = result.get('metadata', {})
-            items = result.get('items', [])
-            return ListResult(
-                items=[self._dict_to_model(item) for item in items],
-                continue_token=metadata.get('continue') or None,
-                remaining_item_count=metadata.get('remainingItemCount'),
-            )
-        finally:
-            release_api_client(fresh_api_client)
+        metadata = result.get('metadata', {})
+        items = result.get('items', [])
+        return ListResult(
+            items=[self._dict_to_model(item) for item in items],
+            continue_token=metadata.get('continue') or None,
+            remaining_item_count=metadata.get('remainingItemCount'),
+        )
 
     def update(self, resource: T, namespace: Optional[str] = None) -> T:
         """Update an existing resource
@@ -397,9 +388,11 @@ class ARKResourceClient(Generic[T]):
 class _ARKClient:
     """Base ARK client class"""
 
-    def __init__(self, namespace: Optional[str] = None, default_headers: Optional[Dict[str, str]] = None, user_agent: Optional[str] = None):
+    def __init__(self, namespace: Optional[str] = None, default_headers: Optional[Dict[str, str]] = None, user_agent: Optional[str] = None, shared_api_client: Optional[client.ApiClient] = None):
         if namespace is None:
             namespace = get_context()["namespace"]
         self.namespace = namespace
+        self.shared_api_client = shared_api_client
         self.default_headers = default_headers
+        self.resource_default_headers = None if shared_api_client is not None else default_headers
         self.user_agent = user_agent

@@ -6,7 +6,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException
 from kubernetes_asyncio import client
 from kubernetes_asyncio.client.exceptions import ApiException
-from ark_sdk.k8s import create_api_client
+from ...core.k8s_clients import create_api_client
 
 from ark_sdk.models.kubernetes import NamespaceResponse, NamespaceListResponse, NamespaceCreateRequest
 from ark_sdk.impersonation import ImpersonationConfig
