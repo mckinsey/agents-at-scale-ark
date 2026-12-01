@@ -1,6 +1,6 @@
 {
   "name": "@agents-at-scale/ark",
-  "version": "0.2.0-rc.3",
+  "version": "0.2.0",
   "description": "Ark CLI - Interactive terminal interface for ARK agents",
   "main": "dist/index.js",
   "type": "module",
@@ -93,7 +93,7 @@
     "rollup": "4.59.0",
     "hono": "^4.12.25",
     "@hono/node-server": "^2.0.5",
-    "flatted": "^3.4.2",
+    "flatted": "^3.5.0",
     "tar": "^7.5.11",
     "express-rate-limit": "^8.3.0",
     "fast-uri": "^4.2.3",

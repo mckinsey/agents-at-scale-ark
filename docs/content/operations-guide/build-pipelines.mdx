@@ -41,7 +41,7 @@ For the complete release process including RC and stable release cycles, artifac
 1. **Continuous Commit Analysis** (On every push to main)
    - Release Please runs after all CI checks pass (the `release-please` step inside the `check-release` job in `.github/workflows/cicd.yaml`)
    - Analyzes all commits since the last release using conventional commit format
-   - Version bump policy (current: 0.1.73): {/* x-release-please-version */}
+   - Version bump policy (current: 0.2.0): {/* x-release-please-version */}
      - **Every scheduled release bumps the minor version** (e.g. `0.1.73` → `0.2.0` → `0.3.0`), regardless of whether the cycle contains `feat:`, `fix:`, or only `feat!:`/`BREAKING CHANGE:` commits. At the start of each cycle the `check-release` job in `.github/workflows/cicd.yaml` forces the next minor as the RC base (`release-as`), so a `fix:`-only cycle still moves to the next minor rather than a patch.
      - **Patch versions are reserved for hotfixes** shipped out-of-band via `hotfix-release.yaml` (e.g. `0.3.0` → `0.3.1`), not for scheduled releases.
      - Commit types still drive the **changelog** sections; `docs:`, `chore:`, `refactor:`, etc. appear in the changelog but never change the number on their own.
