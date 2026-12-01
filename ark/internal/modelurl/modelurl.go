@@ -94,6 +94,34 @@ func Validate(baseURL string) error {
 	return nil
 }
 
+func ValidateToolURL(toolURL string) error {
+	parsed, err := url.Parse(toolURL)
+	if err != nil {
+		return reject(RuleInvalidURL, "invalid URL format: %w", err)
+	}
+
+	if parsed.Scheme == "file" || parsed.Scheme == "data" || parsed.Scheme == "javascript" || parsed.Scheme == "ftp" {
+		return reject(RuleScheme, "invalid URL format: unsupported scheme %s://", parsed.Scheme)
+	}
+
+	if parsed.Scheme == "" {
+		return reject(RuleScheme, "invalid URL format: missing scheme")
+	}
+
+	host := parsed.Hostname()
+	if host == "" {
+		return reject(RuleHostname, "URL must contain a hostname")
+	}
+
+	if ip := net.ParseIP(host); ip != nil {
+		if err := validateIPAddress(ip); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
 func ConfiguredAllowlists() (domains, privateRanges int) {
 	return len(whitelistedDomains()), len(allowedPrivateIPRanges())
 }
