@@ -15,7 +15,7 @@ const redactedPlaceholder = "[REDACTED]"
 // the shared val group here cannot represent), so it is excluded from this alternation.
 var keyAnchoredPattern = regexp.MustCompile(
 	`(?i)(?P<key>['"]?(?:access_token|refresh_token|client_secret|code_verifier|authorization|` +
-		`password|passwd|api_key|apikey|api-key|secret|client_key|aws_secret_access_key|` +
+		`password|passwd|api_key|apikey|api-key|secret|secret_key|client_key|aws_secret_access_key|` +
 		`secret_access_key|private_key|token)['"]?)` +
 		`(?P<sep>\s*[=:]\s*)` +
 		`(?P<val>'[^']*'|"[^"]*"|(?:[Bb]earer|[Bb]asic)\s+[^\s,;]+|[^\s,;&}'"]+)`,
