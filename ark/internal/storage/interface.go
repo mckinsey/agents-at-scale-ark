@@ -17,6 +17,8 @@ var (
 	ErrAlreadyExists   = errors.New("already exists")
 	ErrInvalidRequest  = errors.New("invalid request")
 	ErrResourceExpired = errors.New("resource version too old")
+	// ErrWriteLockTimeout means a write gave up waiting for a row lock and changed nothing.
+	ErrWriteLockTimeout = errors.New("write timed out waiting for a lock")
 )
 
 type ListOptions struct {
