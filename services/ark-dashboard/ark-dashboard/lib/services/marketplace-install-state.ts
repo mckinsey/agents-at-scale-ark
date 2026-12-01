@@ -52,3 +52,7 @@ export function isInstalledState(
 ): boolean {
   return state === 'installed' || state === 'platform-managed';
 }
+
+export function installDisplayName(record: MarketplaceInstallRecord): string {
+  return record.itemName ?? record.release;
+}

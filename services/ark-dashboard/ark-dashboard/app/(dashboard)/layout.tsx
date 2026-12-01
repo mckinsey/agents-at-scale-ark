@@ -2,6 +2,7 @@
 
 import { AppSidebar } from '@/components/app-sidebar';
 import ChatManager from '@/components/chat-manager';
+import { MarketplaceInstallWatcher } from '@/components/marketplace/marketplace-install-watcher';
 import { OnboardingManager } from '@/components/onboarding/onboarding-manager';
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar';
 import { Spinner } from '@/components/ui/spinner';
@@ -41,6 +42,7 @@ export default function DashboardLayout({
           <SidebarInset className="h-screen min-w-0 overflow-x-hidden overflow-y-auto px-12 pt-10 pb-5 transition-[width,margin,padding] duration-500 ease-[cubic-bezier(0.34,1.56,0.64,1)]">
             {children}
           </SidebarInset>
+          <MarketplaceInstallWatcher />
         </NavigationGuardProvider>
         <ChatManager />
       </SidebarProvider>
