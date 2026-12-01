@@ -122,7 +122,13 @@ func getResource(ctx context.Context, backend storage.Backend, config ResourceCo
 	}
 	obj, err := backend.Get(sctx, config.Kind, namespace, name)
 	if err != nil {
-		metrics.RecordStorageOperation(operation, config.Kind, "error")
+		if !errors.Is(err, storage.ErrNotFound) {
+			outcome, apiErr := classifyStorageError(err, fmt.Errorf("failed to get %s: %w", config.SingularName, err))
+			metrics.RecordStorageOperation(operation, config.Kind, outcome)
+			metrics.RecordStorageLatency(operation, config.Kind, start)
+			return nil, apiErr
+		}
+		metrics.RecordStorageOperation(operation, config.Kind, "not_found")
 		metrics.RecordStorageLatency(operation, config.Kind, start)
 		return nil, apierrors.NewNotFound(schema.GroupResource{Group: arkv1alpha1.GroupVersion.Group, Resource: config.Resource}, name)
 	}
@@ -291,6 +297,12 @@ func (s *GenericStorage) Update(ctx context.Context, name string, objInfo rest.U
 	defer cancel()
 	existing, err := s.backend.Get(sctx, s.config.Kind, namespace, name)
 	if err != nil {
+		if !errors.Is(err, storage.ErrNotFound) {
+			outcome, apiErr := classifyStorageError(err, fmt.Errorf("failed to get %s for update: %w", s.config.SingularName, err))
+			metrics.RecordStorageOperation("update", s.config.Kind, outcome)
+			metrics.RecordStorageLatency("update", s.config.Kind, start)
+			return nil, false, apiErr
+		}
 		if forceAllowCreate {
 			obj, err := objInfo.UpdatedObject(ctx, nil)
 			if err != nil {
@@ -300,6 +312,7 @@ func (s *GenericStorage) Update(ctx context.Context, name string, objInfo rest.U
 			return created, true, err
 		}
 		metrics.RecordStorageOperation("update", s.config.Kind, "not_found")
+		metrics.RecordStorageLatency("update", s.config.Kind, start)
 		return nil, false, apierrors.NewNotFound(schema.GroupResource{Group: arkv1alpha1.GroupVersion.Group, Resource: s.config.Resource}, name)
 	}
 
