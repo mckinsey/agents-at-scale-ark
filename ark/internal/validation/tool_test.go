@@ -24,6 +24,37 @@ func TestValidateTool(t *testing.T) { //nolint:gocognit
 		}
 	})
 
+	t.Run("allows http tool to cluster-internal service", func(t *testing.T) {
+		tool := &arkv1alpha1.Tool{
+			Spec: arkv1alpha1.ToolSpec{
+				Type: ToolTypeHTTP,
+				HTTP: &arkv1alpha1.HTTPSpec{URL: "http://mock-weather-api/v1/forecast", Method: "GET"},
+			},
+		}
+		if _, err := ValidateTool(tool); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	})
+
+	t.Run("rejects http tool pointing at metadata or internal addresses", func(t *testing.T) {
+		for _, u := range []string{
+			"http://169.254.169.254/latest/meta-data/",
+			"http://127.0.0.1/",
+			"http://10.0.0.1/",
+			"file:///etc/passwd",
+		} {
+			tool := &arkv1alpha1.Tool{
+				Spec: arkv1alpha1.ToolSpec{
+					Type: ToolTypeHTTP,
+					HTTP: &arkv1alpha1.HTTPSpec{URL: u, Method: "GET"},
+				},
+			}
+			if _, err := ValidateTool(tool); err == nil {
+				t.Errorf("expected error for URL %q", u)
+			}
+		}
+	})
+
 	t.Run("rejects http tool without spec", func(t *testing.T) {
 		tool := &arkv1alpha1.Tool{
 			Spec: arkv1alpha1.ToolSpec{Type: ToolTypeHTTP},
