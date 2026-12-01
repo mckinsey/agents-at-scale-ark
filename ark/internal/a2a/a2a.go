@@ -25,6 +25,7 @@ import (
 	arkv1alpha1 "mckinsey.com/ark/api/v1alpha1"
 	arkv1prealpha1 "mckinsey.com/ark/api/v1prealpha1"
 	"mckinsey.com/ark/internal/eventing"
+	"mckinsey.com/ark/internal/modelurl"
 	"mckinsey.com/ark/internal/resolution"
 )
 
@@ -423,6 +424,10 @@ func validateA2AClient(address string, headers []arkv1prealpha1.Header, ctx cont
 }
 
 func createA2ARequest(ctx context.Context, agentCardURL string, headers []arkv1prealpha1.Header, k8sClient client.Client, namespace string) (*http.Request, error) {
+	if err := modelurl.ValidateServiceURL(agentCardURL); err != nil {
+		return nil, fmt.Errorf("A2A address not allowed: %w", err)
+	}
+
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, agentCardURL, nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create request: %w", err)

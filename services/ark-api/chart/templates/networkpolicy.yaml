@@ -15,6 +15,7 @@ spec:
       app: {{ .Values.app.name }}
   policyTypes:
     - Ingress
+    - Egress
   ingress:
     - from:
         - podSelector: {}
@@ -26,4 +27,19 @@ spec:
       ports:
         - port: {{ .Values.service.targetPort }}
           protocol: TCP
+  egress:
+    # Allow all egress except the cloud metadata / link-local range. ark-api
+    # proxies requests to tenant-set A2AServer/MCPServer addresses, so this
+    # blocks reading the metadata endpoint back through the proxy even when a
+    # permitted hostname resolves to it. DNS, cluster services and upstreams
+    # stay reachable.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 169.254.0.0/16
+        - ipBlock:
+            cidr: ::/0
+            except:
+              - fe80::/10
 {{- end }}

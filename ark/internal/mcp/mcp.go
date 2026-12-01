@@ -15,6 +15,7 @@ import (
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	arkv1alpha1 "mckinsey.com/ark/api/v1alpha1"
 	"mckinsey.com/ark/internal/common"
+	"mckinsey.com/ark/internal/modelurl"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 )
@@ -144,6 +145,10 @@ func performBackoff(ctx context.Context, attempt int, url string) error {
 }
 
 func createTransport(url string, headers map[string]string, transportType string) (mcpsdk.Transport, *headerTransport, error) {
+	if err := modelurl.ValidateServiceURL(url); err != nil {
+		return nil, nil, fmt.Errorf("MCP address not allowed: %w", err)
+	}
+
 	httpClient := &http.Client{}
 
 	// Always install a headerTransport so 401 responses can be captured,

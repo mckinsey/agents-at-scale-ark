@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -26,7 +27,17 @@ import (
 	"mckinsey.com/ark/internal/telemetry"
 )
 
-var toolHTTPClient = &http.Client{Transport: common.NewSharedTransport()}
+var toolHTTPClient = &http.Client{Transport: newToolTransport()}
+
+func newToolTransport() *http.Transport {
+	transport := common.NewSharedTransport()
+	transport.DialContext = (&net.Dialer{
+		Timeout:   30 * time.Second,
+		KeepAlive: 30 * time.Second,
+		Control:   modelurl.DialControl,
+	}).DialContext
+	return transport
+}
 
 type ToolDefinition struct {
 	Name        string         `json:"name"`
