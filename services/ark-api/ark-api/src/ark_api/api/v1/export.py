@@ -1,5 +1,4 @@
 """Export API endpoints for Ark resources."""
-import asyncio
 import logging
 import yaml
 import zipfile
@@ -9,17 +8,17 @@ from datetime import datetime, timezone
 from typing import Dict, List, Optional, Any
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import StreamingResponse
-from kubernetes import client
-from kubernetes.client import CustomObjectsApi
-from kubernetes.client.rest import ApiException
+from kubernetes_asyncio import client
+from kubernetes_asyncio.client import CustomObjectsApi
+from kubernetes_asyncio.client.rest import ApiException
 
-from ark_sdk.k8s import create_sync_api_client
+from ark_sdk.k8s import create_api_client
 from ark_sdk.client import with_ark_client
 from ark_sdk.impersonation import ImpersonationConfig
 
 from ...auth.dependencies import get_impersonation_config
 from ...utils.helpers import parse_iso_timestamp
-from .client_utils import get_impersonating_sync_api_client
+from .client_utils import get_impersonating_api_client
 from ...models.export import (
     ExportRequest,
     ExportHistoryResponse,
@@ -40,14 +39,14 @@ EXPORT_CONFIGMAP_NAME = "ark-export-metadata"
 EXPORT_CONFIGMAP_NAMESPACE = get_current_context()['namespace']
 
 
-async def get_export_history() -> Dict[str, Any]:  # NOSONAR - Async for consistency with project architecture
+async def get_export_history() -> Dict[str, Any]:
     """Get export history from ConfigMap."""
     try:
-        v1 = client.CoreV1Api(create_sync_api_client())
-        cm = v1.read_namespaced_config_map(
-            name=EXPORT_CONFIGMAP_NAME,
-            namespace=EXPORT_CONFIGMAP_NAMESPACE
-        )
+        async with create_api_client() as api:
+            cm = await client.CoreV1Api(api).read_namespaced_config_map(
+                name=EXPORT_CONFIGMAP_NAME,
+                namespace=EXPORT_CONFIGMAP_NAMESPACE
+            )
         return json.loads(cm.data.get("history", "{}"))
     except ApiException as e:
         if e.status == 404:
@@ -61,23 +60,24 @@ async def get_export_history() -> Dict[str, Any]:  # NOSONAR - Async for consist
 async def update_export_history(timestamp: datetime, resource_counts: Dict[str, int]):
     """Update export history in ConfigMap."""
     try:
-        v1 = client.CoreV1Api(create_sync_api_client())
         history = await get_export_history()
 
         history["last_export"] = timestamp.isoformat()
         history["export_count"] = history.get("export_count", 0) + 1
         history["last_resource_counts"] = resource_counts
 
-        cm = v1.read_namespaced_config_map(
-            name=EXPORT_CONFIGMAP_NAME,
-            namespace=EXPORT_CONFIGMAP_NAMESPACE
-        )
-        cm.data["history"] = json.dumps(history)
-        v1.patch_namespaced_config_map(
-            name=EXPORT_CONFIGMAP_NAME,
-            namespace=EXPORT_CONFIGMAP_NAMESPACE,
-            body=cm
-        )
+        async with create_api_client() as api:
+            v1 = client.CoreV1Api(api)
+            cm = await v1.read_namespaced_config_map(
+                name=EXPORT_CONFIGMAP_NAME,
+                namespace=EXPORT_CONFIGMAP_NAMESPACE
+            )
+            cm.data["history"] = json.dumps(history)
+            await v1.patch_namespaced_config_map(
+                name=EXPORT_CONFIGMAP_NAME,
+                namespace=EXPORT_CONFIGMAP_NAMESPACE,
+                body=cm
+            )
     except Exception as e:
         logger.error(f"Failed to update export history: {e}")
 
@@ -135,46 +135,35 @@ async def _collect_workflows(
     impersonation: Optional[ImpersonationConfig] = None,
 ) -> List[Dict[str, Any]]:
     """Collect Argo WorkflowTemplates."""
-    def _fetch_workflows_sync():
-        """Synchronous helper to fetch workflow templates."""
-        items = []
-        custom_api = CustomObjectsApi(get_impersonating_sync_api_client(impersonation))
+    items = []
+    try:
+        if not namespace:
+            namespace = get_current_context()['namespace']
 
-        try:
-            # Determine namespace
-            nonlocal namespace
-            if not namespace:
-                namespace = get_current_context()['namespace']
-
-            # Fetch WorkflowTemplates
-            workflow_templates = custom_api.list_namespaced_custom_object(
+        async with get_impersonating_api_client(impersonation) as api:
+            workflow_templates = await CustomObjectsApi(api).list_namespaced_custom_object(
                 group="argoproj.io",
                 version="v1alpha1",
                 namespace=namespace,
                 plural="workflowtemplates"
             )
 
-            # Pre-calculate filter list to avoid repeated dict lookups
-            filter_names = resource_ids.get("workflows") if resource_ids else None
+        filter_names = resource_ids.get("workflows") if resource_ids else None
 
-            for template in workflow_templates.get("items", []):
-                template_name = template["metadata"]["name"]
-                if filter_names is None or template_name in filter_names:
-                    items.append(template)
+        for template in workflow_templates.get("items", []):
+            template_name = template["metadata"]["name"]
+            if filter_names is None or template_name in filter_names:
+                items.append(template)
 
-        except ApiException as e:
-            if e.status == 404:
-                logger.warning("WorkflowTemplates CRD not found - Argo Workflows may not be installed")
-            else:
-                logger.error(f"Failed to fetch WorkflowTemplates: {e}")
-        except (KeyError, TypeError) as e:
-            logger.error(f"Invalid WorkflowTemplate structure: {e}")
+    except ApiException as e:
+        if e.status == 404:
+            logger.warning("WorkflowTemplates CRD not found - Argo Workflows may not be installed")
+        else:
+            logger.error(f"Failed to fetch WorkflowTemplates: {e}")
+    except (KeyError, TypeError) as e:
+        logger.error(f"Invalid WorkflowTemplate structure: {e}")
 
-        return items
-
-    # Run synchronous code in thread pool to avoid blocking the event loop
-    return await asyncio.to_thread(_fetch_workflows_sync)
-
+    return items
 
 
 async def collect_resources(
