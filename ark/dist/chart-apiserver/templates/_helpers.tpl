@@ -117,9 +117,12 @@ manifest.
 
 {{/*
 postgresMigrateUrl builds the golang-migrate -database URL. The migration (owner)
-role is used when configured, falling back to the runtime role. TLS material, when
-configured, is passed as client-side file paths that golang-migrate reads from the
-mounted secret.
+role is used when configured, falling back to the runtime role. The password is
+deliberately kept out of the URL and supplied via the PGPASSWORD env var instead:
+Kubernetes substitutes $(VAR) in args verbatim, so a password containing
+URL-reserved characters (/, #, %, ...) would corrupt the URL and fail the hook.
+lib/pq reads PGPASSWORD from the environment. TLS material, when configured, is
+passed as client-side file paths that golang-migrate reads from the mounted secret.
 */}}
 {{- define "ark-apiserver.postgresMigrateUrl" -}}
 {{- $migUser := .Values.postgresql.migration.user | default .Values.postgresql.user -}}
@@ -135,5 +138,5 @@ mounted secret.
 {{- if and .Values.postgresql.sslSecretName .Values.postgresql.sslClientKeyKey -}}
 {{- $params = append $params (printf "sslkey=/etc/ark/postgres-tls/%s" .Values.postgresql.sslClientKeyKey) -}}
 {{- end -}}
-{{- printf "postgres://%s:$(PGPASSWORD)@%s:%v/%s?%s" $user $host .Values.postgresql.port .Values.postgresql.database (join "&" $params) -}}
+{{- printf "postgres://%s@%s:%v/%s?%s" $user $host .Values.postgresql.port .Values.postgresql.database (join "&" $params) -}}
 {{- end }}

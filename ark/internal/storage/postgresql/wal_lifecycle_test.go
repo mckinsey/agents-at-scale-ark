@@ -60,7 +60,7 @@ func TestAssertSchemaCompatible_CompatibleVersion(t *testing.T) {
 	defer func() { _ = db.Close() }()
 
 	mock.ExpectQuery("SELECT version, dirty FROM schema_migrations").
-		WillReturnRows(sqlmock.NewRows([]string{"version", "dirty"}).AddRow(expectedSchemaVersion, false))
+		WillReturnRows(sqlmock.NewRows([]string{"version", "dirty"}).AddRow(schemaVersion, false))
 
 	if err := assertSchemaCompatible(context.Background(), db); err != nil {
 		t.Fatalf("assertSchemaCompatible: %v", err)
@@ -96,14 +96,14 @@ func TestAssertSchemaCompatible_Errors(t *testing.T) {
 			name: "dirty schema",
 			expect: func(mock sqlmock.Sqlmock) {
 				mock.ExpectQuery("SELECT version, dirty FROM schema_migrations").
-					WillReturnRows(sqlmock.NewRows([]string{"version", "dirty"}).AddRow(expectedSchemaVersion, true))
+					WillReturnRows(sqlmock.NewRows([]string{"version", "dirty"}).AddRow(schemaVersion, true))
 			},
 		},
 		{
-			name: "database too old",
+			name: "database behind this build",
 			expect: func(mock sqlmock.Sqlmock) {
 				mock.ExpectQuery("SELECT version, dirty FROM schema_migrations").
-					WillReturnRows(sqlmock.NewRows([]string{"version", "dirty"}).AddRow(minCompatibleSchemaVersion-1, false))
+					WillReturnRows(sqlmock.NewRows([]string{"version", "dirty"}).AddRow(schemaVersion-1, false))
 			},
 		},
 	}

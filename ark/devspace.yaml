@@ -16,6 +16,7 @@ images:
     image: ark-controller-migrate
     dockerfile: ./Dockerfile.migrate
     context: .
+    buildKit: {}
   ark-completions:
     image: ark-completions
     dockerfile: ./Dockerfile.completions

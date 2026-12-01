@@ -52,7 +52,7 @@ func TestSchemaVersionRecorded(t *testing.T) {
 		"SELECT version FROM "+schemaMigrationsTable+" LIMIT 1").Scan(&version); err != nil {
 		t.Fatalf("read schema version: %v", err)
 	}
-	if version != expectedSchemaVersion {
-		t.Errorf("recorded schema version = %d, want %d", version, expectedSchemaVersion)
+	if version != schemaVersion {
+		t.Errorf("recorded schema version = %d, want %d", version, schemaVersion)
 	}
 }
