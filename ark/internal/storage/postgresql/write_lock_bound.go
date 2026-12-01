@@ -14,8 +14,8 @@ import (
 
 const writeLockTimeout = 2 * time.Second
 
-var (
-	lockBoundCTE   = fmt.Sprintf(`WITH lb AS MATERIALIZED (SELECT set_config('lock_timeout', '%d', true)) `, writeLockTimeout.Milliseconds())
+const (
+	lockBoundCTE   = `WITH lb AS MATERIALIZED (SELECT set_config('lock_timeout', '2000', true)) `
 	lockBoundGuard = ` AND EXISTS (SELECT 1 FROM lb)`
 )
 

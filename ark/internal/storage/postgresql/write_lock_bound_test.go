@@ -4,6 +4,8 @@ package postgresql
 
 import (
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/lib/pq"
@@ -16,6 +18,13 @@ func TestReplayWindowCoversWriteLockTimeout(t *testing.T) {
 	if resumeReplayWindow < 2*writeLockTimeout+resumeTimeSlack {
 		t.Fatalf("resumeReplayWindow %v must exceed 2*writeLockTimeout %v plus slack %v, or a write that waited for a lock can fall below the replay floor",
 			resumeReplayWindow, 2*writeLockTimeout, resumeTimeSlack)
+	}
+}
+
+func TestLockBoundCTEMatchesWriteLockTimeout(t *testing.T) {
+	want := fmt.Sprintf("set_config('lock_timeout', '%d', true)", writeLockTimeout.Milliseconds())
+	if !strings.Contains(lockBoundCTE, want) {
+		t.Fatalf("lockBoundCTE %q does not set %q; it must follow writeLockTimeout %v", lockBoundCTE, want, writeLockTimeout)
 	}
 }
 
