@@ -2,12 +2,33 @@ import os
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
+import httpx
 from fastapi.testclient import TestClient
 from kubernetes_asyncio.client.rest import ApiException
 
 os.environ["AUTH_MODE"] = "open"
 
 RUN_PATH = "/v1/resources/apis/argoproj.io/v1alpha1/namespaces/default/workflows/wf/run"
+ARGO_URL = "http://argo-server.test:2746"
+REAL_ASYNC_CLIENT = httpx.AsyncClient
+ARCHIVE_PATH = "/artifact-files/default/workflows/wf/wf-123/outputs/main-logs"
+
+
+def access_review(allowed):
+    auth_api = Mock()
+    auth_api.create_self_subject_access_review = AsyncMock(return_value=Mock(status=Mock(allowed=allowed)))
+    return auth_api
+
+
+def argo_returning(calls, status_code=200, text="archived line\n"):
+    def handler(request):
+        calls.append(request.url.path)
+        return httpx.Response(status_code, text=text)
+
+    def factory(**kwargs):
+        return REAL_ASYNC_CLIENT(transport=httpx.MockTransport(handler), **kwargs)
+
+    return factory
 
 
 def workflow():
@@ -271,6 +292,83 @@ class TestGetWorkflowRun(unittest.TestCase):
         for value in (node["name"], node["display_name"], node["inputs"][0]["value"]):
             self.assertNotIn("sk-opaque-333", value)
             self.assertIn("bob", value)
+
+
+    @patch.dict(os.environ, {"ARGO_SERVER_URL": ARGO_URL})
+    @patch("ark_api.api.v1.resources.client.AuthorizationV1Api")
+    @patch("ark_api.api.v1.workflow_runs.CoreV1Api")
+    @patch("ark_api.api.v1.workflow_runs.create_dynamic_client")
+    def test_reads_the_archive_when_the_pod_is_gone(self, mock_dyn, mock_core, mock_auth, _api):
+        mock_auth.return_value = access_review(True)
+        self._dynamic_client(mock_dyn, workflow())
+        self._core(mock_core, [])
+        calls = []
+        archived = 'password=hunter2\nmsg="saving" argo=true\nlast line\n'
+
+        with patch("ark_api.api.v1.argo_server.httpx.AsyncClient", argo_returning(calls, text=archived)):
+            step = self.client.get(RUN_PATH).json()["nodes"][1]
+
+        self.assertEqual(step["log"], {"excerpt": "password=[REDACTED]\nlast line", "truncated": False, "source": "archive"})
+        self.assertIsNone(step["pod_name"])
+        self.assertEqual(calls, [ARCHIVE_PATH])
+
+    @patch.dict(os.environ, {"ARGO_SERVER_URL": ARGO_URL})
+    @patch("ark_api.api.v1.resources.client.AuthorizationV1Api")
+    @patch("ark_api.api.v1.workflow_runs.CoreV1Api")
+    @patch("ark_api.api.v1.workflow_runs.create_dynamic_client")
+    def test_reads_the_archive_when_container_logs_are_unavailable(self, mock_dyn, mock_core, mock_auth, _api):
+        mock_auth.return_value = access_review(True)
+        self._dynamic_client(mock_dyn, workflow())
+        self._core(mock_core, [pod()], log_error=ApiException(status=400, reason="container logs gone"))
+        calls = []
+
+        with patch("ark_api.api.v1.argo_server.httpx.AsyncClient", argo_returning(calls)):
+            step = self.client.get(RUN_PATH).json()["nodes"][1]
+
+        self.assertEqual(step["log"]["source"], "archive")
+        self.assertEqual(step["pod_name"], "wf-query-123")
+
+    @patch.dict(os.environ, {"ARGO_SERVER_URL": ARGO_URL})
+    @patch("ark_api.api.v1.resources.client.AuthorizationV1Api")
+    @patch("ark_api.api.v1.workflow_runs.CoreV1Api")
+    @patch("ark_api.api.v1.workflow_runs.create_dynamic_client")
+    def test_archive_requires_pod_log_access(self, mock_dyn, mock_core, mock_auth, _api):
+        mock_auth.return_value = access_review(False)
+        self._dynamic_client(mock_dyn, workflow())
+        self._core(mock_core, [])
+        calls = []
+
+        with patch("ark_api.api.v1.argo_server.httpx.AsyncClient", argo_returning(calls)):
+            r = self.client.get(RUN_PATH)
+
+        self.assertEqual(r.status_code, 403)
+        self.assertEqual(calls, [])
+
+    @patch.dict(os.environ, {"ARGO_SERVER_URL": ARGO_URL})
+    @patch("ark_api.api.v1.resources.client.AuthorizationV1Api")
+    @patch("ark_api.api.v1.workflow_runs.CoreV1Api")
+    @patch("ark_api.api.v1.workflow_runs.create_dynamic_client")
+    def test_argo_server_auth_failure_returns_the_run_without_the_log(self, mock_dyn, mock_core, mock_auth, _api):
+        mock_auth.return_value = access_review(True)
+        self._dynamic_client(mock_dyn, workflow())
+        self._core(mock_core, [])
+
+        with patch("ark_api.api.v1.argo_server.httpx.AsyncClient", argo_returning([], status_code=401)):
+            r = self.client.get(RUN_PATH)
+
+        self.assertEqual(r.status_code, 200)
+        self.assertIsNone(r.json()["nodes"][1]["log"])
+
+    @patch.dict(os.environ, {"ARGO_SERVER_URL": ""})
+    @patch("ark_api.api.v1.workflow_runs.CoreV1Api")
+    @patch("ark_api.api.v1.workflow_runs.create_dynamic_client")
+    def test_no_archive_lookup_without_argo_server(self, mock_dyn, mock_core, _api):
+        self._dynamic_client(mock_dyn, workflow())
+        self._core(mock_core, [])
+
+        step = self.client.get(RUN_PATH).json()["nodes"][1]
+
+        self.assertIsNone(step["log"])
 
 
 if __name__ == "__main__":

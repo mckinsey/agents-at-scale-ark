@@ -12,7 +12,7 @@ from ...models.workflow_runs import WorkflowRun, WorkflowRunLog, WorkflowRunNode
 from ...services.sensitive_data_filter import REDACTED, SENSITIVE_KEYS, redact
 from .client_utils import create_dynamic_client, get_impersonating_api_client
 from .exceptions import handle_k8s_errors
-from .resources import WORKFLOW_POD_LABEL
+from .resources import WORKFLOW_POD_LABEL, _fetch_archived_log
 from .workflow_lifecycle import (
     WORKFLOW_API_VERSION,
     WORKFLOW_KIND,
@@ -81,7 +81,7 @@ async def get_workflow_run(
             pod = pods_by_node.get(node_id)
             log = None
             if log_lines and node.get("type") == "Pod":
-                log = await _node_log(core_v1, namespace, node_id, pod, log_lines)
+                log = await _node_log(core_v1, impersonation, namespace, workflow_name, node_id, pod, log_lines)
             nodes.append(_workflow_run_node(node_id, node, pod, log))
 
         metadata = workflow.get("metadata") or {}
@@ -100,26 +100,34 @@ async def get_workflow_run(
 
 async def _node_log(
     core_v1: CoreV1Api,
+    impersonation: Optional[ImpersonationConfig],
     namespace: str,
+    workflow_name: str,
     node_id: str,
     pod,
     log_lines: int,
 ) -> Optional[WorkflowRunLog]:
-    if pod is None:
-        return None
+    if pod is not None:
+        try:
+            text = await core_v1.read_namespaced_pod_log(
+                name=pod.metadata.name,
+                namespace=namespace,
+                container=LOG_CONTAINER,
+                tail_lines=LIVE_LOG_TAIL_LINES,
+            )
+            return _log_excerpt(text or "", log_lines, "pod")
+        except ApiException as e:
+            if e.status == 403:
+                raise
+            logger.info(f"No live logs for node {node_id}, trying the archive: {e}")
     try:
-        text = await core_v1.read_namespaced_pod_log(
-            name=pod.metadata.name,
-            namespace=namespace,
-            container=LOG_CONTAINER,
-            tail_lines=LIVE_LOG_TAIL_LINES,
-        )
-    except ApiException as e:
-        if e.status == 403:
-            raise
-        logger.info(f"No live logs for node {node_id}: {e}")
+        text = await _fetch_archived_log(impersonation, namespace, workflow_name, node_id, LOG_CONTAINER)
+    except HTTPException as e:
+        logger.warning(f"Archived log for node {node_id} unavailable: {e.detail}")
         return None
-    return _log_excerpt(text or "", log_lines, "pod")
+    if text is None:
+        return None
+    return _log_excerpt(text, log_lines, "archive")
 
 
 def _log_excerpt(text: str, log_lines: int, source: str) -> WorkflowRunLog:
