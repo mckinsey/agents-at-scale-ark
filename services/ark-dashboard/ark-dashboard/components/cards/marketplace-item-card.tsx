@@ -54,6 +54,7 @@ import {
   useMarketplaceInstallRecords,
 } from '@/lib/services/marketplace-installs-hooks';
 import { cn } from '@/lib/utils';
+import { isSafeExternalUrl, openExternalUrl } from '@/lib/utils/external-url';
 import { useNamespace } from '@/providers/NamespaceProvider';
 
 const VISIBLE_TAGS = 3;
@@ -216,6 +217,7 @@ export function MarketplaceItemCard({
   const isInstalled = installState
     ? isInstalledState(installState)
     : item.status === 'installed';
+  const safeUis = (item.uis ?? []).filter(ui => isSafeExternalUrl(ui.url));
   const { label: typeLabel, icon: TypeIcon } = typeBadge(item);
   const hiddenTagCount = item.tags.length - VISIBLE_TAGS;
 
@@ -293,14 +295,14 @@ export function MarketplaceItemCard({
         )}
 
         <div className="flex flex-col gap-3">
-          {isInstalled && item.uis && item.uis.length > 0 && (
+          {isInstalled && safeUis.length > 0 && (
             <div className="flex flex-wrap gap-2">
-              {item.uis.map(ui => (
+              {safeUis.map(ui => (
                 <Button
                   key={ui.url}
                   variant="secondary"
                   size="sm"
-                  onClick={() => window.open(ui.url, '_blank')}>
+                  onClick={() => openExternalUrl(ui.url)}>
                   {ui.label}
                   <IconShell size="sm" variant="secondary">
                     <OpenInNew />
@@ -319,10 +321,8 @@ export function MarketplaceItemCard({
               <Button
                 variant="outline"
                 size="sm"
-                onClick={() =>
-                  item.repository && window.open(item.repository, '_blank')
-                }
-                disabled={!item.repository}>
+                onClick={() => openExternalUrl(item.repository)}
+                disabled={!isSafeExternalUrl(item.repository)}>
                 View
                 <IconShell size="sm" variant="secondary">
                   <OpenInNew />
