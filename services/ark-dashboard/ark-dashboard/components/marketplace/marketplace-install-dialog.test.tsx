@@ -16,6 +16,10 @@ import {
   marketplaceInstallsService,
 } from '@/lib/services/marketplace-installs';
 
+vi.mock('@/lib/hooks/use-namespaced-navigation', () => ({
+  useNamespacedNavigation: () => ({ push: vi.fn() }),
+}));
+
 vi.mock('@/providers/NamespaceProvider', () => ({
   useNamespace: () => ({
     namespace: 'tenant-a',
@@ -563,5 +567,98 @@ describe('MarketplaceInstallDialog install', () => {
         'The install did not start: Job marketplace-install-fixture-ok is not ours. Contact the platform team.',
       ),
     ).toBeInTheDocument();
+  });
+
+  it('remembers the previewed resources of an install it started', async () => {
+    localStorage.clear();
+    service.preview.mockResolvedValue(preview());
+    service.start.mockResolvedValue(installing());
+    renderDialog();
+
+    await clickInstall();
+
+    await waitFor(() =>
+      expect(
+        JSON.parse(localStorage.getItem('marketplace-install-memo') ?? '{}'),
+      ).toEqual({
+        'tenant-a/fixture-ok': {
+          digest: DIGEST,
+          resources: [{ kind: 'ConfigMap', name: 'fixture-ok-config' }],
+          watching: true,
+        },
+      }),
+    );
+  });
+
+  it('remembers nothing when the install did not start', async () => {
+    localStorage.clear();
+    service.preview.mockResolvedValue(preview());
+    rejectStart(503, 'busy');
+    renderDialog();
+
+    await clickInstall();
+    await screen.findByText(/taking a while to start/);
+
+    expect(localStorage.getItem('marketplace-install-memo')).toBeNull();
+  });
+
+  it('shows no result while the install is running', async () => {
+    renderDialog([installing({ installedBy: 'alice@example.com' })]);
+    await screen.findByText(
+      'Installing. You can close this, it keeps running.',
+    );
+    expect(screen.queryByText(/Installed by/)).toBeNull();
+  });
+
+  it('ignores resources remembered for another chart digest', async () => {
+    localStorage.setItem(
+      'marketplace-install-memo',
+      JSON.stringify({
+        'tenant-a/fixture-ok': {
+          digest: 'sha256:old',
+          resources: [{ kind: 'ConfigMap', name: 'old-config' }],
+        },
+      }),
+    );
+    renderDialog([
+      installing({ state: 'installed', stage: null, digest: DIGEST }),
+    ]);
+    await screen.findByText('Fixture OK installed');
+    expect(screen.queryByText('old-config')).toBeNull();
+    localStorage.clear();
+  });
+
+  it('retires the sidebar result once the outcome is seen here', async () => {
+    localStorage.setItem(
+      'marketplace-install-memo',
+      JSON.stringify({ 'tenant-a/fixture-ok': { watching: true } }),
+    );
+    renderDialog([installing({ state: 'failed', failedStage: 'apply' })]);
+    await screen.findByText(/failed while creating resources/);
+    await waitFor(() =>
+      expect(
+        JSON.parse(localStorage.getItem('marketplace-install-memo') ?? '{}'),
+      ).toEqual({ 'tenant-a/fixture-ok': { watching: false } }),
+    );
+    localStorage.clear();
+  });
+
+  it('shows the remembered resources once installed', async () => {
+    localStorage.setItem(
+      'marketplace-install-memo',
+      JSON.stringify({
+        'tenant-a/fixture-ok': {
+          digest: DIGEST,
+          resources: [{ kind: 'ConfigMap', name: 'fixture-ok-config' }],
+        },
+      }),
+    );
+    renderDialog([
+      installing({ state: 'installed', stage: null, digest: DIGEST }),
+    ]);
+    expect(await screen.findByText('Fixture OK installed')).toBeInTheDocument();
+    expect(screen.getByText('fixture-ok-config')).toBeInTheDocument();
+    expect(screen.getByText('Created')).toBeInTheDocument();
+    localStorage.clear();
   });
 });
