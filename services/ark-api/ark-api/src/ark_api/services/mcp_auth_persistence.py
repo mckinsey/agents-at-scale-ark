@@ -9,7 +9,7 @@ from typing import Optional
 
 from kubernetes_asyncio import client
 from kubernetes_asyncio.client.rest import ApiException
-from ark_sdk.k8s import create_api_client
+from ..core.k8s_clients import create_api_client
 from ark_sdk.models.mcp_server_v1alpha1 import MCPServerV1alpha1
 
 logger = logging.getLogger(__name__)

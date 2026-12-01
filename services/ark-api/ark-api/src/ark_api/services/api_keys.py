@@ -12,7 +12,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional, Tuple, Dict, Any
 from kubernetes_asyncio import client
 
-from ark_sdk.k8s import get_context, create_api_client
+from ark_sdk.k8s import get_context
+from ..core.k8s_clients import create_api_client
 
 from ..models.auth import (
     APIKeyCreateRequest,

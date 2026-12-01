@@ -130,6 +130,13 @@ app:
     #   value: "15"
     # - name: ARK_API_MCP_AUTH_TOKEN_TIMEOUT_SECONDS
     #   value: "15"
+    # Kubernetes API client reuse (defaults shown). ark-api keeps one client
+    # per impersonated identity open across requests and closes it after the
+    # idle time. Both accept positive integers.
+    # - name: ARK_API_K8S_CLIENT_MAX_IDENTITIES
+    #   value: "256"
+    # - name: ARK_API_K8S_CLIENT_IDLE_SECONDS
+    #   value: "300"
   # Optional: Import entire secrets/configmaps as env vars
   # envFrom:
   #   - secretRef:
