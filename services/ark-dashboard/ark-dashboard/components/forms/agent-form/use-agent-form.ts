@@ -3,20 +3,26 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useQueryClient } from '@tanstack/react-query';
 import { useAtomValue } from 'jotai';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 
 import { isExperimentalExecutionEngineEnabledAtom } from '@/atoms/experimental-features';
+import {
+  normalizeCustomHeaders,
+  useCustomHeaderRows,
+} from '@/components/forms/shared/custom-header-rows';
 import type { Parameter } from '@/components/ui/parameter-editor';
 import { toast } from '@/components/ui/sonner';
 import type {
   Agent,
   AgentCreateRequest,
+  AgentOverride,
   AgentTool,
   AgentUpdateRequest,
   ExecutionEngine,
   ModelListItem,
   Tool,
+  ToolApprovalConfig,
 } from '@/lib/services';
 import {
   agentsService,
@@ -28,11 +34,31 @@ import {
   GET_AGENT_BY_NAME_QUERY_KEY,
   GET_ALL_AGENTS_QUERY_KEY,
 } from '@/lib/services/agents-hooks';
+import { useGetAllMcpServers } from '@/lib/services/mcp-servers-hooks';
+import {
+  MCP_SERVER_TARGET_ISSUE_MESSAGES,
+  getServerTargetIssue,
+  mcpServerNamesFromTools,
+  serverHeaderNames,
+} from '@/lib/utils/mcp-header-overrides';
+import {
+  OUTPUT_SCHEMA_ANNOTATION,
+  buildOutputSchemaAnnotationUpdate,
+  supportsOutputSchema,
+} from '@/lib/utils/output-schema';
 import { useNamespace } from '@/providers/NamespaceProvider';
 
-import { AgentFormMode, type AgentFormValues, agentFormSchema } from './types';
+import {
+  AgentFormMode,
+  type AgentFormValues,
+  createAgentFormSchema,
+} from './types';
+import { useMcpHeaderOverrides } from './use-mcp-header-overrides';
 import {
   agentParametersChanged,
+  buildAgentOverrides,
+  getModelOverrideHeaders,
+  mergeToolApproval,
   transformAgentParametersToForm,
   transformFormParametersToApi,
 } from './utils';
@@ -46,6 +72,12 @@ interface UseAgentFormOptions {
   mode: AgentFormMode;
   agentName?: string;
   onSuccess?: () => void;
+}
+
+function toEngineName(executionEngineName: string | undefined): string {
+  return executionEngineName && executionEngineName !== '__none__'
+    ? executionEngineName
+    : '';
 }
 
 export function useAgentForm({
@@ -74,13 +106,71 @@ export function useAgentForm({
   );
   const [parameters, setParameters] = useState<Parameter[]>([]);
   const [initialParameters, setInitialParameters] = useState<Parameter[]>([]);
+  const headerRows = useCustomHeaderRows();
+  const {
+    load: loadHeaders,
+    validate: validateHeaderRows,
+    toPayload: getHeadersPayload,
+  } = headerRows;
+  const [initialOverrides, setInitialOverrides] = useState<AgentOverride[]>([]);
+  const [initialHeadersSnapshot, setInitialHeadersSnapshot] = useState('[]');
+  const mcpHeaders = useMcpHeaderOverrides();
+  const {
+    load: loadMcpHeaders,
+    reconcile: reconcileMcpServers,
+    validate: validateMcpHeaders,
+    toPayload: getMcpHeadersPayload,
+    loadVersion: mcpLoadVersion,
+  } = mcpHeaders;
+  const [initialMcpSnapshot, setInitialMcpSnapshot] = useState('[]');
+  const { data: mcpServers } = useGetAllMcpServers();
+  const mcpHeaderNames = useMemo(
+    () =>
+      mcpServers
+        ? Object.fromEntries(
+            mcpServers.map(server => [server.name, server.header_names ?? []]),
+          )
+        : null,
+    [mcpServers],
+  );
+  const mcpServerIssueFor = useCallback(
+    (serverName: string) => {
+      const server = mcpServers?.find(entry => entry.name === serverName);
+      if (!server) return undefined;
+      const issue = getServerTargetIssue(server, mcpServers);
+      return issue ? MCP_SERVER_TARGET_ISSUE_MESSAGES[issue] : undefined;
+    },
+    [mcpServers],
+  );
 
   const isExperimentalExecutionEngineEnabled = useAtomValue(
     isExperimentalExecutionEngineEnabledAtom,
   );
 
+  const isOutputSchemaSupported = useCallback(
+    (executionEngineName: string | undefined) =>
+      !agent?.isA2A &&
+      supportsOutputSchema(
+        executionEngineName,
+        executionEngines.find(engine => engine.name === executionEngineName)
+          ?.annotations,
+      ),
+    [agent, executionEngines],
+  );
+  const isOutputSchemaSupportedRef = useRef(isOutputSchemaSupported);
+  isOutputSchemaSupportedRef.current = isOutputSchemaSupported;
+  const resolver = useMemo(
+    () =>
+      zodResolver(
+        createAgentFormSchema(executionEngineName =>
+          isOutputSchemaSupportedRef.current(executionEngineName),
+        ),
+      ),
+    [],
+  );
+
   const form = useForm<AgentFormValues>({
-    resolver: zodResolver(agentFormSchema),
+    resolver,
     defaultValues: {
       name: '',
       description: '',
@@ -88,6 +178,7 @@ export function useAgentForm({
       selectedModelNamespace: '',
       executionEngineName: '',
       prompt: '',
+      outputSchema: '',
     },
   });
 
@@ -137,6 +228,13 @@ export function useAgentForm({
           );
           setParameters(transformedParams);
           setInitialParameters(transformedParams);
+          const loadedHeaders = getModelOverrideHeaders(agentData.overrides);
+          loadHeaders(loadedHeaders);
+          setInitialOverrides(agentData.overrides ?? []);
+          setInitialHeadersSnapshot(
+            JSON.stringify(normalizeCustomHeaders(loadedHeaders)),
+          );
+          setInitialMcpSnapshot(loadMcpHeaders(agentData.overrides));
 
           form.reset({
             name: agentData.name,
@@ -145,6 +243,8 @@ export function useAgentForm({
             selectedModelNamespace: agentData.modelRef?.namespace || '',
             executionEngineName: agentData.executionEngine?.name || '',
             prompt: agentData.prompt || '',
+            outputSchema:
+              agentData.annotations?.[OUTPUT_SCHEMA_ANNOTATION] || '',
           });
         } else {
           const [modelsData, toolsData, enginesData] = await Promise.all([
@@ -179,8 +279,43 @@ export function useAgentForm({
     return transformFormParametersToApi(parameters);
   }, [parameters]);
 
+  const mcpServerNames = useMemo(() => {
+    const selectedNames = new Set(selectedTools.map(tool => tool.name));
+    return mcpServerNamesFromTools(
+      availableTools.filter(tool => selectedNames.has(tool.name)),
+    );
+  }, [selectedTools, availableTools]);
+
+  useEffect(() => {
+    reconcileMcpServers(mcpServerNames);
+  }, [mcpServerNames, mcpLoadVersion, reconcileMcpServers]);
+
+  const mcpNamesForServer = useMemo(
+    () =>
+      mcpHeaderNames
+        ? (serverName?: string) =>
+            serverHeaderNames(serverName, mcpServerNames, mcpHeaderNames)
+        : undefined,
+    [mcpServerNames, mcpHeaderNames],
+  );
+
   const onSubmit = useCallback(
     async (values: AgentFormValues) => {
+      const isA2A = agent?.isA2A ?? false;
+      const headers = isA2A ? [] : validateHeaderRows();
+      const mcpOverrides = isA2A
+        ? []
+        : validateMcpHeaders(mcpNamesForServer, mcpServerIssueFor);
+      if (!headers || !mcpOverrides) {
+        toast.error('Fix the header errors before saving');
+        return;
+      }
+      const overrides = buildAgentOverrides(
+        mode === AgentFormMode.CREATE ? [] : initialOverrides,
+        headers,
+        isA2A ? undefined : mcpOverrides,
+      );
+
       setSaving(true);
       try {
         if (mode === AgentFormMode.CREATE) {
@@ -204,6 +339,7 @@ export function useAgentForm({
             prompt: values.prompt || undefined,
             tools: selectedTools,
             parameters: mapParametersToApi(),
+            overrides: overrides.length > 0 ? overrides : undefined,
           };
 
           await agentsService.create(namespace, createData);
@@ -233,6 +369,18 @@ export function useAgentForm({
             prompt: agent.isA2A ? undefined : values.prompt || null,
             tools: agent.isA2A ? undefined : selectedTools,
             parameters: agent.isA2A ? undefined : mapParametersToApi(),
+            annotations: buildOutputSchemaAnnotationUpdate({
+              supported: isOutputSchemaSupported(values.executionEngineName),
+              engineChanged:
+                toEngineName(values.executionEngineName) !==
+                toEngineName(agent.executionEngine?.name),
+              value: values.outputSchema,
+            }),
+            overrides: agent.isA2A
+              ? undefined
+              : overrides.length > 0
+                ? overrides
+                : null,
           };
 
           const updated = await agentsService.update(
@@ -258,13 +406,23 @@ export function useAgentForm({
           form.reset(values);
           setInitialTools(selectedTools);
           setInitialParameters(parameters);
+          if (!agent.isA2A) {
+            setInitialOverrides(overrides);
+            setInitialHeadersSnapshot(JSON.stringify(headers));
+            setInitialMcpSnapshot(JSON.stringify(mcpOverrides));
+          }
         }
 
         onSuccessRef.current?.();
       } catch (error) {
         const action = mode === AgentFormMode.CREATE ? 'create' : 'update';
         console.error(`Failed to ${action} agent`, error);
-        toast.error(`Unable to ${action} agent`);
+        const reason = error instanceof Error ? error.message : undefined;
+        toast.error(
+          reason
+            ? `Unable to ${action} agent: ${reason}`
+            : `Unable to ${action} agent`,
+        );
       } finally {
         setSaving(false);
       }
@@ -275,16 +433,25 @@ export function useAgentForm({
       selectedTools,
       parameters,
       mapParametersToApi,
+      validateHeaderRows,
+      validateMcpHeaders,
+      mcpNamesForServer,
+      mcpServerIssueFor,
+      initialOverrides,
       queryClient,
       namespace,
       form,
       isExperimentalExecutionEngineEnabled,
+      isOutputSchemaSupported,
     ],
   );
 
   const handleToolToggle = useCallback((tool: Tool, checked: boolean) => {
     if (checked) {
-      const newTool: AgentTool = { type: 'custom', name: tool.name };
+      const newTool: AgentTool = {
+        type: tool.type ?? 'custom',
+        name: tool.name,
+      };
       setSelectedTools(prev => [...prev, newTool]);
     } else {
       setSelectedTools(prev => prev.filter(t => t.name !== tool.name));
@@ -301,11 +468,55 @@ export function useAgentForm({
     [selectedTools],
   );
 
+  const getToolApproval = useCallback(
+    (toolName: string) =>
+      selectedTools.find(t => t.name === toolName)?.approval ?? undefined,
+    [selectedTools],
+  );
+
+  const getToolLevelApproval = useCallback(
+    (toolName: string) =>
+      availableTools.find(t => t.name === toolName)?.approval ?? undefined,
+    [availableTools],
+  );
+
+  // The effective approval the runtime applies: the Tool CR's own approval
+  // unioned with the agent's per-tool override. A Tool-gated tool reads as
+  // required even when the agent sets nothing.
+  const getEffectiveToolApproval = useCallback(
+    (toolName: string) =>
+      mergeToolApproval(
+        getToolLevelApproval(toolName),
+        selectedTools.find(t => t.name === toolName)?.approval,
+      ),
+    [getToolLevelApproval, selectedTools],
+  );
+
+  // True when the Tool CR itself requires approval. The agent cannot unset this,
+  // so the panel locks the checkbox on.
+  const isToolApprovalEnforced = useCallback(
+    (toolName: string) => getToolLevelApproval(toolName)?.required === true,
+    [getToolLevelApproval],
+  );
+
+  const setToolApproval = useCallback(
+    (toolName: string, approval: ToolApprovalConfig | undefined) => {
+      setSelectedTools(prev =>
+        prev.map(t => (t.name === toolName ? { ...t, approval } : t)),
+      );
+    },
+    [],
+  );
+
   const hasToolsChanged = useCallback(() => {
     if (selectedTools.length !== initialTools.length) return true;
-    const selectedNames = selectedTools.map(t => t.name).sort();
-    const initialNames = initialTools.map(t => t.name).sort();
-    return selectedNames.some((name, i) => name !== initialNames[i]);
+    const normalize = (tools: AgentTool[]) =>
+      [...tools]
+        .sort((a, b) => (a.name || '').localeCompare(b.name || ''))
+        .map(t => `${t.name}:${JSON.stringify(t.approval ?? null)}`);
+    const selected = normalize(selectedTools);
+    const initial = normalize(initialTools);
+    return selected.some((entry, i) => entry !== initial[i]);
   }, [selectedTools, initialTools]);
 
   const hasParametersChanged = useCallback(
@@ -313,8 +524,31 @@ export function useAgentForm({
     [parameters, initialParameters],
   );
 
+  const onInvalid = useCallback(() => {
+    if (!agent?.isA2A) {
+      validateHeaderRows();
+      validateMcpHeaders(mcpNamesForServer, mcpServerIssueFor);
+    }
+  }, [
+    agent?.isA2A,
+    validateHeaderRows,
+    validateMcpHeaders,
+    mcpNamesForServer,
+    mcpServerIssueFor,
+  ]);
+
+  const hasHeadersChanged =
+    JSON.stringify(getHeadersPayload()) !== initialHeadersSnapshot;
+
+  const hasMcpHeadersChanged =
+    JSON.stringify(getMcpHeadersPayload()) !== initialMcpSnapshot;
+
   const hasChanges =
-    form.formState.isDirty || hasToolsChanged() || hasParametersChanged();
+    form.formState.isDirty ||
+    hasToolsChanged() ||
+    hasParametersChanged() ||
+    hasHeadersChanged ||
+    hasMcpHeadersChanged;
 
   return {
     form,
@@ -330,6 +564,11 @@ export function useAgentForm({
       selectedTools,
       unavailableTools,
       parameters,
+      headerRows,
+      mcpHeaders,
+      mcpServerNames,
+      mcpHeaderNames: mcpHeaderNames ?? {},
+      mcpServerIssueFor,
       isExperimentalExecutionEngineEnabled,
       hasChanges,
     },
@@ -338,7 +577,13 @@ export function useAgentForm({
       handleToolToggle,
       handleDeleteTool,
       isToolSelected,
+      getToolApproval,
+      getEffectiveToolApproval,
+      isToolApprovalEnforced,
+      setToolApproval,
+      isOutputSchemaSupported,
       onSubmit,
+      onInvalid,
     },
   };
 }

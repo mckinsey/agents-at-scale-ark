@@ -50,11 +50,22 @@ kubectl port-forward svc/argo-workflows-server 2746:2746
 # Dashboard: http://localhost:2746
 ```
 
+### Linking the Ark dashboard to the Argo UI
+
+The Ark dashboard shows "Open in Argo" links on workflow templates, the Workflow Studio, and workflow runs. Set the Argo UI base URL on the `ark-dashboard` chart to enable them:
+
+```bash
+helm upgrade ark-dashboard ./services/ark-dashboard/chart --reuse-values \
+  --set app.config.argoUrl=https://argo.example.com
+```
+
+The value is read at runtime, so a pod restart applies it without an image rebuild. When `app.config.argoUrl` is empty (the default), the dashboard hides all Argo links. With devspace, `ENABLE_ARGO=true` sets it to the localhost gateway URL.
+
 ### Non-root workflow pods
 
 Workflow pods run their `argoexec` init and wait containers from Argo's non-root executor image (`quay.io/argoproj/argoexec:<version>-nonroot`, UID 8737), which is [Argo's recommended setting](https://argo-workflows.readthedocs.io/en/latest/workflow-pod-security-context/#non-root-executor-image). Each step's own container keeps the user its image declares, so steps running as root or any other UID still work.
 
-The tag is pinned in `services/argo-workflows/chart/values.yaml` under `argo-workflows.executor.image.tag` and must be bumped with the Argo subchart version. Set `runAsUser: 0` on the workflow pod security context to run the executor as root instead.
+It is enabled in `services/argo-workflows/chart/values.yaml` with `argo-workflows.executor.image.nonroot: true`, so the tag follows the Argo subchart version. Set `runAsUser: 0` on the workflow pod security context to run the executor as root instead.
 
 ### Minio artifact storage
 
@@ -84,6 +95,42 @@ devspace dev
 
 kubectl get tenant   # check Minio tenant status
 ```
+
+### Sending workflow runs to an observability tool
+
+The optional exporter sends each workflow run to an OpenTelemetry backend such as Langfuse or Phoenix. Each run becomes one trace named `argo.workflow.<name>`, with one `argo.step.<step>` span per step. A step span carries its timings, status, input and output parameters, and the last lines of its log. When a step calls Ark through the `ark-query` template, the Query's agent and LLM spans appear under that step. All spans of a run share the session `wf-<workflow-name>`.
+
+The exporter reads runs through ark-api, which redacts credentials in parameters, messages and logs before they leave the cluster. The Argo UI and `kubectl logs` still show the original logs.
+
+Enable it:
+
+```bash
+helm upgrade --install argo-workflows \
+  oci://ghcr.io/mckinsey/agents-at-scale-ark/charts/argo-workflows \
+  --set exporter.enabled=true \
+  --set "exporter.namespaces={default,team-a}"
+```
+
+The exporter sends to the endpoint in each namespace's `otel-environment-variables` Secret, the same Secret Ark uses for its own traces. Installing Langfuse or Phoenix from the marketplace creates it.
+
+The exporter reads runs from ark-api with an API key, so ark-api must run with `AUTH_MODE` set to `open`, `basic` or `hybrid`. In `sso` mode ark-api only accepts OIDC tokens and rejects the exporter.
+
+| Value | Description |
+|-------|-------------|
+| `exporter.enabled` | Deploys the exporter. Default `false`. |
+| `exporter.namespaces` | Namespaces to watch. Defaults to the release namespace. |
+| `exporter.arkApiUrl` | ark-api address. Defaults to `ark-api` in the release namespace. |
+| `exporter.arkApiKeySecret` | Secret with `ARK_API_PUBLIC_KEY` and `ARK_API_SECRET_KEY`, for ark-api in `basic` or `hybrid` auth mode. |
+| `exporter.tracesEndpoint` | Fallback OTLP traces URL for namespaces without the Secret. |
+| `exporter.logLines` | Log lines to send per step. Default `50`. |
+| `exporter.pollIntervalSeconds` | How often to check for finished steps. Default `15`. |
+| `exporter.lookbackSeconds` | On start, ignore workflows that finished earlier than this. Default `3600`. |
+
+Notes:
+
+- Steps are sent when they finish, not while they run.
+- A step's log comes from its pod. If the pod is already deleted, for example by `podGC`, the step is sent without its log.
+- Credential redaction is pattern based. Steps should not print secrets.
 
 ### Adding the `ark-query` template to an existing Argo installation
 
@@ -374,7 +421,7 @@ Open **Sessions** in the Ark dashboard, pick the run, and expand a step to reach
 | `log-tail-template` | While `stream` runs, new lines arrive on each poll and the viewport stays pinned to the bottom. Scroll up and it stops following. A final burst lands on the last poll after the node finishes. |
 | `log-large-lines-template` | `chunk-spanning` emits 200KB lines, which arrive across several runtime log chunks and must be reassembled. `oversized-line` emits one line past the page byte budget, and `byte-capped-page` fills a page past it, so both report that lines were dropped. |
 | `log-fanout-template` | Each shard emits a different number of lines. Switching between nodes resets the viewport, and collapsing then reopening a node restores its scroll position. Submit with `-p shards=24` to push past the buffer cache limit. |
-| `log-unavailable-template` | `podGC` deletes each pod on completion, so the viewer reports that logs are unavailable and offers the Argo UI link. One node fails on purpose. |
+| `log-unavailable-template` | `podGC` deletes each pod on completion, so the viewer reports that logs are unavailable and offers the Argo UI link when `app.config.argoUrl` is set. One node fails on purpose. |
 
 Page size, byte budget, and poll interval come from `NEXT_PUBLIC_WORKFLOW_LOG_PAGE_LINES`, `NEXT_PUBLIC_WORKFLOW_LOG_MAX_BYTES`, and `NEXT_PUBLIC_WORKFLOW_LOG_POLL_INTERVAL_MS`. Lower `NEXT_PUBLIC_WORKFLOW_LOG_PAGE_LINES` to make paging easier to see on smaller runs.
 

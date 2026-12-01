@@ -1,6 +1,10 @@
-import { type UseQueryOptions, useQuery } from '@tanstack/react-query';
+import {
+  type UseQueryOptions,
+  keepPreviousData,
+  useQuery,
+} from '@tanstack/react-query';
 
-import { APIError } from '@/lib/api/client';
+import { isNotFoundError } from '@/lib/api/errors';
 import { createRetryQueryHandler } from '@/lib/utils/query-retry';
 
 import {
@@ -11,15 +15,13 @@ import {
 
 const SESSIONS_POLL_MS = 5000;
 
-const isNotFoundError = (error: unknown): boolean =>
-  error instanceof APIError && error.status === 404;
-
 const retryTransientErrors = createRetryQueryHandler(1);
 
 export const useListSessions = (params?: SessionsListParams) => {
   return useQuery({
     queryKey: ['broker-sessions', params],
     queryFn: () => brokerSessionsService.getSessions(params),
+    placeholderData: keepPreviousData,
     refetchInterval: SESSIONS_POLL_MS,
     retry: retryTransientErrors,
   });

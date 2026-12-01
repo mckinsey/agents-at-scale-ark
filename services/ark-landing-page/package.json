@@ -14,7 +14,7 @@
   "dependencies": {
     "@kubernetes/client-node": "^1.4.0",
     "lucide-react": "^0.563.0",
-    "next": "16.3.6",
+    "next": "16.4.1",
     "next-auth": "^5.0.0-beta.32",
     "react": "^19.2.5",
     "react-dom": "^19.2.5"
@@ -46,7 +46,7 @@
     "tar": "^7.5.11",
     "minimatch": "^10.2.3",
     "picomatch": "^4.0.4",
-    "flatted": "^3.4.2",
+    "flatted": "^3.5.0",
     "express-rate-limit": "^8.3.0",
     "@tootallnate/once": "^3.0.1",
     "http-proxy-agent": "^7.0.0",
@@ -54,7 +54,8 @@
     "postcss": "^8.5.18",
     "ws": "^8.21.0",
     "sharp": "^0.35.5",
-    "source-map-js": "^1.2.2"
+    "source-map-js": "^1.2.2",
+    "parse5": "^8.1.1"
   },
   "optionalDependencies": {
     "@emnapi/core": "1.11.3",

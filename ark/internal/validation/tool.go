@@ -3,11 +3,11 @@ package validation
 import (
 	"encoding/json"
 	"fmt"
-	"net/url"
 
 	"github.com/google/jsonschema-go/jsonschema"
 
 	arkv1alpha1 "mckinsey.com/ark/api/v1alpha1"
+	"mckinsey.com/ark/internal/modelurl"
 )
 
 func ValidateTool(tool *arkv1alpha1.Tool) ([]string, error) {
@@ -44,7 +44,7 @@ func validateHTTP(httpSpec *arkv1alpha1.HTTPSpec) ([]string, error) {
 	if httpSpec.URL == "" {
 		return nil, fmt.Errorf("URL is required for http tool")
 	}
-	if _, err := url.Parse(httpSpec.URL); err != nil {
+	if err := modelurl.ValidateToolURL(httpSpec.URL); err != nil {
 		return nil, fmt.Errorf("invalid URL format: %v", err)
 	}
 	if httpSpec.Method != "" {
