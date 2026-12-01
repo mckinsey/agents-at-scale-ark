@@ -14,11 +14,6 @@ import (
 
 const writeLockTimeout = 2 * time.Second
 
-const (
-	lockBoundCTE   = `WITH lb AS MATERIALIZED (SELECT set_config('lock_timeout', '2000', true)) `
-	lockBoundGuard = ` AND EXISTS (SELECT 1 FROM lb)`
-)
-
 func wrapWriteError(err error, action, kind string) error {
 	var pgErr *pq.Error
 	if errors.As(err, &pgErr) && pgErr.Code == "55P03" {
