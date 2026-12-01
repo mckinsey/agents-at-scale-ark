@@ -405,7 +405,17 @@ async def update_model(model_name: str, body: ModelUpdateRequest, namespace: Opt
             spec["model"] = {"value": body.model}
 
         if body.config is not None:
-            spec["config"] = _build_config_dict_from_body(body.config, provider)
+            new_config = _build_config_dict_from_body(body.config, provider)
+            existing_config = spec.get("config", {}) or {}
+            # Merge per provider so stored keys the request model does not carry
+            # (e.g. config.<provider>.properties) are preserved.
+            for prov, prov_config in new_config.items():
+                existing_prov = existing_config.get(prov)
+                if isinstance(existing_prov, dict) and isinstance(prov_config, dict):
+                    existing_config[prov] = {**existing_prov, **prov_config}
+                else:
+                    existing_config[prov] = prov_config
+            spec["config"] = existing_config
 
         existing_cr["spec"] = spec
 
