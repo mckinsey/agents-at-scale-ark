@@ -130,6 +130,13 @@ app:
     #   value: "15"
     # - name: ARK_API_MCP_AUTH_TOKEN_TIMEOUT_SECONDS
     #   value: "15"
+    # Readiness probe tuning (defaults shown). ark-api checks the Kubernetes
+    # API in the background every interval and reports not ready after the
+    # given number of consecutive failures. Both accept positive integers.
+    # - name: ARK_API_READINESS_CHECK_INTERVAL_SECONDS
+    #   value: "10"
+    # - name: ARK_API_READINESS_FAILURE_THRESHOLD
+    #   value: "3"
   # Optional: Import entire secrets/configmaps as env vars
   # envFrom:
   #   - secretRef:
