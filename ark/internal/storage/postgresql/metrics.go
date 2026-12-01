@@ -61,6 +61,14 @@ var (
 		[]string{"kind"},
 	)
 
+	writeLockTimeouts = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Name: "ark_apiserver_write_lock_timeouts_total",
+			Help: "Number of writes rejected because they waited longer than the write lock bound; each one failed visibly instead of committing late",
+		},
+		[]string{"kind"},
+	)
+
 	broadcasterActiveWatchers = prometheus.NewGaugeVec(
 		prometheus.GaugeOpts{
 			Name: "ark_apiserver_watch_broadcaster_active_watchers",
@@ -200,6 +208,7 @@ func init() {
 		broadcasterEventsDispatched,
 		broadcasterEventsDropped,
 		watcherRelistFailures,
+		writeLockTimeouts,
 		broadcasterActiveWatchers,
 		walConsumerActive,
 		walLastMessageTimestamp,
