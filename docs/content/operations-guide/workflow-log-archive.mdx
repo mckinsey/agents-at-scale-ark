@@ -24,7 +24,7 @@ Reading archived logs needs an Ark release later than v0.2.0. Ark v0.2.0 and ear
 
 - Ark installed, including ark-api.
 - Argo Workflows installed with Ark's chart. See [Workflows](/developer-guide/workflows#installing).
-- An S3-compatible bucket, such as Amazon S3. For local development only, the chart can deploy MinIO instead; see [Use the bundled MinIO](#use-the-bundled-minio).
+- An S3-compatible bucket, such as Amazon S3. For local development, the chart can deploy MinIO as the bucket instead; see [Minio artifact storage](/developer-guide/workflows#minio-artifact-storage). MinIO no longer publishes container images, so this needs a MinIO image from your own registry.
 
 ## Configure your S3 bucket
 
@@ -182,56 +182,9 @@ ark-api reads archived logs through Argo Server at `ARGO_SERVER_URL`, which defa
 
 If Argo Server rejects ark-api or doesn't respond, the dashboard log viewer returns an error naming the cause, and the `/run` endpoint returns the run without the affected logs.
 
-## Use the bundled MinIO
-
-The chart can deploy a MinIO tenant as the artifact repository, for local development.
-
-<Callout type="warning">
-MinIO stopped publishing container images in October 2025, so the MinIO tenant chart's default image, `quay.io/minio/minio`, can't be pulled. Use this option only with a MinIO image from your own registry, and prefer [your own S3 bucket](#configure-your-s3-bucket).
-</Callout>
-
-1. Install the MinIO Operator:
-
-   ```bash
-   helm upgrade --install minio-operator operator \
-     --repo https://operator.min.io \
-     --namespace minio-operator \
-     --create-namespace \
-     --version 7.1.1
-   ```
-
-2. Install Argo Workflows with MinIO enabled and your MinIO image. Set the image in this first install: changing it later needs the MinIO StatefulSet recreated. Keep the release name `argo-workflows`, because the chart's setup job looks up `<release>-workflow-controller-configmap`.
-
-   ```bash
-   helm upgrade --install argo-workflows \
-     oci://ghcr.io/mckinsey/agents-at-scale-ark/charts/argo-workflows \
-     --set minio.enabled=true \
-     --set minio.tenant.image.repository=<registry>/minio \
-     --set minio.tenant.image.tag=<tag>
-   ```
-
-   This creates a MinIO tenant named `myminio` with four servers and a bucket named `argo-artifacts`, a Secret `argo-minio-credentials`, and the `artifact-repositories` ConfigMap pointing at the bucket.
-
-3. Check that the tenant is healthy:
-
-   ```bash
-   kubectl get tenant myminio
-   ```
-
-4. Browse the bucket in the MinIO console:
-
-   ```bash
-   kubectl port-forward svc/myminio-console 9090:9090
-   # Console: http://localhost:9090
-   ```
-
-The default MinIO credentials are `minio` / `minio123`. Change `minio.tenant.configSecret.accessKey` and `minio.tenant.configSecret.secretKey` for anything beyond local development.
-
 ## Troubleshooting
 
 - **A step fails with `failed to put file`.** Argo couldn't upload the step's log. Check that the bucket exists, and that the endpoint and credentials in `artifact-repositories` are correct.
-- **`helm upgrade` fails with a conflict on `argo-workflows-workflow-controller-configmap`.** With MinIO enabled, the chart's setup job edits that ConfigMap, and Helm 4 refuses to overwrite the edit. Add `--force-conflicts` to the upgrade. The setup job reapplies its edit afterwards.
-- **MinIO pods stay in `ImagePullBackOff`.** The image can't be pulled; see [Use the bundled MinIO](#use-the-bundled-minio). After changing `minio.tenant.image`, delete the StatefulSet so the operator recreates it with the new image: `kubectl delete statefulset myminio-pool-0`.
 - **The dashboard says the pod has been deleted.** The step wasn't archived. Check that the workflow sets `archiveLogs: true`, and that it ran after the artifact repository was configured.
 
   ![The message for a step whose log wasn't archived](./images/workflow-log-not-archived.png)
