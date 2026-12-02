@@ -246,7 +246,54 @@ Two other pulls are separate from the chart download. The images of the chart's 
 - **Releases changed from the CLI.** A release that was upgraded, rolled back or is being uninstalled is `platform-managed`. The dashboard shows it as **Platform managed** and offers no install or retry.
 - **Several ark-api replicas.** The preview is kept in the memory of the ark-api pod that made it. With more than one replica and no session affinity, an install request can reach another pod and fail with `preview-expired`. The chart runs one replica.
 - **Catalogue changes.** Install state follows the Job and the release, not the catalogue: an item removed from the catalogue keeps its record in the list, and changing an item's `ark.helmReleaseName` disconnects it from the release already installed.
-- **Turning the flag off.** The tenant chart removes the installer ServiceAccount and its bindings. An install that is running fails because helm loses its permissions. Installed releases and install Jobs stay, the install endpoints answer `namespace-not-enabled`, and the dashboard falls back to the command dialog.
+- **Turning the flag off.** The tenant chart removes the installer ServiceAccount and its bindings. An install that is running fails because helm loses its permissions. Installed releases and install Jobs stay, the install endpoints answer `namespace-not-enabled`, and the dashboard falls back to the command dialog. The `-bootstrap` policy stays as well (see [Remove leftover policies](#remove-leftover-policies)).
+
+### Clean up an install
+
+A `failed` or `timed-out` install stays as it is until you clean it up, and the item cannot be installed again before that. Installers usually lack the rights to do it. Run the steps as a user with admin rights in the namespace. To remove an item that installed correctly, run steps 1 to 3; the item becomes installable again.
+
+If the record has `failedStage: resolve`, no release was created: skip steps 1 and 2.
+
+1. Read what the release would remove before uninstalling it:
+
+   ```bash
+   helm history <release> -n <namespace>
+   helm get manifest <release> -n <namespace>
+   helm get hooks <release> -n <namespace>
+   ```
+
+   The release Secret lives in the tenant namespace, and anyone who can create Secrets there can forge it. `helm uninstall` deletes every object in the manifest and runs the release's `pre-delete` and `post-delete` hooks, all with your credentials. An object in another namespace, a cluster-scoped object or a hook you do not recognise means the release was not created by the install: do not uninstall it, and investigate.
+2. Uninstall the release: `helm uninstall <release> -n <namespace>`. Add `--no-hooks` unless you checked the hooks.
+3. Delete the install Job: `kubectl delete job marketplace-install-<release> -n <namespace> --cascade=background`.
+4. Delete hooks that Helm left behind, such as a failed `pre-install` Job: `helm uninstall` does not remove them. Use the kinds and names from `helm get hooks` in step 1, or list hook objects of common kinds:
+
+   ```bash
+   kubectl get jobs,configmaps,secrets -n <namespace> -o json \
+     | jq -r '.items[] | select(.metadata.annotations["helm.sh/hook"]) | .kind + "/" + .metadata.name'
+   ```
+
+5. Check that the item is `installable` again, in the dashboard or with `GET /api/v1/namespaces/<namespace>/marketplace-installs/<item>?source=<source>`. With the tenant chart flag off, that request answers `namespace-not-enabled` instead.
+
+The steps above also release the install lock, a Lease named `marketplace-install-lock`. A Lease without a Job, left by an ark-api restart between taking the lock and creating the Job, blocks other installs with `another-install-active` for `MARKETPLACE_INSTALL_LOCK_STALE_SECONDS` (30 by default). To release it sooner, delete it as the ark-api ServiceAccount; you need `impersonate` on that ServiceAccount:
+
+```bash
+kubectl delete lease marketplace-install-lock -n <namespace> --as=system:serviceaccount:<ark-api-namespace>:ark-api-sa
+```
+
+A delete with any other identity, including a cluster admin, is refused by the admission policy. Never remove the policy binding to get around it: the same policy keeps everyone else from running workloads as the installer ServiceAccount.
+
+### Remove leftover policies
+
+The admission policy and its binding are cluster-scoped, so they can outlive the namespace's `ark-tenant` release:
+
+- `helm uninstall` of the `ark-tenant` release, or turning the flag off, leaves the `-bootstrap` pair.
+- Deleting the namespace without uninstalling the release leaves both pairs, `ark-marketplace-installer-sa-<namespace>` and its `-bootstrap` copy.
+
+They match only that namespace and do no harm while it is gone. Delete them before you reuse the namespace name, since the tenant chart takes an existing policy as a sign that the namespace is already protected:
+
+```bash
+kubectl delete validatingadmissionpolicybinding,validatingadmissionpolicy ark-marketplace-installer-sa-<namespace> ark-marketplace-installer-sa-<namespace>-bootstrap --ignore-not-found
+```
 
 ## See also
 

@@ -161,13 +161,7 @@ timeout -k 10 --signal=TERM 660 helm install <release> <chartRef>@<digest> --nam
 
 `--plain-http` is added for registries listed in `MARKETPLACE_INSTALL_PLAIN_HTTP_REGISTRIES`, and `--description` names the signed-in user (not in open mode). The chart is installed by digest, so it is the one the preview rendered. Helm never runs `upgrade`, never takes ownership of existing objects and never gets values. When the outer `timeout` stops helm, the Job fails through its pod failure policy and the install is `timed-out`. Jobs are not deleted automatically, so their status and log stay available.
 
-The lock counts as free once the Job of the item that holds it has finished, or when its holder has no Job and the Lease is older than `MARKETPLACE_INSTALL_LOCK_STALE_SECONDS`. ark-api deletes it only when a request fails before creating the Job; after a lost connection it keeps it, because the Job may exist. The admission policy lets only ark-api's ServiceAccount create, change or delete that Lease. To release a lock that has no install Job before it goes stale, delete it as that ServiceAccount:
-
-```bash
-kubectl delete lease marketplace-install-lock -n <namespace> --as=system:serviceaccount:<ark-api-namespace>:ark-api-sa
-```
-
-Never remove the admission policy binding to do this: the same policy keeps everyone else from running workloads as the installer ServiceAccount.
+The lock counts as free once the Job of the item that holds it has finished, or when its holder has no Job and the Lease is older than `MARKETPLACE_INSTALL_LOCK_STALE_SECONDS`. ark-api deletes it only when a request fails before creating the Job; after a lost connection it keeps it, because the Job may exist. The admission policy lets only ark-api's ServiceAccount create, change or delete that Lease. To release a lock that has no install Job before it goes stale, see [Clean up an install](/operations-guide/marketplace#clean-up-an-install).
 
 ### Install state
 
