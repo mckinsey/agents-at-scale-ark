@@ -185,7 +185,7 @@ kubectl delete role,rolebinding marketplace-source-editor -n team-a
 
 ## Enable dashboard installs
 
-Users can install marketplace items from the dashboard into the namespace they are working in. The feature is off by default and experimental. ark-api renders the chart, shows a preview, and runs `helm install` in a Job as a dedicated installer ServiceAccount. Only items that set `ark.installable: true` in the catalogue can be installed this way; every other item keeps the command dialog. No item in the official marketplace sets it yet, so until then installs need a catalogue of your own.
+Users can install marketplace items from the dashboard into the namespace they are working in. The feature is off by default and experimental. ark-api renders the chart, shows a preview, and runs `helm install` in a Job as a dedicated installer ServiceAccount. Only items that set `ark.installable: true` in the catalogue can be installed this way; every other item keeps the command dialog. No item in the official marketplace sets it yet, so until then installs need a catalogue of your own whose charts meet the [chart requirements](/developer-guide/marketplace#make-an-item-installable-from-the-dashboard).
 
 The endpoints, preview verdicts, states and error codes are described in [Marketplace Installs](/reference/marketplace-installs). The objects the tenant chart creates are described in [Tenant and Namespace Management](/operations-guide/tenant-namespace-management#marketplace-installs-opt-in).
 
