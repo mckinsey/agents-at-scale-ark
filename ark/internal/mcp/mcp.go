@@ -144,6 +144,16 @@ func performBackoff(ctx context.Context, attempt int, url string) error {
 	}
 }
 
+func mcpBaseTransport() *http.Transport {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.DialContext = (&net.Dialer{
+		Timeout:   30 * time.Second,
+		KeepAlive: 30 * time.Second,
+		Control:   modelurl.DialControlMetadataOnly,
+	}).DialContext
+	return transport
+}
+
 func createTransport(url string, headers map[string]string, transportType string) (mcpsdk.Transport, *headerTransport, error) {
 	if err := modelurl.ValidateServiceURL(url); err != nil {
 		return nil, nil, fmt.Errorf("MCP address not allowed: %w", err)
@@ -155,7 +165,7 @@ func createTransport(url string, headers map[string]string, transportType string
 	// even when no authorization headers are configured on the MCPServer.
 	ht := &headerTransport{
 		headers: headers,
-		base:    http.DefaultTransport,
+		base:    mcpBaseTransport(),
 	}
 	httpClient.Transport = ht
 

@@ -298,6 +298,27 @@ func TestDialControl(t *testing.T) {
 	}
 }
 
+func TestDialControlMetadataOnly(t *testing.T) {
+	// Permits loopback (A2A/MCP dial localhost in dev and tests) but still
+	// blocks the metadata/link-local range.
+	allowed := []string{
+		"93.184.216.34:443",
+		"10.96.0.1:443",
+		"127.0.0.1:80",
+		"[::1]:80",
+	}
+	for _, addr := range allowed {
+		if err := DialControlMetadataOnly("tcp", addr, nil); err != nil {
+			t.Errorf("DialControlMetadataOnly(%q) = %v, want nil", addr, err)
+		}
+	}
+
+	err := DialControlMetadataOnly("tcp", "169.254.169.254:80", nil)
+	if rule, ok := RuleOf(err); !ok || rule != RuleLinkLocal {
+		t.Errorf("DialControlMetadataOnly(metadata) rule = %q, want %q", rule, RuleLinkLocal)
+	}
+}
+
 func TestValidateServiceURL(t *testing.T) {
 	// Unlike ValidateToolURL, service addresses (A2AServer/MCPServer/
 	// ExecutionEngine) permit loopback, since they are legitimately served on

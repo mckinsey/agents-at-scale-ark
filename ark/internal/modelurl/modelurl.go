@@ -205,6 +205,14 @@ func validateIPAddress(ip net.IP) error {
 }
 
 func DialControl(_, address string, _ syscall.RawConn) error {
+	return dialControl(address, false)
+}
+
+func DialControlMetadataOnly(_, address string, _ syscall.RawConn) error {
+	return dialControl(address, true)
+}
+
+func dialControl(address string, allowLoopback bool) error {
 	host, _, err := net.SplitHostPort(address)
 	if err != nil {
 		host = address
@@ -215,7 +223,7 @@ func DialControl(_, address string, _ syscall.RawConn) error {
 		return nil
 	}
 
-	if ip.IsLoopback() {
+	if !allowLoopback && ip.IsLoopback() {
 		return reject(RuleLoopback, "loopback IP addresses are not allowed: %s", ip.String())
 	}
 
