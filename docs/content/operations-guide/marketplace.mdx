@@ -6,6 +6,7 @@ Each namespace has its own marketplace catalogue, stored in a `marketplace-sourc
 - **Who can edit it** — the tenant Role in namespaces provisioned with `ark-tenant`, or a namespace-scoped Role bound per namespace with a RoleBinding.
 - **Who can use a private source** — a user's `get` on the source's credential Secret, under impersonation.
 - **Where catalogues live** — one ConfigMap per namespace, governed independently.
+- **Whether users can install from the dashboard** — off by default, turned on per namespace. See [Enable dashboard installs](#enable-dashboard-installs).
 
 For the ConfigMap schema, RBAC rules, and ark-api endpoints, see the [Marketplace Sources](/reference/marketplace-sources) reference. This guide covers operation.
 
@@ -182,6 +183,44 @@ kubectl delete configmap marketplace-sources -n team-a
 kubectl delete role,rolebinding marketplace-source-editor -n team-a
 ```
 
+## Enable dashboard installs
+
+Users can install marketplace items from the dashboard into the namespace they are working in. The feature is off by default and experimental. ark-api renders the chart, shows a preview, and runs `helm install` in a Job as a dedicated installer ServiceAccount. Only items that set `ark.installable: true` in the catalogue can be installed this way; every other item keeps the command dialog. No item in the official marketplace sets it yet, so until then installs need a catalogue of your own.
+
+The endpoints, preview verdicts, states and error codes are described in [Marketplace Installs](/reference/marketplace-installs). The objects the tenant chart creates are described in [Tenant and Namespace Management](/operations-guide/tenant-namespace-management#marketplace-installs-opt-in).
+
+### What you grant
+
+- **Installers are admins of the namespace.** The install runs as a ServiceAccount bound to the `admin` ClusterRole, and a chart can create any namespaced object, including Roles, RoleBindings and workloads that keep running. Objects a chart created stay after you remove a user from `installers`.
+- **Whoever edits the sources decides what installers see.** Every user with the tenant Role can edit the `marketplace-sources` ConfigMap (see [Grant edit access](#grant-edit-access)). A user who cannot install can point a source at their own catalogue, and an installer who installs from it runs that chart as namespace admin. The preview shows the source, the chart reference and the digest for this reason. Limit `MARKETPLACE_INSTALL_REGISTRY_ALLOWLIST` to registries you trust.
+- **Install state can be forged in the namespace.** Anyone who can create Secrets or events there, directly or through a workload, can make an install look installed, failed or in progress, and can write the events and log text the dashboard shows. It stays within that namespace. See the install state section of [Marketplace Installs](/reference/marketplace-installs#install-state) for what ark-api trusts.
+- **Charts are rendered inside the ark-api pod.** The preview runs `helm pull` and `helm template` there, next to ark-api's ServiceAccount token. Only charts from the allowlist are rendered, with limits on chart size, output size, object count and time.
+- **Identities starting with `system:` cannot install.** ark-api rejects them before any check when impersonation is enabled.
+- **A tenant user can delete the installer ServiceAccount.** The tenant Role allows it. Installs then stay `installing` with `FailedCreate` events until the Job deadline and end as `timed-out`. Upgrading the `ark-tenant` release recreates the account. A recreated account gets the installer bindings again, but the admission policy still keeps everyone but ark-api from running workloads as it.
+- **References to personal secrets are checked by the preview only.** The preview blocks a chart that references a personal secret, including as a mounted volume. The admission policy does not repeat that check at install time, because users with the tenant Role can already read every Secret in the namespace. See [What personal secrets do not cover](/user-guide/secrets#what-personal-secrets-do-not-cover).
+- **Who installed what.** The install Job carries the user in the `ark.mckinsey.com/marketplace-install-installed-by` annotation, and `helm history` shows it in the release description. The Kubernetes audit log shows ark-api's ServiceAccount impersonating the installer account.
+
+### Requirements
+
+- Kubernetes 1.30 or later, for the ValidatingAdmissionPolicy that protects the installer ServiceAccount.
+- Rights on cluster-scoped objects for whoever installs the `ark-tenant` chart, since the policy and its binding are cluster-scoped. With Argo CD, add `ValidatingAdmissionPolicy` and `ValidatingAdmissionPolicyBinding` to the cluster resource whitelist of the AppProject.
+- ark-api running outside the tenant namespaces. The tenant chart refuses to enable installs in the namespace of ark-api's ServiceAccount, so a development setup with everything in `default` needs the tenant in a namespace of its own.
+- With `AUTH_MODE=sso` or `hybrid`, user impersonation enabled on ark-api (`impersonation.enabled=true`, see [User Impersonation](/developer-guide/authentication#user-impersonation)). Without it the capability reports `impersonation-disabled`. Requests authenticated with an API key cannot install.
+- With `AUTH_MODE=open`, ark-api reads the namespace with its own ServiceAccount. Installs then work only in namespaces where you grant that ServiceAccount `get` on the `marketplace-sources` ConfigMap and on the sources' credential Secrets; elsewhere the preview fails with `502 catalog-unavailable`. Use open mode only for development.
+- Network access from ark-api and from the install Job to the chart registries and to the Kubernetes API server.
+
+### Turn on installs
+
+1. Set the registries ark-api may install from. In the ark-api chart values, `MARKETPLACE_INSTALL_REGISTRY_ALLOWLIST` in `app.env` holds comma-separated `oci://` prefixes, each ending in `/`, and defaults to the official marketplace. An item's `ark.chartPath` must be a prefix followed by the chart name only. `app.env` is a list, so override it from a values file that keeps the other entries. If the ark-api image comes from a private registry, set `MARKETPLACE_INSTALL_IMAGE_PULL_SECRETS` to a pull Secret that exists in each tenant namespace.
+2. Turn on `marketplaceInstall.enabled` in the `ark-tenant` release of each namespace, and list who may install in `marketplaceInstall.installers`. See [Marketplace installs (opt-in)](/operations-guide/tenant-namespace-management#marketplace-installs-opt-in) for the command and the checks.
+3. Check a user with the SelfSubjectAccessReview shown on that page.
+4. Ask users to turn on **Settings → Experimental Features → Marketplace install** in the dashboard.
+
+Steps 1, 2 and 4 are all needed. With only the dashboard setting on, **Get** opens the command dialog as before, with a line explaining why. The setting is stored per browser and anyone can turn it on, so it is not a security control: ark-api checks the tenant chart objects, the user's permission and the admission policy on every request.
+
+To see why a user gets the command dialog, call `GET /api/v1/namespaces/<namespace>/marketplace-installs/capability` as that user. `namespace-not-enabled` usually means the tenant chart flag is off or `marketplaceInstall.arkApiServiceAccount` does not match the ServiceAccount ark-api runs as. For `policy-missing`, ark-api logs at info level why each policy pair does not count.
+
 ## See also
 
 - [Marketplace Sources](/reference/marketplace-sources) — ConfigMap schema, RBAC rules, and ark-api endpoints.
+- [Marketplace Installs](/reference/marketplace-installs) — install endpoints, preview verdicts, states, and error codes.
