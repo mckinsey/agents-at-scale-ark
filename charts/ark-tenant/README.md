@@ -8,7 +8,7 @@ Provisions namespaces for Ark workloads with appropriate RBAC permissions and se
 - Sets up RBAC permissions for Ark and Kubernetes resources within the namespace
 - Provisions builtin tools (terminate, noop) for agent workflows
 - Optionally configures resource quotas and network policies
-- Optionally prepares the namespace for marketplace installs from the dashboard (`marketplaceInstall.enabled`): an installer service account, the Roles ark-api and the listed installers need, and a ValidatingAdmissionPolicy that keeps everyone else from using that account. Needs Kubernetes 1.31+ and rights on cluster-scoped objects. See [Tenant and Namespace Management](https://mckinsey.github.io/agents-at-scale-ark/operations-guide/tenant-namespace-management#marketplace-installs-opt-in)
+- Optionally prepares the namespace for marketplace installs from the dashboard (`marketplaceInstall.enabled`): an installer service account, the Roles ark-api and the listed installers need, and a ValidatingAdmissionPolicy that keeps everyone else from using that account. Needs Kubernetes 1.30+ and rights on cluster-scoped objects. See [Tenant and Namespace Management](https://mckinsey.github.io/agents-at-scale-ark/operations-guide/tenant-namespace-management#marketplace-installs-opt-in) and [Enable dashboard installs](https://mckinsey.github.io/agents-at-scale-ark/operations-guide/marketplace#enable-dashboard-installs)
 - Refuses `helm install` (never `helm upgrade`) when no `ark-broker` Service exists in the namespace, so a tenant is never provisioned without a default Memory
 
 ## Installation

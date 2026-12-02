@@ -120,7 +120,7 @@ See [Message backend (Postgres)](/developer-guide/services/ark-broker#message-ba
 
 ## Marketplace installs (opt-in)
 
-Set `marketplaceInstall.enabled=true` on `ark-tenant` to prepare a tenant namespace for installing marketplace items from the dashboard. The flag is off by default, and with it off the chart renders the same objects as before.
+Set `marketplaceInstall.enabled=true` on `ark-tenant` to prepare a tenant namespace for installing marketplace items from the dashboard. This section describes what the chart creates; [Enable dashboard installs](/operations-guide/marketplace#enable-dashboard-installs) covers the rest of the setup, the security model and cleanup. The flag is off by default, and with it off the chart renders the same objects as before.
 
 With the flag on, the chart creates:
 
@@ -145,7 +145,7 @@ A user in `installers` can install any catalogue item, and a chart can create an
 
 Requirements:
 
-- Kubernetes 1.31 or later. With the flag on, the chart fails when the ValidatingAdmissionPolicy API is missing, so it never creates the installer account without its policy.
+- Kubernetes 1.30 or later. With the flag on, the chart fails when the ValidatingAdmissionPolicy API is missing, so it never creates the installer account without its policy.
 - Installing `ark-tenant` with the flag needs rights on cluster-scoped objects for the policy and its binding. With Argo CD, add both kinds to the cluster resource whitelist of the AppProject.
 - `marketplaceInstall.arkApiServiceAccount` must name the service account ark-api runs as, and ark-api must run outside the tenant namespace. The default is `ark-api-sa` in `default`. The chart refuses a service account in the tenant namespace: tenant users can run pods as any service account of their namespace, and this one may impersonate the installer. A tenant that runs its own ark-api, as in the setup above, cannot turn on dashboard installs.
 - No workload in the namespace may already use `ark-marketplace-installer` when you turn the flag on. The policy only checks objects as they are created or updated, so a Deployment created earlier with that service account, which could not run while the account was missing, would start with its permissions. `helm install` and `helm upgrade` refuse to turn the flag on while such objects exist and list them; reinstalling over a namespace where earlier install Jobs remain refuses too. Offline renders and Argo CD cannot run that check, so run it yourself first:
