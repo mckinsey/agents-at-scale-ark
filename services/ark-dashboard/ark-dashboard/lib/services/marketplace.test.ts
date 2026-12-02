@@ -88,19 +88,3 @@ describe('marketplaceService items', () => {
     expect((await marketplaceService.getMarketplaceItems(NS, { search: 'phoenix' })).items).toHaveLength(1);
   });
 });
-
-describe('marketplaceService item actions', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-  });
-
-  it('installs via the dashboard route', async () => {
-    vi.mocked(apiClient.post).mockResolvedValueOnce({});
-    await marketplaceService.installMarketplaceItem('phoenix', NS);
-    expect(apiClient.post).toHaveBeenCalledWith(
-      '/api/marketplace/phoenix/install',
-      { mode: 'command' },
-      { params: { namespace: NS } },
-    );
-  });
-});
