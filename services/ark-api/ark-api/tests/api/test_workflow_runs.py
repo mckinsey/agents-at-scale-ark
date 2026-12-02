@@ -14,6 +14,22 @@ REAL_ASYNC_CLIENT = httpx.AsyncClient
 ARCHIVE_PATH = "/artifact-files/default/workflows/wf/wf-123/outputs/main-logs"
 
 
+def workflow_with_steps(count):
+    run = workflow()
+    run["status"]["nodes"] = {
+        f"step-{i}": {
+            "name": f"wf[0].s{i}",
+            "displayName": f"s{i}",
+            "type": "Pod",
+            "phase": "Succeeded",
+            "startedAt": f"2026-11-18T10:00:0{i}Z",
+            "finishedAt": "2026-11-18T10:00:30Z",
+        }
+        for i in range(count)
+    }
+    return run
+
+
 def access_review(allowed):
     auth_api = Mock()
     auth_api.create_self_subject_access_review = AsyncMock(return_value=Mock(status=Mock(allowed=allowed)))
@@ -369,6 +385,54 @@ class TestGetWorkflowRun(unittest.TestCase):
         step = self.client.get(RUN_PATH).json()["nodes"][1]
 
         self.assertIsNone(step["log"])
+
+
+    @patch.dict(os.environ, {"ARGO_SERVER_URL": ARGO_URL})
+    @patch("ark_api.api.v1.resources.client.AuthorizationV1Api")
+    @patch("ark_api.api.v1.workflow_runs.CoreV1Api")
+    @patch("ark_api.api.v1.workflow_runs.create_dynamic_client")
+    def test_unresponsive_argo_server_is_tried_once_per_run(self, mock_dyn, mock_core, mock_auth, _api):
+        mock_auth.return_value = access_review(True)
+        self._dynamic_client(mock_dyn, workflow_with_steps(3))
+        self._core(mock_core, [])
+        calls = []
+
+        def handler(request):
+            calls.append(request.url.path)
+            raise httpx.ConnectTimeout("timed out", request=request)
+
+        def factory(**kwargs):
+            return REAL_ASYNC_CLIENT(transport=httpx.MockTransport(handler), **kwargs)
+
+        with patch("ark_api.api.v1.argo_server.httpx.AsyncClient", factory):
+            r = self.client.get(RUN_PATH)
+
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual([n["log"] for n in r.json()["nodes"] if n["type"] == "Pod"], [None, None, None])
+        self.assertEqual(len(calls), 1)
+
+    @patch.dict(os.environ, {"ARGO_SERVER_URL": ARGO_URL})
+    @patch("ark_api.api.v1.resources.client.AuthorizationV1Api")
+    @patch("ark_api.api.v1.workflow_runs.CoreV1Api")
+    @patch("ark_api.api.v1.workflow_runs.create_dynamic_client")
+    def test_a_step_without_an_archive_does_not_skip_the_others(self, mock_dyn, mock_core, mock_auth, _api):
+        mock_auth.return_value = access_review(True)
+        self._dynamic_client(mock_dyn, workflow_with_steps(2))
+        self._core(mock_core, [])
+
+        def handler(request):
+            if "/step-0/" in request.url.path:
+                return httpx.Response(404, text="not found")
+            return httpx.Response(200, text="second step\n")
+
+        def factory(**kwargs):
+            return REAL_ASYNC_CLIENT(transport=httpx.MockTransport(handler), **kwargs)
+
+        with patch("ark_api.api.v1.argo_server.httpx.AsyncClient", factory):
+            steps = [n for n in self.client.get(RUN_PATH).json()["nodes"] if n["type"] == "Pod"]
+
+        self.assertIsNone(steps[0]["log"])
+        self.assertEqual(steps[1]["log"]["excerpt"], "second step")
 
 
 if __name__ == "__main__":

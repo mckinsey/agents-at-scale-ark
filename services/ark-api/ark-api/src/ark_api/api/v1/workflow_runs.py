@@ -76,12 +76,13 @@ async def get_workflow_run(
 
         status = workflow.get("status") or {}
         ordered_nodes = sorted((status.get("nodes") or {}).items(), key=lambda item: item[1].get("startedAt") or "")
+        archive = _ArchiveReader(impersonation, namespace, workflow_name)
         nodes = []
         for node_id, node in ordered_nodes:
             pod = pods_by_node.get(node_id)
             log = None
             if log_lines and node.get("type") == "Pod":
-                log = await _node_log(core_v1, impersonation, namespace, workflow_name, node_id, pod, log_lines)
+                log = await _node_log(core_v1, archive, namespace, node_id, pod, log_lines)
             nodes.append(_workflow_run_node(node_id, node, pod, log))
 
         metadata = workflow.get("metadata") or {}
@@ -98,11 +99,28 @@ async def get_workflow_run(
         )
 
 
+class _ArchiveReader:
+    def __init__(self, impersonation: Optional[ImpersonationConfig], namespace: str, workflow_name: str):
+        self.impersonation = impersonation
+        self.namespace = namespace
+        self.workflow_name = workflow_name
+        self.available = True
+
+    async def read(self, node_id: str) -> Optional[str]:
+        if not self.available:
+            return None
+        try:
+            return await _fetch_archived_log(self.impersonation, self.namespace, self.workflow_name, node_id, LOG_CONTAINER)
+        except HTTPException as e:
+            self.available = False
+            logger.warning(f"Archived logs unavailable for workflow {self.workflow_name}, skipping its remaining steps: {e.detail}")
+            return None
+
+
 async def _node_log(
     core_v1: CoreV1Api,
-    impersonation: Optional[ImpersonationConfig],
+    archive: _ArchiveReader,
     namespace: str,
-    workflow_name: str,
     node_id: str,
     pod,
     log_lines: int,
@@ -120,11 +138,7 @@ async def _node_log(
             if e.status == 403:
                 raise
             logger.info(f"No live logs for node {node_id}, trying the archive: {e}")
-    try:
-        text = await _fetch_archived_log(impersonation, namespace, workflow_name, node_id, LOG_CONTAINER)
-    except HTTPException as e:
-        logger.warning(f"Archived log for node {node_id} unavailable: {e.detail}")
-        return None
+    text = await archive.read(node_id)
     if text is None:
         return None
     return _log_excerpt(text, log_lines, "archive")
