@@ -46,7 +46,7 @@ Run whichever you prefer in a shell with `kubectl` configured against the target
 Installing from the dashboard needs two things:
 
 - **Settings → Experimental Features → Marketplace install** turned on in the dashboard. The setting is stored per browser and is off by default. It only shows the install controls, it does not grant anything.
-- Installs enabled on the cluster. The platform team turns them on per namespace in the `ark-tenant` chart and lists who can install, see [Marketplace installs (opt-in)](/operations-guide/tenant-namespace-management#marketplace-installs-opt-in). ark-api checks every request against this, and only installs charts from the registries in its allowlist.
+- Installs enabled on the cluster. The platform team turns them on per namespace in the `ark-tenant` chart and lists who can install, see [Enable dashboard installs](/operations-guide/marketplace#enable-dashboard-installs). ark-api checks every request against this, and only installs charts from the registries in its allowlist.
 
 With only the dashboard setting on, nothing installs: **Get** falls back to the command dialog.
 
@@ -56,7 +56,9 @@ With the setting on, each card works out what it can do:
 - If the item does not set `ark.installable: true` in its manifest, **Get** opens the command dialog with "This item can't be installed from the dashboard".
 - Otherwise the card shows **Install**. It opens a preview with the source, chart, version and digest, and lists every resource the chart would create. Rows that ark-api flags are marked, for example a resource that already exists, a permission escalation or a pod that breaks the namespace's pod security level. When ark-api blocks the install, the **Install** button stays disabled. If the preview cannot be prepared, for example because the chart's registry is not in ark-api's allowlist, the dialog shows the reason and offers the install command instead.
 
-Installs run in the namespace one at a time. The card, the install dialog and the sidebar show the progress that ark-api reports, so a refresh, another tab or another user see the same state. The list of created resources, with links to them, appears only in the browser that started the install. When an install fails or times out, the result shows the warning events and, if you can read pod logs in the namespace, the install log. That text comes from the cluster and anyone with access to the namespace can write it. A failed install stays as it is until the platform team cleans it up; ask them before trying again.
+Installs run in the namespace one at a time. The card, the install dialog and the sidebar show the progress that ark-api reports, so a refresh, another tab or another user see the same state. The list of created resources, with links to them, appears only in the browser that started the install. When an install fails or times out, the result shows the warning events and, if you can read pod logs in the namespace, the install log. That text comes from the cluster and anyone with access to the namespace can write it. A failed install stays as it is until the platform team cleans it up; ask them before trying again. A release that the platform team upgraded or rolled back from the CLI shows as **Platform managed**, with no install or retry.
+
+When an install request times out, the dialog does not send it again: it keeps checking the state until the install shows up, because the install may have started. The notification at the end of an install appears only in tabs that saw it running. Repository and service UI links from the catalogue open only when they use `http` or `https`.
 
 ## Add a new marketplace source
 

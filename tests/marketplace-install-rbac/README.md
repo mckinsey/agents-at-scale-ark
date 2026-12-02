@@ -34,4 +34,4 @@ Checks the opt-in marketplace install objects of `charts/ark-tenant` (`marketpla
 chainsaw test ./marketplace-install-rbac
 ```
 
-Needs a cluster with the ValidatingAdmissionPolicy API (Kubernetes 1.31+) and `helm` on the path.
+Needs a cluster with the ValidatingAdmissionPolicy API (Kubernetes 1.30+) and `helm` on the path.
