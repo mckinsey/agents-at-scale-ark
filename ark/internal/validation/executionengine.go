@@ -6,7 +6,6 @@ import (
 
 	arkv1alpha1 "mckinsey.com/ark/api/v1alpha1"
 	arkv1prealpha1 "mckinsey.com/ark/api/v1prealpha1"
-	"mckinsey.com/ark/internal/modelurl"
 )
 
 func (v *Validator) ValidateExecutionEngine(ctx context.Context, ee *arkv1prealpha1.ExecutionEngine) ([]string, error) {
@@ -15,8 +14,8 @@ func (v *Validator) ValidateExecutionEngine(ctx context.Context, ee *arkv1prealp
 	if err != nil {
 		return nil, fmt.Errorf("failed to resolve Address: %w", err)
 	}
-	if err := modelurl.ValidateServiceURL(resolvedAddress); err != nil {
-		return nil, fmt.Errorf("invalid address: %w", err)
+	if err := validateResolvedAddress(converted, resolvedAddress); err != nil {
+		return nil, err
 	}
 
 	return nil, nil

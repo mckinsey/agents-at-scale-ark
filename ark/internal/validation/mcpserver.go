@@ -7,7 +7,6 @@ import (
 
 	arkv1alpha1 "mckinsey.com/ark/api/v1alpha1"
 	arkmcp "mckinsey.com/ark/internal/mcp"
-	"mckinsey.com/ark/internal/modelurl"
 )
 
 func (v *Validator) ValidateMCPServer(ctx context.Context, mcpserver *arkv1alpha1.MCPServer) ([]string, error) {
@@ -15,8 +14,8 @@ func (v *Validator) ValidateMCPServer(ctx context.Context, mcpserver *arkv1alpha
 	if err != nil {
 		return nil, fmt.Errorf("failed to resolve Address: %w", err)
 	}
-	if err := modelurl.ValidateServiceURL(resolvedAddress); err != nil {
-		return nil, fmt.Errorf("invalid address: %w", err)
+	if err := validateResolvedAddress(mcpserver.Spec.Address, resolvedAddress); err != nil {
+		return nil, err
 	}
 
 	for i, header := range mcpserver.Spec.Headers {
