@@ -21,6 +21,7 @@ import (
 const (
 	retryAgentKey = "Agent/default/test-agent"
 	retryStartRV  = 100
+	retryTrue     = "true"
 )
 
 type racingBackend struct {
@@ -90,7 +91,7 @@ func annotationPatch() *patchObjectInfo {
 		if a.Annotations == nil {
 			a.Annotations = map[string]string{}
 		}
-		a.Annotations["patched"] = "true"
+		a.Annotations["patched"] = retryTrue
 	}}
 }
 
@@ -147,7 +148,7 @@ func TestGenericStorage_Update_RetriesPatchOnConflict(t *testing.T) {
 		t.Errorf("patch applications = %d, want 2", patch.calls)
 	}
 	stored := backend.objects[retryAgentKey].(*arkv1alpha1.Agent)
-	if stored.Annotations["patched"] != "true" {
+	if stored.Annotations["patched"] != retryTrue {
 		t.Errorf("patch missing from stored object: %v", stored.Annotations)
 	}
 	if stored.Labels["racer"] != "1" {
@@ -185,7 +186,7 @@ func TestGenericStorage_Update_PinnedResourceVersionIsNotRetried(t *testing.T) {
 	ctx := contextWithNamespace(testNS())
 
 	pinned := backend.objects[retryAgentKey].(*arkv1alpha1.Agent).DeepCopy()
-	pinned.Annotations = map[string]string{"put": "true"}
+	pinned.Annotations = map[string]string{"put": retryTrue}
 
 	_, _, err := gs.Update(ctx, testAgentName, &simpleUpdatedObjectInfo{obj: pinned}, nil, nil, false, &metav1.UpdateOptions{})
 	if !apierrors.IsConflict(err) {
@@ -195,7 +196,7 @@ func TestGenericStorage_Update_PinnedResourceVersionIsNotRetried(t *testing.T) {
 		t.Errorf("backend updates = %d, want 1", backend.updates)
 	}
 	stored := backend.objects[retryAgentKey].(*arkv1alpha1.Agent)
-	if stored.Annotations["put"] == "true" {
+	if stored.Annotations["put"] == retryTrue {
 		t.Error("stale PUT must not overwrite the winner")
 	}
 }
