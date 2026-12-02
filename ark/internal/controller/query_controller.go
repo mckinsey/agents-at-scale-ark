@@ -36,6 +36,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/source"
 
 	"go.opentelemetry.io/otel/baggage"
+	"go.opentelemetry.io/otel/propagation"
 	"trpc.group/trpc-go/trpc-a2a-go/protocol"
 
 	arkv1alpha1 "mckinsey.com/ark/api/v1alpha1"
@@ -43,6 +44,7 @@ import (
 	arka2a "mckinsey.com/ark/internal/a2a"
 	"mckinsey.com/ark/internal/annotations"
 	"mckinsey.com/ark/internal/common"
+	"mckinsey.com/ark/internal/crossns"
 	eventingconfig "mckinsey.com/ark/internal/eventing/config"
 	"mckinsey.com/ark/internal/resolution"
 	"mckinsey.com/ark/internal/telemetry"
@@ -88,12 +90,8 @@ const (
 	// queryCapacityRequeueDelay is how long Reconcile waits before retrying
 	// when MaxConcurrentQueries is reached. Short enough to be responsive,
 	// long enough to avoid a busy-loop while in-flight queries drain.
-	queryCapacityRequeueDelay = 250 * time.Millisecond
-	// queryFairnessWaitWindow is how long a namespace denied a slot stays in
-	// the fair-share divisor after its last attempt. A few requeue cycles, so
-	// a still-competing tenant keeps its share while one that stops requeuing
-	// ages out and lets the remaining tenants expand.
-	queryFairnessWaitWindow = 4 * queryCapacityRequeueDelay
+	queryCapacityRequeueDelay    = 250 * time.Millisecond
+	queryFairnessQueuedKeyExpiry = 5 * time.Minute
 	// queryRunningSafetyRequeue re-reconciles a running Query whose execution
 	// goroutine died so it converges to a terminal phase instead of stranding.
 	// Delayed, not immediate, to avoid the requeue storm of #2198/#2362.
@@ -181,8 +179,14 @@ func (r *QueryReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 	if err != nil {
 		if client.IgnoreNotFound(err) != nil {
 			log.Error(err, "unable to fetch Query")
+		} else {
+			r.forgetQueued(req.NamespacedName)
 		}
 		return ctrl.Result{}, client.IgnoreNotFound(err)
+	}
+
+	if !isPreExecutionPhase(obj.Status.Phase) || !obj.DeletionTimestamp.IsZero() {
+		r.forgetQueued(req.NamespacedName)
 	}
 
 	// Garbage-collect the Query once it has been in a terminal phase for
@@ -402,7 +406,7 @@ func (r *QueryReconciler) handleRunningPhase(ctx context.Context, req ctrl.Reque
 		return ctrl.Result{RequeueAfter: queryRunningSafetyRequeue}, nil
 	}
 
-	if r.sched != nil && !r.sched.tryAcquire(req.Namespace) {
+	if r.sched != nil && !r.sched.tryAcquire(req.NamespacedName) {
 		log.V(1).Info("query execution capacity reached, requeuing", "query", req.String(), "cap", r.MaxConcurrentQueries)
 		if obj.Status.Phase != statusQueued {
 			if err := r.updateStatus(ctx, &obj, statusQueued); err != nil {
@@ -565,20 +569,7 @@ func (r *QueryReconciler) executeQueryAsync(opCtx context.Context, obj arkv1alph
 
 	opCtx = r.initializeQueryExecutionContext(opCtx, &obj)
 
-	sessionId := obj.Spec.SessionId
-	if sessionId == "" {
-		sessionId = string(obj.UID)
-	}
-
-	opCtx, dispatchSpan := r.Telemetry.Tracer().Start(
-		opCtx, fmt.Sprintf("query.%s.dispatch", obj.Name),
-		telemetry.WithSpanKind(telemetry.SpanKindChain),
-		telemetry.WithAttributes(
-			telemetry.String(telemetry.AttrQueryName, obj.Name),
-			telemetry.String(telemetry.AttrQueryNamespace, obj.Namespace),
-			telemetry.String(telemetry.AttrSessionID, sessionId),
-		),
-	)
+	opCtx, dispatchSpan := startDispatchSpan(opCtx, r.Telemetry.Tracer(), &obj)
 	defer dispatchSpan.End()
 
 	impersonatedClient, err := r.getClientForQuery(obj)
@@ -1358,6 +1349,10 @@ func (r *QueryReconciler) deleteBrokerMessages(ctx context.Context, query *arkv1
 		}
 		return fmt.Errorf("failed to get memory %s/%s: %w", memoryNamespace, memoryName, err)
 	}
+	if !crossns.Allowed(&memory, query.Namespace) {
+		log.Info("memory does not allow references from the query namespace, skipping broker message cleanup", "memory", memoryName, "memoryNamespace", memoryNamespace, "query", query.Name)
+		return nil
+	}
 
 	var baseURL string
 	if memory.Status.LastResolvedAddress != nil && *memory.Status.LastResolvedAddress != "" {
@@ -1624,6 +1619,12 @@ func (r *QueryReconciler) removeApprovalCascadeAnnotation(ctx context.Context, q
 	return nil
 }
 
+func (r *QueryReconciler) forgetQueued(namespacedName types.NamespacedName) {
+	if r.sched != nil {
+		r.sched.forget(namespacedName)
+	}
+}
+
 func (r *QueryReconciler) cleanupExistingOperation(namespacedName types.NamespacedName) {
 	if existingOp, exists := r.operations.Load(namespacedName); exists {
 		logf.Log.Info("Found existing operation, clearing due to cancel", "query", namespacedName.String())
@@ -1711,6 +1712,7 @@ func (r *QueryReconciler) clearOperationCacheForResumption(ctx context.Context, 
 
 // initializeQueryExecutionContext sets up the execution context with tracing and baggage
 func (r *QueryReconciler) initializeQueryExecutionContext(ctx context.Context, obj *arkv1alpha1.Query) context.Context {
+	ctx = withParentTraceFromAnnotations(ctx, obj)
 	ctx = r.Eventing.QueryRecorder().InitializeQueryContext(ctx, obj)
 	ctx = r.Eventing.QueryRecorder().StartTokenCollection(ctx)
 	ctx = r.Eventing.QueryRecorder().Start(ctx, "QueryExecution", fmt.Sprintf("Executing query %s", obj.Name), nil)
@@ -1728,6 +1730,36 @@ func (r *QueryReconciler) initializeQueryExecutionContext(ctx context.Context, o
 	}
 
 	return ctx
+}
+
+func startDispatchSpan(ctx context.Context, tracer telemetry.Tracer, obj *arkv1alpha1.Query) (context.Context, telemetry.Span) {
+	sessionId := obj.Spec.SessionId
+	if sessionId == "" {
+		sessionId = string(obj.UID)
+	}
+
+	return tracer.Start(
+		ctx, fmt.Sprintf("query.%s.dispatch", obj.Name),
+		telemetry.WithSpanKind(telemetry.SpanKindChain),
+		telemetry.WithAttributes(
+			telemetry.String(telemetry.AttrQueryName, obj.Name),
+			telemetry.String(telemetry.AttrQueryNamespace, obj.Namespace),
+			telemetry.String(telemetry.AttrSessionID, sessionId),
+			telemetry.String(telemetry.AttrStandardSessionID, sessionId),
+		),
+	)
+}
+
+func withParentTraceFromAnnotations(ctx context.Context, obj *arkv1alpha1.Query) context.Context {
+	traceParent := obj.Annotations[annotations.TraceParent]
+	if traceParent == "" {
+		return ctx
+	}
+	carrier := propagation.MapCarrier{"traceparent": traceParent}
+	if traceState := obj.Annotations[annotations.TraceState]; traceState != "" {
+		carrier["tracestate"] = traceState
+	}
+	return propagation.TraceContext{}.Extract(ctx, carrier)
 }
 
 // handleQueryDispatch resolves target and address, sends the query, and processes the response
@@ -1815,7 +1847,7 @@ func (r *QueryReconciler) handleQueryDispatch(
 
 func (r *QueryReconciler) initSemaphore() {
 	if r.MaxConcurrentQueries > 0 {
-		r.sched = newFairScheduler(r.MaxConcurrentQueries, queryFairnessWaitWindow)
+		r.sched = newFairScheduler(r.MaxConcurrentQueries, queryFairnessQueuedKeyExpiry)
 	}
 	r.requeueCh = make(chan event.GenericEvent, requeueChannelBufferSize)
 }

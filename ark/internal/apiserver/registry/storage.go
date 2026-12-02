@@ -21,6 +21,7 @@ import (
 	genericrequest "k8s.io/apiserver/pkg/endpoints/request"
 	"k8s.io/apiserver/pkg/registry/rest"
 	"k8s.io/apiserver/pkg/storage/names"
+	"k8s.io/apiserver/pkg/util/dryrun"
 
 	arkv1alpha1 "mckinsey.com/ark/api/v1alpha1"
 	"mckinsey.com/ark/internal/apiserver/metrics"
@@ -36,6 +37,7 @@ const (
 	// used to be a no-op. Delete gets no server-side conflict retry the way patch does, so a
 	// resource under active reconciliation would surface a 409 it never used to.
 	maxDeleteConflictAttempts = 5
+	deleteCollectionPageSize  = int64(10000)
 )
 
 func storageContext(ctx context.Context) (context.Context, context.CancelFunc) {
@@ -71,6 +73,7 @@ var (
 	_ rest.Lister               = &GenericStorage{}
 	_ rest.CreaterUpdater       = &GenericStorage{}
 	_ rest.GracefulDeleter      = &GenericStorage{}
+	_ rest.CollectionDeleter    = &GenericStorage{}
 	_ rest.Watcher              = &GenericStorage{}
 	_ rest.Scoper               = &GenericStorage{}
 	_ rest.SingularNameProvider = &GenericStorage{}
@@ -104,18 +107,28 @@ func (s *GenericStorage) GetSingularName() string {
 }
 
 func (s *GenericStorage) Get(ctx context.Context, name string, options *metav1.GetOptions) (runtime.Object, error) {
+	return getResource(ctx, s.backend, s.config, name, options, "get")
+}
+
+func getResource(ctx context.Context, backend storage.Backend, config ResourceConfig, name string, options *metav1.GetOptions, operation string) (runtime.Object, error) {
 	start := time.Now()
-	namespace := s.config.namespace(ctx)
+	namespace := config.namespace(ctx)
 	sctx, cancel := storageContext(ctx)
 	defer cancel()
-	obj, err := s.backend.Get(sctx, s.config.Kind, namespace, name)
-	if err != nil {
-		metrics.RecordStorageOperation("get", s.config.Kind, "error")
-		metrics.RecordStorageLatency("get", s.config.Kind, start)
-		return nil, apierrors.NewNotFound(schema.GroupResource{Group: arkv1alpha1.GroupVersion.Group, Resource: s.config.Resource}, name)
+	if err := requireResourceVersion(sctx, backend, options); err != nil {
+		outcome, apiErr := classifyStorageError(err, err)
+		metrics.RecordStorageOperation(operation, config.Kind, outcome)
+		metrics.RecordStorageLatency(operation, config.Kind, start)
+		return nil, apiErr
 	}
-	metrics.RecordStorageOperation("get", s.config.Kind, "success")
-	metrics.RecordStorageLatency("get", s.config.Kind, start)
+	obj, err := backend.Get(sctx, config.Kind, namespace, name)
+	if err != nil {
+		metrics.RecordStorageOperation(operation, config.Kind, "error")
+		metrics.RecordStorageLatency(operation, config.Kind, start)
+		return nil, apierrors.NewNotFound(schema.GroupResource{Group: arkv1alpha1.GroupVersion.Group, Resource: config.Resource}, name)
+	}
+	metrics.RecordStorageOperation(operation, config.Kind, "success")
+	metrics.RecordStorageLatency(operation, config.Kind, start)
 	return obj, nil
 }
 
@@ -132,18 +145,18 @@ func (s *GenericStorage) List(ctx context.Context, options *metainternalversion.
 		}
 		opts.Limit = options.Limit
 		opts.Continue = options.Continue
+		opts.ResourceVersion = options.ResourceVersion
+		opts.ResourceVersionMatch = options.ResourceVersionMatch
 	}
 
 	sctx, cancel := storageContext(ctx)
 	defer cancel()
 	objects, continueToken, listRV, err := s.backend.List(sctx, s.config.Kind, namespace, opts)
 	if err != nil {
-		metrics.RecordStorageOperation("list", s.config.Kind, "error")
+		outcome, apiErr := classifyStorageError(err, fmt.Errorf("failed to list %s: %w", s.config.Resource, err))
+		metrics.RecordStorageOperation("list", s.config.Kind, outcome)
 		metrics.RecordStorageLatency("list", s.config.Kind, start)
-		if errors.Is(err, storage.ErrInvalidRequest) {
-			return nil, apierrors.NewBadRequest(err.Error())
-		}
-		return nil, apierrors.NewInternalError(fmt.Errorf("failed to list %s: %w", s.config.Resource, err))
+		return nil, apiErr
 	}
 
 	list := s.config.NewListFunc()
@@ -180,6 +193,7 @@ func PrepareForCreate(ctx context.Context, obj runtime.Object) error {
 
 func (s *GenericStorage) Create(ctx context.Context, obj runtime.Object, createValidation rest.ValidateObjectFunc, options *metav1.CreateOptions) (runtime.Object, error) {
 	start := time.Now()
+	dryRun := options != nil && dryrun.IsDryRun(options.DryRun)
 
 	// Mirrors upstream registry.Store.Create, which runs rest.BeforeCreate before
 	// createValidation so admission sees a fully formed object.
@@ -212,12 +226,18 @@ func (s *GenericStorage) Create(ctx context.Context, obj runtime.Object, createV
 	// Handle generateName: if name is empty but generateName is set, generate a unique name
 	// Retry on name collisions up to maxGenerateNameAttempts
 	if accessor.GetName() == "" && accessor.GetGenerateName() != "" {
-		return s.createWithGeneratedName(ctx, obj, accessor, admit, start)
+		return s.createWithGeneratedName(ctx, obj, accessor, admit, dryRun, start)
 	}
 
 	if err := admit(); err != nil {
 		metrics.RecordStorageLatency("create", s.config.Kind, start)
 		return nil, err
+	}
+
+	if dryRun {
+		metrics.RecordStorageOperation("create", s.config.Kind, "dry_run")
+		metrics.RecordStorageLatency("create", s.config.Kind, start)
+		return obj, nil
 	}
 
 	sctx, cancel := storageContext(ctx)
@@ -240,13 +260,19 @@ func (s *GenericStorage) Create(ctx context.Context, obj runtime.Object, createV
 
 // createWithGeneratedName resolves a generateName request. Each attempt picks a fresh name and
 // re-runs admission for it, since policy may key on the name; only a collision is retried.
-func (s *GenericStorage) createWithGeneratedName(ctx context.Context, obj runtime.Object, accessor metav1.Object, admit func() error, start time.Time) (runtime.Object, error) {
+func (s *GenericStorage) createWithGeneratedName(ctx context.Context, obj runtime.Object, accessor metav1.Object, admit func() error, dryRun bool, start time.Time) (runtime.Object, error) {
 	for attempt := 0; attempt < maxGenerateNameAttempts; attempt++ {
 		accessor.SetName(names.SimpleNameGenerator.GenerateName(accessor.GetGenerateName()))
 
 		if err := admit(); err != nil {
 			metrics.RecordStorageLatency("create", s.config.Kind, start)
 			return nil, err
+		}
+
+		if dryRun {
+			metrics.RecordStorageOperation("create", s.config.Kind, "dry_run")
+			metrics.RecordStorageLatency("create", s.config.Kind, start)
+			return obj, nil
 		}
 
 		sctx, cancel := storageContext(ctx)
@@ -275,17 +301,18 @@ func (s *GenericStorage) Update(ctx context.Context, name string, objInfo rest.U
 	start := time.Now()
 	namespace := s.config.namespace(ctx)
 
+	var dryRunStrategy []string
+	if options != nil {
+		dryRunStrategy = options.DryRun
+	}
+	dryRun := dryrun.IsDryRun(dryRunStrategy)
+
 	sctx, cancel := storageContext(ctx)
 	defer cancel()
 	existing, err := s.backend.Get(sctx, s.config.Kind, namespace, name)
 	if err != nil {
 		if forceAllowCreate {
-			obj, err := objInfo.UpdatedObject(ctx, nil)
-			if err != nil {
-				return nil, false, err
-			}
-			created, err := s.Create(ctx, obj, createValidation, &metav1.CreateOptions{})
-			return created, true, err
+			return s.createOnMissingUpdate(ctx, objInfo, createValidation, dryRunStrategy)
 		}
 		metrics.RecordStorageOperation("update", s.config.Kind, "not_found")
 		return nil, false, apierrors.NewNotFound(schema.GroupResource{Group: arkv1alpha1.GroupVersion.Group, Resource: s.config.Resource}, name)
@@ -297,28 +324,7 @@ func (s *GenericStorage) Update(ctx context.Context, name string, objInfo rest.U
 		return nil, false, fmt.Errorf("failed to get updated object: %w", err)
 	}
 
-	// Preserve resourceVersion from existing object if patch didn't include it.
-	// kubectl strategic merge patches may send resourceVersion: null, but PostgreSQL
-	// backend requires a non-zero resourceVersion for optimistic concurrency control.
-	existingAccessor, _ := meta.Accessor(existing)
-	updatedAccessor, _ := meta.Accessor(updated)
-	if updatedAccessor.GetResourceVersion() == "" && existingAccessor.GetResourceVersion() != "" {
-		updatedAccessor.SetResourceVersion(existingAccessor.GetResourceVersion())
-	}
-
-	// Carry over server-owned identity the client cannot change; a PUT body omitting these
-	// would blank them, and hand admission below an object with empty uid/creationTimestamp.
-	// Mirrors upstream rest.BeforeUpdate. The namespace is always taken from the stored
-	// object: for namespaced kinds it is the request namespace the object was fetched under,
-	// for cluster-scoped kinds it is empty, so a stray metadata.namespace in the body is
-	// normalized away on update just as Create clears it.
-	if updatedAccessor.GetUID() == "" {
-		updatedAccessor.SetUID(existingAccessor.GetUID())
-	}
-	if ts := updatedAccessor.GetCreationTimestamp(); ts.IsZero() {
-		updatedAccessor.SetCreationTimestamp(existingAccessor.GetCreationTimestamp())
-	}
-	updatedAccessor.SetNamespace(existingAccessor.GetNamespace())
+	updatedAccessor := carryOverServerManagedFields(existing, updated)
 
 	// `updated` is passed live, not copied: AdmissionStorage runs Ark's defaulting inside this
 	// callback, so copying would silently drop those defaults. Upstream can copy because its
@@ -328,6 +334,12 @@ func (s *GenericStorage) Update(ctx context.Context, name string, objInfo rest.U
 			metrics.RecordStorageOperation("update", s.config.Kind, "validation_error")
 			return nil, false, err
 		}
+	}
+
+	if dryRun {
+		metrics.RecordStorageOperation("update", s.config.Kind, "dry_run")
+		metrics.RecordStorageLatency("update", s.config.Kind, start)
+		return updated, false, nil
 	}
 
 	if err := s.backend.Update(sctx, s.config.Kind, namespace, name, updated); err != nil {
@@ -351,16 +363,57 @@ func (s *GenericStorage) Update(ctx context.Context, name string, objInfo rest.U
 	return result, false, err
 }
 
+// createOnMissingUpdate handles an update to a missing object when forceAllowCreate
+// is set: the update becomes an upsert. The dry-run strategy is propagated so a
+// dry-run request does not persist via the create path.
+func (s *GenericStorage) createOnMissingUpdate(ctx context.Context, objInfo rest.UpdatedObjectInfo, createValidation rest.ValidateObjectFunc, dryRunStrategy []string) (runtime.Object, bool, error) {
+	obj, err := objInfo.UpdatedObject(ctx, nil)
+	if err != nil {
+		return nil, false, err
+	}
+	created, err := s.Create(ctx, obj, createValidation, &metav1.CreateOptions{DryRun: dryRunStrategy})
+	return created, true, err
+}
+
+// carryOverServerManagedFields copies server-owned metadata from the stored object
+// onto the updated one and returns the updated accessor.
+//
+// resourceVersion is preserved when the patch omitted it: kubectl strategic merge
+// patches may send resourceVersion: null, but the PostgreSQL backend requires a
+// non-zero resourceVersion for optimistic concurrency control.
+//
+// uid and creationTimestamp are carried over because a PUT body omitting them would
+// blank them and hand admission an object with empty identity. Mirrors upstream
+// rest.BeforeUpdate. The namespace is always taken from the stored object: for
+// namespaced kinds it is the request namespace the object was fetched under, for
+// cluster-scoped kinds it is empty, so a stray metadata.namespace in the body is
+// normalized away on update just as Create clears it.
+func carryOverServerManagedFields(existing, updated runtime.Object) metav1.Object {
+	existingAccessor, _ := meta.Accessor(existing)
+	updatedAccessor, _ := meta.Accessor(updated)
+	if updatedAccessor.GetResourceVersion() == "" && existingAccessor.GetResourceVersion() != "" {
+		updatedAccessor.SetResourceVersion(existingAccessor.GetResourceVersion())
+	}
+	if updatedAccessor.GetUID() == "" {
+		updatedAccessor.SetUID(existingAccessor.GetUID())
+	}
+	if ts := updatedAccessor.GetCreationTimestamp(); ts.IsZero() {
+		updatedAccessor.SetCreationTimestamp(existingAccessor.GetCreationTimestamp())
+	}
+	updatedAccessor.SetNamespace(existingAccessor.GetNamespace())
+	return updatedAccessor
+}
+
 func (s *GenericStorage) Delete(ctx context.Context, name string, deleteValidation rest.ValidateObjectFunc, options *metav1.DeleteOptions) (runtime.Object, bool, error) {
 	start := time.Now()
 	namespace := s.config.namespace(ctx)
+	dryRun := options != nil && dryrun.IsDryRun(options.DryRun)
 
 	sctx, cancel := storageContext(ctx)
 	defer cancel()
-	existing, err := s.backend.Get(sctx, s.config.Kind, namespace, name)
+	existing, err := s.readForDelete(sctx, namespace, name, start)
 	if err != nil {
-		metrics.RecordStorageOperation("delete", s.config.Kind, "not_found")
-		return nil, false, apierrors.NewNotFound(schema.GroupResource{Group: arkv1alpha1.GroupVersion.Group, Resource: s.config.Resource}, name)
+		return nil, false, err
 	}
 
 	if deleteValidation != nil {
@@ -375,19 +428,15 @@ func (s *GenericStorage) Delete(ctx context.Context, name string, deleteValidati
 		return nil, false, fmt.Errorf("failed to access object metadata: %w", err)
 	}
 
-	if options != nil && options.Preconditions != nil {
-		gr := schema.GroupResource{Group: arkv1alpha1.GroupVersion.Group, Resource: s.config.Resource}
-		pc := options.Preconditions
-		if pc.UID != nil && *pc.UID != accessor.GetUID() {
-			metrics.RecordStorageOperation("delete", s.config.Kind, "conflict")
-			return nil, false, apierrors.NewConflict(gr, name,
-				fmt.Errorf("the UID in the precondition (%v) does not match the UID in record (%v)", *pc.UID, accessor.GetUID()))
-		}
-		if pc.ResourceVersion != nil && *pc.ResourceVersion != accessor.GetResourceVersion() {
-			metrics.RecordStorageOperation("delete", s.config.Kind, "conflict")
-			return nil, false, apierrors.NewConflict(gr, name,
-				fmt.Errorf("the ResourceVersion in the precondition (%v) does not match the ResourceVersion in record (%v)", *pc.ResourceVersion, accessor.GetResourceVersion()))
-		}
+	if err := s.checkDeletePreconditions(options, accessor, name); err != nil {
+		return nil, false, err
+	}
+
+	if dryRun {
+		obj, deleted := s.dryRunDelete(existing, accessor)
+		metrics.RecordStorageOperation("delete", s.config.Kind, "dry_run")
+		metrics.RecordStorageLatency("delete", s.config.Kind, start)
+		return obj, deleted, nil
 	}
 
 	// Graceful deletion: an object with finalizers is not removed yet. Mark it by
@@ -417,6 +466,125 @@ func (s *GenericStorage) Delete(ctx context.Context, name string, deleteValidati
 	metrics.RecordStorageOperation("delete", s.config.Kind, "success")
 	metrics.RecordStorageLatency("delete", s.config.Kind, start)
 	return existing, true, nil
+}
+
+// checkDeletePreconditions returns a conflict error when the request's UID or
+// resourceVersion preconditions do not match the stored object.
+func (s *GenericStorage) checkDeletePreconditions(options *metav1.DeleteOptions, accessor metav1.Object, name string) error {
+	if options == nil || options.Preconditions == nil {
+		return nil
+	}
+	gr := schema.GroupResource{Group: arkv1alpha1.GroupVersion.Group, Resource: s.config.Resource}
+	pc := options.Preconditions
+	if pc.UID != nil && *pc.UID != accessor.GetUID() {
+		metrics.RecordStorageOperation("delete", s.config.Kind, "conflict")
+		return apierrors.NewConflict(gr, name,
+			fmt.Errorf("the UID in the precondition (%v) does not match the UID in record (%v)", *pc.UID, accessor.GetUID()))
+	}
+	if pc.ResourceVersion != nil && *pc.ResourceVersion != accessor.GetResourceVersion() {
+		metrics.RecordStorageOperation("delete", s.config.Kind, "conflict")
+		return apierrors.NewConflict(gr, name,
+			fmt.Errorf("the ResourceVersion in the precondition (%v) does not match the ResourceVersion in record (%v)", *pc.ResourceVersion, accessor.GetResourceVersion()))
+	}
+	return nil
+}
+
+// dryRunDelete computes the result of a dry-run delete without touching the backend.
+// An object with finalizers is returned with deletionTimestamp set (deleted=false),
+// mirroring graceful deletion; otherwise the stored object is returned as removed.
+func (s *GenericStorage) dryRunDelete(existing runtime.Object, accessor metav1.Object) (runtime.Object, bool) {
+	if len(accessor.GetFinalizers()) == 0 {
+		return existing, true
+	}
+	marked := existing.DeepCopyObject()
+	if markedAccessor, mErr := meta.Accessor(marked); mErr == nil {
+		now := metav1.NewTime(time.Now())
+		markedAccessor.SetDeletionTimestamp(&now)
+	}
+	return marked, false
+}
+
+func (s *GenericStorage) readForDelete(sctx context.Context, namespace, name string, start time.Time) (runtime.Object, error) {
+	existing, err := s.backend.Get(sctx, s.config.Kind, namespace, name)
+	if err == nil {
+		return existing, nil
+	}
+	if !errors.Is(err, storage.ErrNotFound) {
+		outcome, apiErr := classifyStorageError(err, fmt.Errorf("failed to read %s for delete: %w", s.config.SingularName, err))
+		metrics.RecordStorageOperation("delete", s.config.Kind, outcome)
+		metrics.RecordStorageLatency("delete", s.config.Kind, start)
+		return nil, apiErr
+	}
+	metrics.RecordStorageOperation("delete", s.config.Kind, "not_found")
+	return nil, apierrors.NewNotFound(schema.GroupResource{Group: arkv1alpha1.GroupVersion.Group, Resource: s.config.Resource}, name)
+}
+
+func (s *GenericStorage) DeleteCollection(ctx context.Context, deleteValidation rest.ValidateObjectFunc, options *metav1.DeleteOptions, listOptions *metainternalversion.ListOptions) (runtime.Object, error) {
+	if options != nil && len(options.DryRun) > 0 {
+		return nil, apierrors.NewBadRequest("dry-run is not supported for collection deletes")
+	}
+	listOptions, hasLimit := deleteCollectionListOptions(listOptions)
+
+	var items []runtime.Object
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		page, err := s.List(ctx, listOptions)
+		if err != nil {
+			return nil, err
+		}
+		pageItems, err := meta.ExtractList(page)
+		if err != nil {
+			return nil, fmt.Errorf("failed to extract %s list: %w", s.config.Resource, err)
+		}
+		if err := s.deleteItems(ctx, pageItems, deleteValidation, options); err != nil {
+			return nil, err
+		}
+		items = append(items, pageItems...)
+
+		listMeta, err := meta.ListAccessor(page)
+		if err != nil {
+			return nil, fmt.Errorf("failed to access list metadata: %w", err)
+		}
+		if hasLimit || listMeta.GetContinue() == "" {
+			if err := meta.SetList(page, items); err != nil {
+				return nil, fmt.Errorf("failed to set list items: %w", err)
+			}
+			return page, nil
+		}
+		listOptions.Continue = listMeta.GetContinue()
+		listOptions.ResourceVersion = ""
+		listOptions.ResourceVersionMatch = ""
+	}
+}
+
+func deleteCollectionListOptions(in *metainternalversion.ListOptions) (*metainternalversion.ListOptions, bool) {
+	out := &metainternalversion.ListOptions{}
+	if in != nil {
+		out = in.DeepCopy()
+	}
+	if out.Limit > 0 {
+		return out, true
+	}
+	out.Limit = deleteCollectionPageSize
+	return out, false
+}
+
+func (s *GenericStorage) deleteItems(ctx context.Context, items []runtime.Object, deleteValidation rest.ValidateObjectFunc, options *metav1.DeleteOptions) error {
+	for _, item := range items {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		accessor, err := meta.Accessor(item)
+		if err != nil {
+			return fmt.Errorf("failed to access object metadata: %w", err)
+		}
+		if _, _, err := s.Delete(ctx, accessor.GetName(), deleteValidation, options.DeepCopy()); err != nil && !apierrors.IsNotFound(err) {
+			return err
+		}
+	}
+	return nil
 }
 
 // markForDeletion stamps deletionTimestamp so finalizers can run, retrying on a lost race. On
@@ -501,6 +669,10 @@ func (s *GenericStorage) Watch(ctx context.Context, options *metainternalversion
 
 	watcher, err := s.backend.Watch(ctx, s.config.Kind, namespace, opts)
 	if err != nil {
+		var tooLarge *storage.TooLargeResourceVersionError
+		if errors.As(err, &tooLarge) {
+			return errorWatcher(resourceVersionError(err)), nil
+		}
 		if errors.Is(err, storage.ErrInvalidRequest) {
 			return nil, apierrors.NewBadRequest(err.Error())
 		}

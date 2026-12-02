@@ -1457,6 +1457,45 @@ class TestAgentsEndpoint(unittest.TestCase):
         )
         self.assertEqual(duplicate.status_code, 422)
 
+        def server(name):
+            return {"matchLabels": {"ark.mckinsey.com/name": name}}
+
+        request_data["overrides"] = [
+            {"resourceType": "mcpserver", "labelSelector": server("github"), "headers": [{"name": "Authorization", "value": {"value": "a"}}]},
+            {"resourceType": "mcpserver", "labelSelector": server("jira"), "headers": [{"name": "Authorization", "value": {"value": "b"}}]},
+        ]
+        per_server = self.client.put(
+            "/v1/agents/test-agent?namespace=default", json=request_data
+        )
+        self.assertEqual(per_server.status_code, 200)
+
+        request_data["overrides"].append(
+            {"resourceType": "mcpserver", "headers": [{"name": "authorization", "value": {"value": "c"}}]}
+        )
+        duplicate_mcp = self.client.put(
+            "/v1/agents/test-agent?namespace=default", json=request_data
+        )
+        self.assertEqual(duplicate_mcp.status_code, 422)
+
+        expressions = {"matchExpressions": [{"key": "team", "operator": "In", "values": ["a"]}]}
+        request_data["overrides"] = [
+            {"resourceType": "mcpserver", "labelSelector": expressions, "headers": [{"name": "X-Team", "value": {"value": "a"}}]},
+            {"resourceType": "mcpserver", "labelSelector": expressions, "headers": [{"name": "x-team", "value": {"value": "b"}}]},
+        ]
+        duplicate_selector = self.client.put(
+            "/v1/agents/test-agent?namespace=default", json=request_data
+        )
+        self.assertEqual(duplicate_selector.status_code, 422)
+
+        request_data["overrides"] = [
+            {"resourceType": "mcpserver", "headers": [{"name": "X-Team", "value": {"value": "a"}}]},
+            {"resourceType": "mcpserver", "labelSelector": {"matchLabels": {"team": "a", "env": "prod"}}, "headers": [{"name": "X-Team", "value": {"value": "b"}}]},
+        ]
+        other_selector = self.client.put(
+            "/v1/agents/test-agent?namespace=default", json=request_data
+        )
+        self.assertEqual(other_selector.status_code, 200)
+
     @patch("ark_api.api.v1.agents.with_ark_client")
     def test_update_agent_partial(self, mock_ark_client):
         """Test partial agent update."""
@@ -1589,6 +1628,103 @@ class TestAgentsEndpoint(unittest.TestCase):
         data = response.json()
         self.assertIsNone(data["prompt"])
         self.assertEqual(data["description"], "desc")
+
+    @patch("ark_api.api.v1.agents.with_ark_client")
+    def test_update_agent_output_schema_annotation_set(self, mock_ark_client):
+        """The output-schema annotation is set and other annotations are kept."""
+        schema_key = "executor-openai-responses.ark.mckinsey.com/output-schema"
+        mock_client = self._mock_agent_update(mock_ark_client, {"prompt": "prompt"})
+        mock_client.agents.a_get.return_value.to_dict.return_value["metadata"][
+            "annotations"
+        ] = {"keep": "kept", schema_key: "old"}
+
+        response = self.client.put(
+            "/v1/agents/test-agent?namespace=default",
+            json={"annotations": {schema_key: '{"type": "object"}'}},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        persisted = mock_client.agents.a_update.call_args.args[0].to_dict()
+        self.assertEqual(
+            persisted["metadata"]["annotations"],
+            {"keep": "kept", schema_key: '{"type": "object"}'},
+        )
+        self.assertNotIn("annotations", persisted["spec"])
+        self.assertEqual(persisted["spec"]["prompt"], "prompt")
+
+    @patch("ark_api.api.v1.agents.with_ark_client")
+    def test_update_agent_output_schema_annotation_removed(self, mock_ark_client):
+        """A null value removes the output-schema annotation."""
+        schema_key = "executor-openai-responses.ark.mckinsey.com/output-schema"
+        mock_client = self._mock_agent_update(mock_ark_client, {"prompt": "prompt"})
+        mock_client.agents.a_get.return_value.to_dict.return_value["metadata"][
+            "annotations"
+        ] = {"keep": "kept", schema_key: "old"}
+
+        response = self.client.put(
+            "/v1/agents/test-agent?namespace=default",
+            json={"annotations": {schema_key: None}},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        persisted = mock_client.agents.a_update.call_args.args[0].to_dict()
+        self.assertEqual(persisted["metadata"]["annotations"], {"keep": "kept"})
+
+    @patch("ark_api.api.v1.agents.with_ark_client")
+    def test_update_agent_disallowed_annotation_rejected(self, mock_ark_client):
+        """Annotations other than output-schema are rejected with 400."""
+        mock_client = self._mock_agent_update(mock_ark_client, {"prompt": "prompt"})
+
+        for key in (
+            "ark.mckinsey.com/a2a-server-address",
+            "executor-openai-responses.ark.mckinsey.com/tools",
+            "custom",
+        ):
+            with self.subTest(key=key):
+                response = self.client.put(
+                    "/v1/agents/test-agent?namespace=default",
+                    json={"annotations": {key: "value"}},
+                )
+
+                self.assertEqual(response.status_code, 400)
+                self.assertIn(key, response.json()["detail"])
+
+        mock_client.agents.a_update.assert_not_called()
+
+    @patch("ark_api.api.v1.agents.with_ark_client")
+    def test_update_agent_invalid_output_schema_rejected(self, mock_ark_client):
+        """An output schema that is empty or invalid is rejected with 400."""
+        schema_key = "executor-openai-responses.ark.mckinsey.com/output-schema"
+        mock_client = self._mock_agent_update(mock_ark_client, {"prompt": "prompt"})
+
+        for value in ("", "{not json", '{"type": "string"}'):
+            with self.subTest(value=value):
+                response = self.client.put(
+                    "/v1/agents/test-agent?namespace=default",
+                    json={"annotations": {schema_key: value}},
+                )
+
+                self.assertEqual(response.status_code, 400)
+                self.assertIn("Invalid output schema", response.json()["detail"])
+
+        mock_client.agents.a_get.assert_not_called()
+        mock_client.agents.a_update.assert_not_called()
+
+    @patch("ark_api.api.v1.agents.with_ark_client")
+    def test_update_agent_omit_annotations_preserved(self, mock_ark_client):
+        """Omitting annotations leaves existing annotations untouched."""
+        mock_client = self._mock_agent_update(mock_ark_client, {"prompt": "prompt"})
+        mock_client.agents.a_get.return_value.to_dict.return_value["metadata"][
+            "annotations"
+        ] = {"keep": "kept"}
+
+        response = self.client.put(
+            "/v1/agents/test-agent?namespace=default",
+            json={"description": "new desc"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["annotations"], {"keep": "kept"})
 
     @patch("ark_api.api.v1.agents.with_ark_client")
     def test_delete_agent_success(self, mock_ark_client):

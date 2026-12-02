@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { Provider, createStore } from 'jotai';
 import type { ReactNode } from 'react';
@@ -13,6 +14,16 @@ import { storedIsChatStreamingEnabledAtom } from '@/atoms/experimental-features'
 import { lastConversationIdAtom } from '@/atoms/internal-states';
 import { useChatSession } from '@/lib/hooks/use-chat-session';
 import { BrokerUnavailableError } from '@/lib/services/chat';
+
+vi.mock('@/lib/hooks/use-query-mcp-headers', () => ({
+  useQueryMcpHeaders: () => ({
+    visible: false,
+    rows: [],
+    errors: {},
+    hasErrors: false,
+    toApiOverrides: () => mockToApiOverrides(),
+  }),
+}));
 
 vi.mock('@/providers/NamespaceProvider', () => ({
   useNamespace: () => ({
@@ -40,7 +51,15 @@ const mockGetQuery = vi.fn();
 const mockCancelQuery = vi.fn();
 const mockGetByName = vi.fn();
 const mockTeamGetByName = vi.fn();
+const mockEngineGetByName = vi.fn();
+const mockToApiOverrides = vi.fn();
 const mockResolveMemoryNotice = vi.fn();
+
+vi.mock('@/lib/services/agents', () => ({
+  agentsService: {
+    getByName: (...args: unknown[]) => mockGetByName(...args),
+  },
+}));
 
 vi.mock('@/lib/services', () => ({
   chatService: {
@@ -60,6 +79,9 @@ vi.mock('@/lib/services', () => ({
   },
   teamsService: {
     getByName: (...args: unknown[]) => mockTeamGetByName(...args),
+  },
+  executionEnginesService: {
+    getByName: (...args: unknown[]) => mockEngineGetByName(...args),
   },
 }));
 
@@ -129,19 +151,29 @@ async function* asyncIterableFrom<T>(items: T[]): AsyncGenerator<T> {
 
 describe('useChatSession', () => {
   let store: ReturnType<typeof createStore>;
+  let queryClient: QueryClient;
 
   function wrapper({ children }: { children: ReactNode }) {
-    return React.createElement(Provider, { store }, children);
+    return React.createElement(
+      QueryClientProvider,
+      { client: queryClient },
+      React.createElement(Provider, { store }, children),
+    );
   }
 
   beforeEach(() => {
     vi.clearAllMocks();
     store = createStore();
+    queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
     store.set(storedIsChatStreamingEnabledAtom, true);
     store.set(lastConversationIdAtom, null);
     mockSubmitChatQuery.mockResolvedValue({ name: 'test-query' });
     mockGetByName.mockResolvedValue({ parameters: [] });
     mockTeamGetByName.mockResolvedValue({ members: [] });
+    mockEngineGetByName.mockResolvedValue(null);
+    mockToApiOverrides.mockReturnValue(undefined);
     sessionStorage.clear();
 
     mockStartStreamChatResponse.mockImplementation((...args: unknown[]) => {
@@ -184,6 +216,45 @@ describe('useChatSession', () => {
       expect(second.result.current.sessionId).toMatch(/^chat-code-reviewer-/);
       expect(first.result.current.sessionId).not.toEqual(
         second.result.current.sessionId,
+      );
+    });
+  });
+
+  describe('MCP header overrides', () => {
+    it('sends the chat rows as query overrides', async () => {
+      const overrides = [
+        {
+          resourceType: 'mcpserver',
+          labelSelector: {
+            matchLabels: { 'ark.mckinsey.com/name': 'github' },
+          },
+          headers: [{ name: 'Authorization', value: { value: 'token' } }],
+        },
+      ];
+      mockToApiOverrides.mockReturnValue(overrides);
+      mockStreamChatResponse.mockReturnValue(
+        asyncIterableFrom([
+          createContentChunk('Hi'),
+          createStopChunk(),
+          createArkFinalChunk({}),
+        ]),
+      );
+
+      const { result } = renderHook(
+        () => useChatSession({ name: 'test-agent', type: 'agent' }),
+        { wrapper },
+      );
+
+      await act(async () => {
+        await result.current.sendMessage('Hello');
+      });
+
+      expect(mockStartStreamChatResponse).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.anything(),
+        expect.anything(),
+        expect.anything(),
+        expect.objectContaining({ overrides }),
       );
     });
   });
@@ -1539,9 +1610,190 @@ describe('useChatSession', () => {
       });
 
       const lastCall = mockStartStreamChatResponse.mock.calls.at(-1);
-      expect(lastCall?.at(-1)).toEqual([
-        { name: 'muting', value: 'BANANAPHONE' },
-      ]);
+      expect(lastCall?.[4]).toMatchObject({
+        parameters: [{ name: 'muting', value: 'BANANAPHONE' }],
+      });
+    });
+  });
+
+  describe('output schema override', () => {
+    const SCHEMA = '{"type":"object"}';
+
+    function streamReply() {
+      mockStreamChatResponse.mockReturnValue(
+        asyncIterableFrom([
+          createContentChunk('{}'),
+          createStopChunk(),
+          createArkFinalChunk({}),
+        ]),
+      );
+    }
+
+    it('forwards the override as a query annotation for openai-responses agents', async () => {
+      mockGetByName.mockResolvedValue({
+        executionEngine: { name: 'executor-openai-responses' },
+      });
+      streamReply();
+
+      const { result } = renderHook(
+        () => useChatSession({ name: 'schema-agent', type: 'agent' }),
+        { wrapper },
+      );
+
+      await waitFor(() => {
+        expect(result.current.supportsOutputSchema).toBe(true);
+      });
+
+      act(() => {
+        result.current.setOutputSchemaOverride(SCHEMA);
+      });
+
+      await act(async () => {
+        await result.current.sendMessage('Hello');
+      });
+
+      const lastCall = mockStartStreamChatResponse.mock.calls.at(-1);
+      expect(lastCall?.[4]?.annotations).toEqual({
+        'executor-openai-responses.ark.mckinsey.com/output-schema': SCHEMA,
+      });
+    });
+
+    it('sends no annotation when the override is empty', async () => {
+      mockGetByName.mockResolvedValue({
+        executionEngine: { name: 'executor-openai-responses' },
+      });
+      streamReply();
+
+      const { result } = renderHook(
+        () => useChatSession({ name: 'schema-agent', type: 'agent' }),
+        { wrapper },
+      );
+
+      await waitFor(() => {
+        expect(result.current.supportsOutputSchema).toBe(true);
+      });
+
+      await act(async () => {
+        await result.current.sendMessage('Hello');
+      });
+
+      const lastCall = mockStartStreamChatResponse.mock.calls.at(-1);
+      expect(lastCall?.[4]?.annotations).toBeUndefined();
+    });
+
+    it('does not support the override for other engines', async () => {
+      mockGetByName.mockResolvedValue({
+        executionEngine: { name: 'executor-langchain' },
+      });
+
+      const { result } = renderHook(
+        () => useChatSession({ name: 'other-agent', type: 'agent' }),
+        { wrapper },
+      );
+
+      await waitFor(() => {
+        expect(mockGetByName).toHaveBeenCalled();
+      });
+
+      expect(result.current.supportsOutputSchema).toBe(false);
+    });
+
+    it('does not send while the override is invalid', async () => {
+      mockGetByName.mockResolvedValue({
+        executionEngine: { name: 'executor-openai-responses' },
+      });
+
+      const { result } = renderHook(
+        () => useChatSession({ name: 'schema-agent', type: 'agent' }),
+        { wrapper },
+      );
+
+      await waitFor(() => {
+        expect(result.current.supportsOutputSchema).toBe(true);
+      });
+
+      act(() => {
+        result.current.setOutputSchemaOverride('{"type":');
+      });
+
+      await act(async () => {
+        await result.current.sendMessage('Hello');
+      });
+
+      expect(mockStartStreamChatResponse).not.toHaveBeenCalled();
+      expect(mockSubmitChatQuery).not.toHaveBeenCalled();
+    });
+
+    it('detects openai-responses engines by their service annotation', async () => {
+      mockGetByName.mockResolvedValue({
+        executionEngine: { name: 'structured' },
+      });
+      mockEngineGetByName.mockResolvedValue({
+        name: 'structured',
+        annotations: {
+          'ark.mckinsey.com/service': 'executor-openai-responses',
+        },
+      });
+
+      const { result } = renderHook(
+        () => useChatSession({ name: 'schema-agent', type: 'agent' }),
+        { wrapper },
+      );
+
+      await waitFor(() => {
+        expect(result.current.supportsOutputSchema).toBe(true);
+      });
+    });
+
+    it('ignores the override when the agent has its own schema', async () => {
+      mockGetByName.mockResolvedValue({
+        executionEngine: { name: 'executor-openai-responses' },
+        annotations: {
+          'executor-openai-responses.ark.mckinsey.com/output-schema': SCHEMA,
+        },
+      });
+      streamReply();
+
+      const { result } = renderHook(
+        () => useChatSession({ name: 'schema-agent', type: 'agent' }),
+        { wrapper },
+      );
+
+      await waitFor(() => {
+        expect(result.current.hasOwnOutputSchema).toBe(true);
+      });
+
+      act(() => {
+        result.current.setOutputSchemaOverride('{"type":');
+      });
+
+      await act(async () => {
+        await result.current.sendMessage('Hello');
+      });
+
+      const lastCall = mockStartStreamChatResponse.mock.calls.at(-1);
+      expect(lastCall?.[4]?.annotations).toBeUndefined();
+    });
+
+    it('treats an engine-level schema as the agent own schema', async () => {
+      mockGetByName.mockResolvedValue({
+        executionEngine: { name: 'executor-openai-responses' },
+      });
+      mockEngineGetByName.mockResolvedValue({
+        name: 'executor-openai-responses',
+        annotations: {
+          'executor-openai-responses.ark.mckinsey.com/output-schema': SCHEMA,
+        },
+      });
+
+      const { result } = renderHook(
+        () => useChatSession({ name: 'schema-agent', type: 'agent' }),
+        { wrapper },
+      );
+
+      await waitFor(() => {
+        expect(result.current.hasOwnOutputSchema).toBe(true);
+      });
     });
   });
 

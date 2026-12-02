@@ -6,10 +6,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -77,6 +79,8 @@ func (f *fakeBackend) GetResourceVersion(context.Context, string, string, string
 	return 1, nil
 }
 func (f *fakeBackend) Close() error { return nil }
+
+func (f *fakeBackend) RequireResourceVersion(context.Context, uint64) error { return nil }
 
 // nopLookup satisfies validation.ResourceLookup and records the namespace each lookup was
 // asked for. The fixture objects reference nothing, so no validator consults it.
@@ -473,6 +477,76 @@ func TestAdmissionStorage_Update_RejectedByArkValidation(t *testing.T) {
 	}
 	if updateCalled != 0 {
 		t.Errorf("generic admission ran %d times after Ark validation already rejected", updateCalled)
+	}
+}
+
+// Ark validator rejections must reach the client as a 4xx, not a 500: a plain error returned
+// to the apiserver REST layer is reported as Internal Server Error, so clients and controllers
+// retry a request that can never succeed and 5xx alerting turns noisy.
+func TestAdmissionStorage_Create_RejectionReturns4xxStatus(t *testing.T) {
+	t.Parallel()
+
+	s := newAgentAdmissionStorage(newFakeBackend())
+	ctx := contextForNamespace(nsTeamA)
+
+	_, err := s.Create(ctx, agentWithUnsupportedTool("a1"), nil, &metav1.CreateOptions{})
+	if err == nil {
+		t.Fatal("expected Ark validation to reject the create")
+	}
+	if !apierrors.IsBadRequest(err) {
+		t.Fatalf("want a BadRequest status (apiserver reports a bare error as 500): %v", err)
+	}
+	if !strings.Contains(err.Error(), "unsupported tool type") {
+		t.Errorf("validator message not preserved verbatim: %q", err.Error())
+	}
+}
+
+func TestAdmissionStorage_Update_RejectionReturns4xxStatus(t *testing.T) {
+	t.Parallel()
+
+	backend := newFakeBackend()
+	s := newAgentAdmissionStorage(backend)
+	ctx := contextForNamespace(nsTeamA)
+
+	created, err := s.Create(ctx, agent("a1"), nil, &metav1.CreateOptions{})
+	if err != nil {
+		t.Fatalf("seed create: %v", err)
+	}
+	createdAcc, _ := meta.Accessor(created)
+
+	next := agentWithUnsupportedTool("a1")
+	next.Namespace = nsTeamA
+	next.ResourceVersion = createdAcc.GetResourceVersion()
+
+	_, _, err = s.Update(ctx, "a1", rest.DefaultUpdatedObjectInfo(next), nil, nil, false, &metav1.UpdateOptions{})
+	if err == nil {
+		t.Fatal("expected Ark validation to reject the update")
+	}
+	if !apierrors.IsBadRequest(err) {
+		t.Fatalf("want a BadRequest status (apiserver reports a bare error as 500): %v", err)
+	}
+	if !strings.Contains(err.Error(), "unsupported tool type") {
+		t.Errorf("validator message not preserved verbatim: %q", err.Error())
+	}
+}
+
+// An error already carrying an API status is passed through untouched, so a typed rejection
+// from the generic admission chain keeps its own code rather than being flattened to 400.
+func TestValidationStatusError_PassesThroughTypedStatus(t *testing.T) {
+	t.Parallel()
+
+	gr := arkv1alpha1.GroupVersion.WithResource("agents").GroupResource()
+	typed := apierrors.NewConflict(gr, "a1", errors.New("boom"))
+
+	if got := validationStatusError(typed); got != error(typed) {
+		t.Errorf("typed status error was not passed through: got %v", got)
+	}
+	if validationStatusError(nil) != nil {
+		t.Error("nil error must map to nil")
+	}
+	wrapped := validationStatusError(errors.New("plain validator failure"))
+	if !apierrors.IsBadRequest(wrapped) {
+		t.Errorf("plain error = %v, want a BadRequest status", wrapped)
 	}
 }
 

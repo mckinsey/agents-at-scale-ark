@@ -92,6 +92,7 @@ jobs:
           set +e
           for dir in services/ark-api/ark-api \
                      services/ark-mcp/ark-mcp \
+                     services/argo-workflows/exporter \
                      lib/ark-sdk \
                      lib/ark-sdk/gen_sdk/overlay/python \
                      templates/tool; do
@@ -426,6 +427,8 @@ jobs:
             image: ark-mcp
             install-uv: true
             prebuild: "make ark-mcp-deps && mkdir -p services/ark-mcp/ark-mcp/out && cp out/ark-sdk/py-sdk/dist/ark_sdk-*.whl services/ark-mcp/ark-mcp/out/"
+          - path: services/argo-workflows/exporter
+            image: argo-workflows-exporter
           - path: tools/ark-cli
             image: ark-cli
             prebuild: "make ark-cli-build"
@@ -484,6 +487,7 @@ jobs:
           - ark-broker
           - ark-broker-migrate
           - ark-mcp
+          - argo-workflows-exporter
           - ark-cli
           - ark-tools
     steps:
@@ -1542,9 +1546,21 @@ jobs:
             echo "release_as=${BASE_VERSION}" >> $GITHUB_OUTPUT
             echo "Promotion detected: RC tags exist for v${BASE_VERSION}, releasing stable"
           else
-            echo "config=.github/release-please-config-rc.json" >> $GITHUB_OUTPUT
+            CONFIG=.github/release-please-config-rc.json
+            echo "config=$CONFIG" >> $GITHUB_OUTPUT
             echo "type=rc" >> $GITHUB_OUTPUT
-            echo "Normal development flow, using RC config"
+            if [[ "$VERSION" != *-rc* ]]; then
+              # New cycle starting from a stable manifest: force the next MINOR as
+              # the RC base so every scheduled release bumps the minor, even a
+              # fix-only cycle. Patches are reserved for hotfix-release.yaml.
+              IFS='.' read -r MA MI _ <<< "$VERSION"
+              NEXT="${MA}.$((MI + 1)).0-rc"
+              tmp=$(mktemp); jq --arg v "$NEXT" '. + {"release-as": $v}' "$CONFIG" > "$tmp" && mv "$tmp" "$CONFIG"
+              echo "release_as=${NEXT}" >> $GITHUB_OUTPUT
+              echo "New cycle: forcing RC base ${NEXT} (minor bump)"
+            else
+              echo "Mid-cycle: prerelease strategy cycles the rc number"
+            fi
           fi
 
       - name: Create Release

@@ -392,7 +392,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/ark-services/marketplace-items": {
+    "/v1/ark-services/helm-releases": {
         parameters: {
             query?: never;
             header?: never;
@@ -400,11 +400,11 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List Marketplace Items
-         * @description List Helm releases for marketplace item detection.
+         * List Helm Releases
+         * @description List deployed, failed and pending Helm releases in a namespace.
          *
-         *     Returns full Helm release data including chart metadata and annotations
-         *     for marketplace item detection via ark.mckinsey.com/marketplace-item-name.
+         *     Returns full Helm release data including chart metadata and annotations,
+         *     without filtering by Ark service annotation or looking up HTTPRoutes.
          *
          *     Args:
          *         namespace: The namespace to list Helm releases from (defaults to current context)
@@ -413,8 +413,9 @@ export interface paths {
          *         HelmReleaseListResponse containing:
          *         - items: List of Helm releases with chart metadata
          *         - count: Number of releases found
+         *         - errors: Releases whose details could not be read
          */
-        get: operations["list_marketplace_items_v1_ark_services_marketplace_items_get"];
+        get: operations["list_helm_releases_v1_ark_services_helm_releases_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1817,6 +1818,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/resources/apis/argoproj.io/v1alpha1/namespaces/{namespace}/workflows/{workflow_name}/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Workflow Run
+         * @description Get a workflow run with its nodes, parameters, timings, trace IDs and a log excerpt per node.
+         *
+         *     Parameters, messages and logs have credentials redacted.
+         *
+         *     Examples:
+         *         - GET /v1/resources/apis/argoproj.io/v1alpha1/namespaces/default/workflows/my-workflow/run
+         */
+        get: operations["get_workflow_run_v1_resources_apis_argoproj_io_v1alpha1_namespaces__namespace__workflows__workflow_name__run_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/resources/apis/argoproj.io/v1alpha1/namespaces/{namespace}/workflows/{workflow_name}/stop": {
         parameters: {
             query?: never;
@@ -2149,13 +2175,13 @@ export interface paths {
         };
         /**
          * List Secrets
-         * @description List all secrets in namespace using ark-sdk.
+         * @description List the shared and/or personal secrets in namespace using ark-sdk.
          */
         get: operations["list_secrets_v1_secrets_get"];
         put?: never;
         /**
          * Create Secret
-         * @description Create a new secret using ark-sdk.
+         * @description Create a new shared or personal secret using ark-sdk.
          */
         post: operations["create_secret_v1_secrets_post"];
         delete?: never;
@@ -2178,7 +2204,7 @@ export interface paths {
         get: operations["get_secret_v1_secrets__secret_name__get"];
         /**
          * Update Secret
-         * @description Update a secret using ark-sdk.
+         * @description Update a secret using ark-sdk; scope "shared" promotes a personal secret.
          */
         put: operations["update_secret_v1_secrets__secret_name__put"];
         post?: never;
@@ -2980,6 +3006,7 @@ export interface components {
          * @description Tool configuration for an agent.
          */
         AgentTool: {
+            approval?: components["schemas"]["ToolApprovalConfig"] | null;
             labelSelector?: components["schemas"]["AgentLabelSelector"] | null;
             /** Name */
             name?: string | null;
@@ -2991,6 +3018,13 @@ export interface components {
          * @description Request model for updating an agent.
          */
         AgentUpdateRequest: {
+            /**
+             * Annotations
+             * @description Merged into the existing annotations; a null value removes the key. Only the openai-responses output-schema annotation is accepted.
+             */
+            annotations?: {
+                [key: string]: string | null;
+            } | null;
             /** Description */
             description?: string | null;
             executionEngine?: components["schemas"]["ExecutionEngineRef"] | null;
@@ -3059,6 +3093,16 @@ export interface components {
             namespace: string;
             /** Taskid */
             taskId: string;
+        };
+        /**
+         * ArgumentMatch
+         * @description Narrows approval to tool calls whose arguments match a pattern.
+         */
+        ArgumentMatch: {
+            /** Argument */
+            argument: string;
+            /** Pattern */
+            pattern: string;
         };
         /**
          * ArkConfigMemoryRef
@@ -3867,10 +3911,10 @@ export interface components {
         };
         /**
          * HelmRelease
-         * @description Helm release information for marketplace item detection.
+         * @description Helm release information.
          *
-         *     Represents a Helm release with chart metadata including annotations
-         *     used for marketplace item identification.
+         *     Represents a Helm release with chart metadata including annotations,
+         *     which the marketplace uses for installed item detection.
          */
         HelmRelease: {
             /** App Version */
@@ -3892,12 +3936,27 @@ export interface components {
             updated: string;
         };
         /**
+         * HelmReleaseError
+         * @description A Helm release whose details could not be read.
+         */
+        HelmReleaseError: {
+            /** Message */
+            message: string;
+            /** Name */
+            name: string;
+        };
+        /**
          * HelmReleaseListResponse
          * @description Response model for listing Helm releases.
          */
         HelmReleaseListResponse: {
             /** Count */
             count: number;
+            /**
+             * Errors
+             * @default []
+             */
+            errors: components["schemas"]["HelmReleaseError"][];
             /** Items */
             items: components["schemas"]["HelmRelease"][];
         };
@@ -4083,6 +4142,15 @@ export interface components {
             } | null;
             authorization?: components["schemas"]["MCPServerAuthorization"] | null;
             available?: components["schemas"]["AvailabilityStatus"] | null;
+            /**
+             * Header Names
+             * @default []
+             */
+            header_names: string[];
+            /** Labels */
+            labels?: {
+                [key: string]: string;
+            } | null;
             /** Name */
             name: string;
             /** Namespace */
@@ -4169,6 +4237,8 @@ export interface components {
             }[] | null;
             /** Source */
             source: string;
+            /** Url */
+            url?: string | null;
         };
         /**
          * MarketplacePermissionsResponse
@@ -4258,39 +4328,90 @@ export interface components {
             /** Namespace */
             namespace?: string | null;
         };
+        /** MemoryAddressValueFrom */
+        MemoryAddressValueFrom: {
+            configMapKeyRef?: components["schemas"]["MemoryConfigMapKeyRef"] | null;
+            secretKeyRef?: components["schemas"]["MemorySecretKeyRef"] | null;
+            serviceRef?: components["schemas"]["MemoryServiceRef"] | null;
+        };
+        /** MemoryAddressValueSource */
+        MemoryAddressValueSource: {
+            /** Value */
+            value?: string | null;
+            valueFrom?: components["schemas"]["MemoryAddressValueFrom"] | null;
+        };
+        /** MemoryConfigMapKeyRef */
+        MemoryConfigMapKeyRef: {
+            /** Key */
+            key: string;
+            /** Name */
+            name: string;
+            /** Optional */
+            optional?: boolean | null;
+        };
         /**
          * MemoryCreateRequest
          * @description Request model for creating a memory.
          */
         MemoryCreateRequest: {
-            /** Config */
-            config?: {
-                [key: string]: unknown;
+            /** Annotations */
+            annotations?: {
+                [key: string]: string;
             } | null;
-            /** Description */
-            description?: string | null;
+            /** Labels */
+            labels?: {
+                [key: string]: string;
+            } | null;
             /** Name */
             name: string;
+            spec: components["schemas"]["MemorySpec"];
         };
         /**
          * MemoryDetailResponse
          * @description Response model for detailed memory information.
          */
         MemoryDetailResponse: {
-            /** Config */
-            config?: {
-                [key: string]: unknown;
+            /** Annotations */
+            annotations?: {
+                [key: string]: string;
             } | null;
-            /** Description */
-            description?: string | null;
+            /** Labels */
+            labels?: {
+                [key: string]: string;
+            } | null;
             /** Name */
             name: string;
             /** Namespace */
             namespace: string;
+            spec?: components["schemas"]["MemorySpecResponse"] | null;
             /** Status */
             status?: {
                 [key: string]: unknown;
             } | null;
+        };
+        /** MemoryHeader */
+        MemoryHeader: {
+            /** Name */
+            name: string;
+            value: components["schemas"]["MemoryHeaderValueSource"];
+        };
+        /** MemoryHeaderResponse */
+        MemoryHeaderResponse: {
+            /** Name */
+            name: string;
+            value: components["schemas"]["MemoryValueSourceResponse"];
+        };
+        /** MemoryHeaderValueFrom */
+        MemoryHeaderValueFrom: {
+            configMapKeyRef?: components["schemas"]["MemoryConfigMapKeyRef"] | null;
+            queryParameterRef?: components["schemas"]["MemoryQueryParameterRef"] | null;
+            secretKeyRef?: components["schemas"]["MemorySecretKeyRef"] | null;
+        };
+        /** MemoryHeaderValueSource */
+        MemoryHeaderValueSource: {
+            /** Value */
+            value?: string | null;
+            valueFrom?: components["schemas"]["MemoryHeaderValueFrom"] | null;
         };
         /**
          * MemoryListResponse
@@ -4336,13 +4457,20 @@ export interface components {
             /** Timestamp */
             timestamp?: string | null;
         };
+        /** MemoryQueryParameterRef */
+        MemoryQueryParameterRef: {
+            /** Name */
+            name: string;
+        };
         /**
          * MemoryResponse
          * @description Response model for memory list items.
          */
         MemoryResponse: {
-            /** Description */
-            description?: string | null;
+            /** Labels */
+            labels?: {
+                [key: string]: string;
+            } | null;
             /** Name */
             name: string;
             /** Namespace */
@@ -4350,17 +4478,65 @@ export interface components {
             /** Status */
             status?: string | null;
         };
+        /** MemorySecretKeyRef */
+        MemorySecretKeyRef: {
+            /** Key */
+            key: string;
+            /** Name */
+            name: string;
+            /** Optional */
+            optional?: boolean | null;
+        };
+        /** MemoryServiceRef */
+        MemoryServiceRef: {
+            /** Name */
+            name: string;
+            /** Namespace */
+            namespace?: string | null;
+            /** Path */
+            path?: string | null;
+            /** Port */
+            port?: string | null;
+        };
+        /** MemorySpec */
+        MemorySpec: {
+            address: components["schemas"]["MemoryAddressValueSource"];
+            /** Headers */
+            headers?: components["schemas"]["MemoryHeader"][] | null;
+        };
+        /** MemorySpecResponse */
+        MemorySpecResponse: {
+            address?: components["schemas"]["MemoryValueSourceResponse"] | null;
+            /** Headers */
+            headers?: components["schemas"]["MemoryHeaderResponse"][] | null;
+        };
         /**
          * MemoryUpdateRequest
          * @description Request model for updating a memory.
          */
         MemoryUpdateRequest: {
-            /** Config */
-            config?: {
-                [key: string]: unknown;
+            /** Annotations */
+            annotations?: {
+                [key: string]: string;
             } | null;
-            /** Description */
-            description?: string | null;
+            /** Labels */
+            labels?: {
+                [key: string]: string;
+            } | null;
+            spec?: components["schemas"]["MemorySpec"] | null;
+        };
+        /** MemoryValueFrom */
+        MemoryValueFrom: {
+            configMapKeyRef?: components["schemas"]["MemoryConfigMapKeyRef"] | null;
+            queryParameterRef?: components["schemas"]["MemoryQueryParameterRef"] | null;
+            secretKeyRef?: components["schemas"]["MemorySecretKeyRef"] | null;
+            serviceRef?: components["schemas"]["MemoryServiceRef"] | null;
+        };
+        /** MemoryValueSourceResponse */
+        MemoryValueSourceResponse: {
+            /** Value */
+            value?: string | null;
+            valueFrom?: components["schemas"]["MemoryValueFrom"] | null;
         };
         /**
          * ModelConfig
@@ -4861,6 +5037,12 @@ export interface components {
             labels: string[];
             /** Name */
             name: string;
+            /**
+             * Scope
+             * @default shared
+             * @enum {string}
+             */
+            scope: "shared" | "personal";
             /** String Data */
             string_data: {
                 [key: string]: string;
@@ -4884,6 +5066,8 @@ export interface components {
             } | null;
             /** Description */
             description?: string | null;
+            /** Display Name */
+            display_name: string;
             /** Id */
             id: string;
             /**
@@ -4898,6 +5082,11 @@ export interface components {
             labels: string[];
             /** Name */
             name: string;
+            /**
+             * Scope
+             * @enum {string}
+             */
+            scope: "shared" | "personal";
             /** Secret Length */
             secret_length: number;
             /** Type */
@@ -4926,8 +5115,15 @@ export interface components {
             } | null;
             /** Description */
             description?: string | null;
+            /** Display Name */
+            display_name: string;
             /** Id */
             id: string;
+            /**
+             * Keys
+             * @default []
+             */
+            keys: string[];
             /**
              * Labels
              * @default []
@@ -4935,6 +5131,13 @@ export interface components {
             labels: string[];
             /** Name */
             name: string;
+            /**
+             * Scope
+             * @enum {string}
+             */
+            scope: "shared" | "personal";
+            /** Type */
+            type?: string | null;
         };
         /**
          * SecretUpdateRequest
@@ -4950,6 +5153,8 @@ export interface components {
              * @default []
              */
             labels: string[];
+            /** Scope */
+            scope?: ("shared" | "personal") | null;
             /** String Data */
             string_data?: {
                 [key: string]: string;
@@ -5006,6 +5211,8 @@ export interface components {
         SystemInfo: {
             /** Argo Server Configured */
             argo_server_configured: boolean;
+            /** Argo Server Version Supported */
+            argo_server_version_supported?: boolean | null;
             /** Kubernetes Version */
             kubernetes_version: string;
             /** System Version */
@@ -5137,6 +5344,20 @@ export interface components {
             /** Strategy */
             strategy?: string | null;
         };
+        /**
+         * ToolApprovalConfig
+         * @description Approval configuration for human-in-the-loop tool execution.
+         */
+        ToolApprovalConfig: {
+            /** Argumentmatches */
+            argumentMatches?: components["schemas"]["ArgumentMatch"][] | null;
+            /** Ontimeout */
+            onTimeout?: string | null;
+            /** Required */
+            required?: boolean | null;
+            /** Timeout */
+            timeout?: string | null;
+        };
         /** ToolDetailResponse */
         ToolDetailResponse: {
             /** Annotations */
@@ -5179,6 +5400,10 @@ export interface components {
             annotations?: {
                 [key: string]: string;
             } | null;
+            /** Approval */
+            approval?: {
+                [key: string]: unknown;
+            } | null;
             /** Description */
             description?: string | null;
             /** Labels */
@@ -5204,6 +5429,93 @@ export interface components {
             msg: string;
             /** Error Type */
             type: string;
+        };
+        /** WorkflowRun */
+        WorkflowRun: {
+            /** Finished At */
+            finished_at?: string | null;
+            /** Message */
+            message?: string | null;
+            /** Name */
+            name: string;
+            /** Namespace */
+            namespace: string;
+            /**
+             * Nodes
+             * @default []
+             */
+            nodes: components["schemas"]["WorkflowRunNode"][];
+            /** Phase */
+            phase?: string | null;
+            /** Started At */
+            started_at?: string | null;
+            /** Trace Id */
+            trace_id?: string | null;
+            /** Uid */
+            uid: string;
+        };
+        /** WorkflowRunLog */
+        WorkflowRunLog: {
+            /** Excerpt */
+            excerpt: string;
+            /** Source */
+            source: string;
+            /** Truncated */
+            truncated: boolean;
+        };
+        /** WorkflowRunNode */
+        WorkflowRunNode: {
+            /** Boundary Id */
+            boundary_id?: string | null;
+            /**
+             * Children
+             * @default []
+             */
+            children: string[];
+            /** Display Name */
+            display_name?: string | null;
+            /** Exit Code */
+            exit_code?: string | null;
+            /** Finished At */
+            finished_at?: string | null;
+            /** Id */
+            id: string;
+            /**
+             * Inputs
+             * @default []
+             */
+            inputs: components["schemas"]["WorkflowRunParameter"][];
+            log?: components["schemas"]["WorkflowRunLog"] | null;
+            /** Message */
+            message?: string | null;
+            /** Name */
+            name: string;
+            /**
+             * Outputs
+             * @default []
+             */
+            outputs: components["schemas"]["WorkflowRunParameter"][];
+            /** Phase */
+            phase?: string | null;
+            /** Pod Name */
+            pod_name?: string | null;
+            /** Span Id */
+            span_id?: string | null;
+            /** Started At */
+            started_at?: string | null;
+            /** Template Name */
+            template_name?: string | null;
+            /** Trace Id */
+            trace_id?: string | null;
+            /** Type */
+            type: string;
+        };
+        /** WorkflowRunParameter */
+        WorkflowRunParameter: {
+            /** Name */
+            name: string;
+            /** Value */
+            value?: string | null;
         };
     };
     responses: never;
@@ -5821,7 +6133,7 @@ export interface operations {
             };
         };
     };
-    list_marketplace_items_v1_ark_services_marketplace_items_get: {
+    list_helm_releases_v1_ark_services_helm_releases_get: {
         parameters: {
             query?: {
                 /** @description Namespace for this request (defaults to current context) */
@@ -5971,6 +6283,8 @@ export interface operations {
                 limit?: number;
                 /** @description Cursor for pagination */
                 cursor?: number | null;
+                /** @description Namespace for this request (defaults to current context) */
+                namespace?: string | null;
             };
             header?: never;
             path?: never;
@@ -8660,6 +8974,41 @@ export interface operations {
             };
         };
     };
+    get_workflow_run_v1_resources_apis_argoproj_io_v1alpha1_namespaces__namespace__workflows__workflow_name__run_get: {
+        parameters: {
+            query?: {
+                /** @description Log lines to include per node, from the end */
+                log_lines?: number;
+            };
+            header?: never;
+            path: {
+                namespace: string;
+                workflow_name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowRun"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     stop_workflow_v1_resources_apis_argoproj_io_v1alpha1_namespaces__namespace__workflows__workflow_name__stop_put: {
         parameters: {
             query?: never;
@@ -9052,6 +9401,8 @@ export interface operations {
             query?: {
                 /** @description Namespace for this request (defaults to current context) */
                 namespace?: string | null;
+                /** @description Which secrets to list: shared (default), the caller's personal ones, or all of both */
+                scope?: "shared" | "personal" | "all";
             };
             header?: never;
             path?: never;

@@ -85,12 +85,14 @@ class MCPServerResponse(BaseModel):
     name: str
     namespace: str
     address: Optional[str] = None
+    labels: Optional[Dict[str, str]] = None
     annotations: Optional[Dict[str, str]] = None
     transport: Optional[str] = None
     available: Optional[AvailabilityStatus] = None
     status_message: Optional[str] = None
     tool_count: Optional[int] = None
     authorization: Optional[MCPServerAuthorization] = None
+    header_names: List[str] = []
 
 
 class MCPServerListResponse(PaginatedListResponse):
