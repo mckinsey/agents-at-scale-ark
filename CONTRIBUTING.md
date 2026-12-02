@@ -75,11 +75,8 @@ git commit --amend --signoff --no-edit
 
 ## AI-assisted contributions
 
-You may use AI tools. You are accountable for every line you submit.
-
 - Disclose AI assistance in the PR description.
 - Run and read your change before you open the PR. Do not leave the first review to maintainers.
-- Be able to explain every change. Maintainers close PRs where the author cannot.
 - Respond to review comments yourself.
 
 ## Pre-commit hooks
