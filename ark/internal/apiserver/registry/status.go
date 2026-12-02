@@ -69,41 +69,33 @@ func (s *StatusStorage) Update(ctx context.Context, name string, objInfo rest.Up
 		return nil, false, apierrors.NewNotFound(schema.GroupResource{Group: arkv1alpha1.GroupVersion.Group, Resource: s.config.Resource}, name)
 	}
 
-	updated, err := objInfo.UpdatedObject(ctx, existing)
-	if err != nil {
-		metrics.RecordStorageOperation("update_status", s.config.Kind, "error")
-		return nil, false, fmt.Errorf("failed to get updated object: %w", err)
-	}
+	for attempt := 0; ; attempt++ {
+		if err := s.applyStatusUpdate(ctx, objInfo, existing, name); err != nil {
+			return nil, false, err
+		}
 
-	if err := checkStatusResourceVersion(existing, updated, s.config.Resource, name); err != nil {
-		metrics.RecordStorageOperation("update_status", s.config.Kind, "conflict")
-		return nil, false, err
-	}
+		if options != nil && dryrun.IsDryRun(options.DryRun) {
+			metrics.RecordStorageOperation("update_status", s.config.Kind, "dry_run")
+			metrics.RecordStorageLatency("update_status", s.config.Kind, start)
+			return existing, false, nil
+		}
 
-	if err := copyStatusOnly(existing, updated); err != nil {
-		metrics.RecordStorageOperation("update_status", s.config.Kind, "error")
-		return nil, false, err
-	}
-
-	accessor, err := meta.Accessor(existing)
-	if err != nil {
-		metrics.RecordStorageOperation("update_status", s.config.Kind, "error")
-		return nil, false, fmt.Errorf("failed to access object metadata: %w", err)
-	}
-
-	if options != nil && dryrun.IsDryRun(options.DryRun) {
-		metrics.RecordStorageOperation("update_status", s.config.Kind, "dry_run")
-		metrics.RecordStorageLatency("update_status", s.config.Kind, start)
-		return existing, false, nil
-	}
-
-	if err := s.backend.UpdateStatus(sctx, s.config.Kind, namespace, name, existing); err != nil {
-		return nil, false, handleUpdateError(err, s.config, "update_status", name, start)
+		err = s.backend.UpdateStatus(sctx, s.config.Kind, namespace, name, existing)
+		if err == nil {
+			break
+		}
+		if retriesExhausted(sctx, err) {
+			return nil, false, handleUpdateError(err, s.config, "update_status", name, start)
+		}
+		metrics.RecordStorageOperation("update_status", s.config.Kind, "conflict_retry")
+		if existing, err = refreshForUpdate(sctx, s.backend, s.config, namespace, name, "update_status"); err != nil {
+			return nil, false, err
+		}
 	}
 
 	metrics.RecordStorageOperation("update_status", s.config.Kind, "success")
 	metrics.RecordStorageLatency("update_status", s.config.Kind, start)
-	result, err := s.backend.Get(sctx, s.config.Kind, namespace, accessor.GetName())
+	result, err := s.backend.Get(sctx, s.config.Kind, namespace, name)
 	if err != nil {
 		return nil, false, apierrors.NewNotFound(schema.GroupResource{Group: arkv1alpha1.GroupVersion.Group, Resource: s.config.Resource}, name)
 	}
