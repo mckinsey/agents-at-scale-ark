@@ -40,8 +40,10 @@ const (
 	deleteCollectionPageSize  = int64(10000)
 )
 
+var storageTimeout = 30 * time.Second
+
 func storageContext(ctx context.Context) (context.Context, context.CancelFunc) {
-	return context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	return context.WithTimeout(context.WithoutCancel(ctx), storageTimeout)
 }
 
 type ResourceConfig struct {
@@ -318,32 +320,31 @@ func (s *GenericStorage) Update(ctx context.Context, name string, objInfo rest.U
 		return nil, false, apierrors.NewNotFound(schema.GroupResource{Group: arkv1alpha1.GroupVersion.Group, Resource: s.config.Resource}, name)
 	}
 
-	updated, err := objInfo.UpdatedObject(ctx, existing)
-	if err != nil {
-		metrics.RecordStorageOperation("update", s.config.Kind, "error")
-		return nil, false, fmt.Errorf("failed to get updated object: %w", err)
-	}
-
-	updatedAccessor := carryOverServerManagedFields(existing, updated)
-
-	// `updated` is passed live, not copied: AdmissionStorage runs Ark's defaulting inside this
-	// callback, so copying would silently drop those defaults. Upstream can copy because its
-	// defaulting lives in a separate Strategy.PrepareForUpdate step; decoupling is a follow-up.
-	if updateValidation != nil {
-		if err := updateValidation(ctx, updated, existing); err != nil {
-			metrics.RecordStorageOperation("update", s.config.Kind, "validation_error")
+	var updated runtime.Object
+	var updatedAccessor metav1.Object
+	for attempt := 0; ; attempt++ {
+		updated, updatedAccessor, err = s.prepareUpdate(ctx, objInfo, updateValidation, existing, name, attempt > 0, start)
+		if err != nil {
 			return nil, false, err
 		}
-	}
 
-	if dryRun {
-		metrics.RecordStorageOperation("update", s.config.Kind, "dry_run")
-		metrics.RecordStorageLatency("update", s.config.Kind, start)
-		return updated, false, nil
-	}
+		if dryRun {
+			metrics.RecordStorageOperation("update", s.config.Kind, "dry_run")
+			metrics.RecordStorageLatency("update", s.config.Kind, start)
+			return updated, false, nil
+		}
 
-	if err := s.backend.Update(sctx, s.config.Kind, namespace, name, updated); err != nil {
-		return nil, false, handleUpdateError(err, s.config, "update", name, start)
+		err = s.backend.Update(sctx, s.config.Kind, namespace, name, updated)
+		if err == nil {
+			break
+		}
+		if retriesExhausted(sctx, err) {
+			return nil, false, handleUpdateError(err, s.config, "update", name, start)
+		}
+		metrics.RecordStorageOperation("update", s.config.Kind, "conflict_retry")
+		if existing, err = refreshForUpdate(sctx, s.backend, s.config, namespace, name, "update"); err != nil {
+			return nil, false, err
+		}
 	}
 
 	// Finish a graceful deletion: once a terminating object (deletionTimestamp set)
