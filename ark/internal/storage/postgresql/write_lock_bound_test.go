@@ -115,7 +115,7 @@ func TestRetryLockTimeoutStopsWhenContextIsDone(t *testing.T) {
 		calls++
 		return &pq.Error{Code: "55P03"}
 	})
-	if !errors.Is(wrapWriteError(err, "update resource"), storage.ErrWriteLockTimeout) || calls != 1 {
-		t.Fatalf("error = %v, calls = %d; want the lock timeout after 1 call", err, calls)
+	if !errors.Is(err, context.Canceled) || errors.Is(wrapWriteError(err, "update resource"), storage.ErrWriteLockTimeout) || calls != 1 {
+		t.Fatalf("error = %v, calls = %d; want context.Canceled after 1 call", err, calls)
 	}
 }
