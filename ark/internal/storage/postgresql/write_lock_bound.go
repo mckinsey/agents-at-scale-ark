@@ -36,7 +36,7 @@ func retryLockTimeout(ctx context.Context, kind string, write func() error) erro
 		}
 		select {
 		case <-ctx.Done():
-			return err
+			return ctx.Err()
 		case <-time.After(writeLockRetryDelay):
 		}
 	}

@@ -64,7 +64,7 @@ var (
 	writeLockTimeouts = prometheus.NewCounterVec(
 		prometheus.CounterOpts{
 			Name: "ark_apiserver_write_lock_timeouts_total",
-			Help: "Number of writes rejected because they waited longer than the write lock bound; each one failed visibly instead of committing late",
+			Help: "Number of write attempts that timed out waiting for a row lock; most are retried and succeed, writes that fail after all attempts are counted in ark_apiserver_storage_operations_total with status=lock_timeout",
 		},
 		[]string{"kind"},
 	)
