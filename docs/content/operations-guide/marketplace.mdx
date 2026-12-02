@@ -220,6 +220,34 @@ Steps 1, 2 and 4 are all needed. With only the dashboard setting on, **Get** ope
 
 To see why a user gets the command dialog, call `GET /api/v1/namespaces/<namespace>/marketplace-installs/capability` as that user. `namespace-not-enabled` usually means the tenant chart flag is off or `marketplaceInstall.arkApiServiceAccount` does not match the ServiceAccount ark-api runs as. For `policy-missing`, ark-api logs at info level why each policy pair does not count.
 
+### Chart registries that need credentials
+
+This version installs only charts that can be pulled without credentials from a registry in `MARKETPLACE_INSTALL_REGISTRY_ALLOWLIST`. For a registry that asks for a login, the preview fails with `502 chart-unavailable` and a message that names the registry, and nothing is installed. There are two workarounds:
+
+- Copy the chart to an internal registry that the cluster network can read without credentials, point the item's `ark.chartPath` at the copy, and add that registry's prefix to the allowlist.
+- Leave the item without `ark.installable: true`. The dashboard then shows the install command, and users install it from a shell where they ran `helm registry login`.
+
+To check whether a chart can be pulled anonymously, pull it with an empty Helm registry configuration:
+
+```bash
+HELM_REGISTRY_CONFIG=$(mktemp -d)/config.json helm pull oci://ghcr.io/mckinsey/agents-at-scale-marketplace/charts/phoenix
+```
+
+A registry that needs credentials fails with an authorization error (`403: denied` on ghcr.io, 401 on most others). Do not create chart registry Secrets in tenant namespaces for this; ark-api does not read them.
+
+Two other pulls are separate from the chart download. The images of the chart's workloads are pulled by the kubelet, so the chart has to reference an `imagePullSecret` that the tenant created. The image of the install Job is ark-api's own, and its pull Secret is `MARKETPLACE_INSTALL_IMAGE_PULL_SECRETS`. When that Secret is missing in a namespace, the install stays `installing` with image pull events and ends as `timed-out`.
+
+### Running installs
+
+- **One install at a time per namespace.** A second item gets `another-install-active` while the first runs. Different namespaces install in parallel.
+- **Resource quotas.** The install Job sets CPU and memory requests and limits (see [Marketplace Installs](/reference/marketplace-installs#install)), so it fits a quota on `limits.cpu`. When the quota is exhausted, the Job records `FailedCreate` events and the install ends as `timed-out`.
+- **`busy` does not mean the install did not start.** It means the install request ran out of time, or the item's previous install Job is still being deleted. The Job may exist; the install state shows it.
+- **`timed-out` before the Job condition.** When helm's `--timeout` or the outer timeout stops helm, the release is marked failed and the state turns `timed-out` before the Job reports its `Failed` condition.
+- **Releases changed from the CLI.** A release that was upgraded, rolled back or is being uninstalled is `platform-managed`. The dashboard shows it as **Platform managed** and offers no install or retry.
+- **Several ark-api replicas.** The preview is kept in the memory of the ark-api pod that made it. With more than one replica and no session affinity, an install request can reach another pod and fail with `preview-expired`. The chart runs one replica.
+- **Catalogue changes.** Install state follows the Job and the release, not the catalogue: an item removed from the catalogue keeps its record in the list, and changing an item's `ark.helmReleaseName` disconnects it from the release already installed.
+- **Turning the flag off.** The tenant chart removes the installer ServiceAccount and its bindings. An install that is running fails because helm loses its permissions. Installed releases and install Jobs stay, the install endpoints answer `namespace-not-enabled`, and the dashboard falls back to the command dialog.
+
 ## See also
 
 - [Marketplace Sources](/reference/marketplace-sources) — ConfigMap schema, RBAC rules, and ark-api endpoints.
