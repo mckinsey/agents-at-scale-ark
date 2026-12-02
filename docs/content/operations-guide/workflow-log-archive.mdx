@@ -1,0 +1,249 @@
+---
+title: Workflow log archive
+description: Store Argo Workflows step logs in S3 so Ark can show them after their pods are deleted.
+---
+
+import { Callout } from 'nextra/components'
+
+# Workflow log archive
+
+Each Argo workflow step runs in a pod, and its log lives only as long as that pod. Pods are removed by `podGC`, node restarts, and cleanup jobs. With log archiving on, Argo uploads each step's log to an S3 bucket when the step finishes, and Ark reads it from there once the pod is gone.
+
+Archived logs are used by:
+
+- The Ark dashboard log viewer. Open **Monitoring > Workflow runs**, pick the run, and expand a step.
+- The ark-api `/run` endpoint, and the [Argo exporter](/developer-guide/workflows#sending-workflow-runs-to-an-observability-tool) that sends runs to Langfuse. The step span then has `argo.log.source` set to `archive`.
+
+Setting it up takes two parts: a bucket configured as Argo's artifact repository, and `archiveLogs: true` on the workflows whose logs you want to keep.
+
+<Callout type="info">
+Reading archived logs needs an Ark release later than v0.2.0. Ark v0.2.0 and earlier don't read the archive, so step logs are unavailable once their pods are deleted.
+</Callout>
+
+## Prerequisites
+
+- Ark installed, including ark-api.
+- Argo Workflows installed with Ark's chart. See [Workflows](/developer-guide/workflows#installing).
+- An S3-compatible bucket, such as Amazon S3. For local development only, the chart can deploy MinIO instead; see [Use the bundled MinIO](#use-the-bundled-minio).
+
+## Configure your S3 bucket
+
+1. Create the bucket. Argo doesn't create it, and a step whose log can't be uploaded fails.
+
+2. Create a Secret with the bucket's access keys, in the namespace where workflows run:
+
+   ```bash
+   kubectl create secret generic workflow-logs-s3 \
+     --namespace default \
+     --from-literal=accessKey=<access-key> \
+     --from-literal=secretKey=<secret-key>
+   ```
+
+3. Create a ConfigMap named `artifact-repositories` in the same namespace. The annotation makes it the default artifact repository for every workflow in that namespace.
+
+   ```yaml
+   apiVersion: v1
+   kind: ConfigMap
+   metadata:
+     name: artifact-repositories
+     namespace: default
+     annotations:
+       workflows.argoproj.io/default-artifact-repository: default
+   data:
+     default: |
+       s3:
+         bucket: workflow-logs
+         endpoint: s3.amazonaws.com
+         region: us-east-1
+         accessKeySecret:
+           name: workflow-logs-s3
+           key: accessKey
+         secretKeySecret:
+           name: workflow-logs-s3
+           key: secretKey
+   ```
+
+   ```bash
+   kubectl apply -f artifact-repositories.yaml
+   ```
+
+For an S3-compatible service reached over plain HTTP, set `endpoint` to its `host:port` and add `insecure: true`.
+
+On Amazon EKS, you can use the workflow pods' IAM role instead of access keys. Skip the Secret, and replace `accessKeySecret` and `secretKeySecret` with `useSDKCreds: true`. The role must belong to the `argo-workflow` service account and allow writing to and reading from the bucket.
+
+See [Configuring your artifact repository](https://argo-workflows.readthedocs.io/en/latest/configure-artifact-repository/) for other providers, such as GCS and Azure Blob Storage.
+
+## Turn on log archiving in a workflow template
+
+The artifact repository sets where logs go, not which workflows archive them. Add `archiveLogs: true` to the spec of each workflow or workflow template:
+
+```yaml
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: weather-briefing
+spec:
+  archiveLogs: true
+  entrypoint: main
+  serviceAccountName: argo-workflow
+  templates:
+    - name: main
+      steps:
+        - - name: forecast
+            template: forecast
+    - name: forecast
+      container:
+        image: busybox
+        command: [sh, -c]
+        args: ["echo 'Forecast for London: 14C, light rain'"]
+```
+
+```bash
+kubectl apply -f weather-briefing.yaml
+```
+
+To archive only some steps, leave `archiveLogs` out of the spec and set it on those templates instead:
+
+```yaml
+    - name: forecast
+      archiveLocation:
+        archiveLogs: true
+      container:
+        image: busybox
+        command: [sh, -c]
+        args: ["echo 'Forecast for London: 14C, light rain'"]
+```
+
+With per-step archiving, only the marked steps keep their log once pods are deleted. Here `kept` sets `archiveLocation.archiveLogs` and its sibling `not-kept` doesn't:
+
+![A run where only the kept step was archived](./images/workflow-log-per-step.png)
+
+Argo saves each step's log as `<workflow-name>/<pod-name>/main.log` in the bucket.
+
+## Check that it works
+
+1. Run the template, with the `argo` CLI or with `kubectl`:
+
+   ```bash
+   argo submit --from workflowtemplate/weather-briefing
+   ```
+
+   ```bash
+   kubectl create -f - <<'EOF'
+   apiVersion: argoproj.io/v1alpha1
+   kind: Workflow
+   metadata:
+     generateName: weather-briefing-
+   spec:
+     workflowTemplateRef:
+       name: weather-briefing
+   EOF
+   ```
+
+2. Wait for the run to finish, and note its name:
+
+   ```bash
+   kubectl get workflows
+   ```
+
+3. Delete its pods to simulate them being cleaned up:
+
+   ```bash
+   kubectl delete pod -l workflows.argoproj.io/workflow=<workflow-name>
+   ```
+
+4. Open **Monitoring > Workflow runs** in the Ark dashboard, pick the run, and expand the `forecast` step. The log still opens, now read from the bucket.
+
+   ![The forecast step's log in the Ark dashboard after its pod was deleted](./images/workflow-log-archived.png)
+
+## Where Ark reads a step's log from
+
+| Situation | Source |
+|-----------|--------|
+| The step's pod exists | The pod, through the Kubernetes API. |
+| The pod is gone, the workflow exists, and the step was archived | The bucket, through Argo Server. |
+| The workflow itself is deleted | The bucket, only if Argo's [workflow archive](https://argo-workflows.readthedocs.io/en/latest/workflow-archive/) database is configured. Ark's chart does not configure it. |
+| The step was not archived | No log. The dashboard reports that the pod has been deleted and suggests `archiveLogs: true`. |
+
+Ark reads archived logs only for callers who can read pod logs (`get` on `pods/log`) in the namespace.
+
+## Connect ark-api to Argo Server
+
+ark-api reads archived logs through Argo Server at `ARGO_SERVER_URL`, which defaults to `http://argo-workflows-server:2746` in ark-api's namespace.
+
+- If Argo runs in another namespace, change the `ARGO_SERVER_URL` entry in the ark-api chart's `app.env` values to `http://argo-workflows-server.<namespace>:2746`.
+- Ark's Argo chart runs Argo Server with `--auth-mode=server`, which needs no login. If your Argo Server uses `client` or `sso` auth mode, set `argoServer.tokenFile` on the ark-api chart to a token file, such as the service account token:
+
+  ```bash
+  helm upgrade ark-api oci://ghcr.io/mckinsey/agents-at-scale-ark/charts/ark-api \
+    --reuse-values \
+    --set argoServer.tokenFile=/var/run/secrets/kubernetes.io/serviceaccount/token
+  ```
+
+If Argo Server rejects ark-api or doesn't respond, the dashboard log viewer returns an error naming the cause, and the `/run` endpoint returns the run without the affected logs.
+
+## Use the bundled MinIO
+
+The chart can deploy a MinIO tenant as the artifact repository, for local development.
+
+<Callout type="warning">
+MinIO stopped publishing container images in October 2025, so the MinIO tenant chart's default image, `quay.io/minio/minio`, can't be pulled. Use this option only with a MinIO image from your own registry, and prefer [your own S3 bucket](#configure-your-s3-bucket).
+</Callout>
+
+1. Install the MinIO Operator:
+
+   ```bash
+   helm upgrade --install minio-operator operator \
+     --repo https://operator.min.io \
+     --namespace minio-operator \
+     --create-namespace \
+     --version 7.1.1
+   ```
+
+2. Install Argo Workflows with MinIO enabled and your MinIO image. Set the image in this first install: changing it later needs the MinIO StatefulSet recreated. Keep the release name `argo-workflows`, because the chart's setup job looks up `<release>-workflow-controller-configmap`.
+
+   ```bash
+   helm upgrade --install argo-workflows \
+     oci://ghcr.io/mckinsey/agents-at-scale-ark/charts/argo-workflows \
+     --set minio.enabled=true \
+     --set minio.tenant.image.repository=<registry>/minio \
+     --set minio.tenant.image.tag=<tag>
+   ```
+
+   This creates a MinIO tenant named `myminio` with four servers and a bucket named `argo-artifacts`, a Secret `argo-minio-credentials`, and the `artifact-repositories` ConfigMap pointing at the bucket.
+
+3. Check that the tenant is healthy:
+
+   ```bash
+   kubectl get tenant myminio
+   ```
+
+4. Browse the bucket in the MinIO console:
+
+   ```bash
+   kubectl port-forward svc/myminio-console 9090:9090
+   # Console: http://localhost:9090
+   ```
+
+The default MinIO credentials are `minio` / `minio123`. Change `minio.tenant.configSecret.accessKey` and `minio.tenant.configSecret.secretKey` for anything beyond local development.
+
+## Troubleshooting
+
+- **A step fails with `failed to put file`.** Argo couldn't upload the step's log. Check that the bucket exists, and that the endpoint and credentials in `artifact-repositories` are correct.
+- **`helm upgrade` fails with a conflict on `argo-workflows-workflow-controller-configmap`.** With MinIO enabled, the chart's setup job edits that ConfigMap, and Helm 4 refuses to overwrite the edit. Add `--force-conflicts` to the upgrade. The setup job reapplies its edit afterwards.
+- **MinIO pods stay in `ImagePullBackOff`.** The image can't be pulled; see [Use the bundled MinIO](#use-the-bundled-minio). After changing `minio.tenant.image`, delete the StatefulSet so the operator recreates it with the new image: `kubectl delete statefulset myminio-pool-0`.
+- **The dashboard says the pod has been deleted.** The step wasn't archived. Check that the workflow sets `archiveLogs: true`, and that it ran after the artifact repository was configured.
+
+  ![The message for a step whose log wasn't archived](./images/workflow-log-not-archived.png)
+
+## Notes
+
+- Archived logs are stored as the step wrote them. The bucket, the Argo UI, and the dashboard log viewer show them unredacted. Only the `/run` endpoint, and so the exporter, redacts credentials. Restrict access to the bucket.
+- Logs stay in the bucket until you delete them. Set a lifecycle rule on the bucket to expire old logs.
+- Argo describes log archiving as a convenience, not a log management system. For searching and long-term retention, also collect pod logs with a logging stack such as Loki or ELK.
+
+## Related
+
+- [Workflows](/operations-guide/workflows)
+- [Workflows developer guide](/developer-guide/workflows)
+- [Argo: archive logs](https://argo-workflows.readthedocs.io/en/latest/configure-archive-logs/)

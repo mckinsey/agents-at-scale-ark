@@ -96,6 +96,80 @@ devspace dev
 kubectl get tenant   # check Minio tenant status
 ```
 
+### Archive step logs to S3
+
+A step's log lives only as long as its pod. With log archiving on, Argo uploads each step's log to an S3 bucket when the step finishes, and the Ark dashboard reads it from there once the pod is gone. Reading archived logs needs an Ark release later than v0.2.0.
+
+**1. Configure the S3 bucket.** Create the bucket first; Argo doesn't create it. Then add its access keys and point Argo at it, in the namespace where workflows run:
+
+```bash
+kubectl create secret generic workflow-logs-s3 \
+  --from-literal=accessKey=<access-key> \
+  --from-literal=secretKey=<secret-key>
+```
+
+```yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: artifact-repositories
+  annotations:
+    workflows.argoproj.io/default-artifact-repository: default
+data:
+  default: |
+    s3:
+      bucket: workflow-logs
+      endpoint: s3.amazonaws.com
+      region: us-east-1
+      accessKeySecret:
+        name: workflow-logs-s3
+        key: accessKey
+      secretKeySecret:
+        name: workflow-logs-s3
+        key: secretKey
+```
+
+With the bundled Minio above, the chart creates this configuration for you.
+
+**2. Turn on archiving in the template.** Add `archiveLogs: true` to the workflow template's spec:
+
+```yaml
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: weather-briefing
+spec:
+  archiveLogs: true
+  entrypoint: main
+  serviceAccountName: argo-workflow
+  templates:
+    - name: main
+      steps:
+        - - name: forecast
+            template: forecast
+    - name: forecast
+      container:
+        image: busybox
+        command: [sh, -c]
+        args: ["echo 'Forecast for London: 14C, light rain'"]
+```
+
+Argo saves each step's log as `<workflow-name>/<pod-name>/main.log` in the bucket.
+
+**3. Check that it works.** Run the template, wait for it to finish, then delete its pods:
+
+```bash
+argo submit --from workflowtemplate/weather-briefing
+kubectl get workflows
+kubectl delete pod -l workflows.argoproj.io/workflow=<workflow-name>
+```
+
+Open **Monitoring > Workflow runs** in the Ark dashboard, pick the run, and expand the `forecast` step. The log still opens, now read from the bucket.
+
+![The forecast step's log in the Ark dashboard after its pod was deleted](./images/workflow-log-archived.png)
+
+See [Workflow log archive](/operations-guide/workflow-log-archive) for per-step archiving, IAM roles instead of access keys, connecting ark-api to Argo Server, and troubleshooting.
+
 ### Sending workflow runs to an observability tool
 
 The optional exporter sends each workflow run to an OpenTelemetry backend such as Langfuse or Phoenix. Each run becomes one trace named `argo.workflow.<name>`, with one `argo.step.<step>` span per step. A step span carries its timings, status, input and output parameters, and the last lines of its log. When a step calls Ark through the `ark-query` template, the Query's agent and LLM spans appear under that step. All spans of a run share the session `wf-<workflow-name>`.
