@@ -1887,6 +1887,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/resources/apis/argoproj.io/v1alpha1/namespaces/{namespace}/workflows/{workflow_name}/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Workflow Run
+         * @description Get a workflow run with its nodes, parameters, timings, trace IDs and a log excerpt per node.
+         *
+         *     Parameters, messages and logs have credentials redacted.
+         *
+         *     Examples:
+         *         - GET /v1/resources/apis/argoproj.io/v1alpha1/namespaces/default/workflows/my-workflow/run
+         */
+        get: operations["get_workflow_run_v1_resources_apis_argoproj_io_v1alpha1_namespaces__namespace__workflows__workflow_name__run_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/resources/apis/argoproj.io/v1alpha1/namespaces/{namespace}/workflows/{workflow_name}/stop": {
         parameters: {
             query?: never;
@@ -4186,6 +4211,11 @@ export interface components {
             } | null;
             authorization?: components["schemas"]["MCPServerAuthorization"] | null;
             available?: components["schemas"]["AvailabilityStatus"] | null;
+            /**
+             * Header Names
+             * @default []
+             */
+            header_names: string[];
             /** Labels */
             labels?: {
                 [key: string]: string;
@@ -5301,6 +5331,11 @@ export interface components {
             /** Id */
             id: string;
             /**
+             * Keys
+             * @default []
+             */
+            keys: string[];
+            /**
              * Labels
              * @default []
              */
@@ -5312,6 +5347,8 @@ export interface components {
              * @enum {string}
              */
             scope: "shared" | "personal";
+            /** Type */
+            type?: string | null;
         };
         /**
          * SecretUpdateRequest
@@ -5574,6 +5611,10 @@ export interface components {
             annotations?: {
                 [key: string]: string;
             } | null;
+            /** Approval */
+            approval?: {
+                [key: string]: unknown;
+            } | null;
             /** Description */
             description?: string | null;
             /** Labels */
@@ -5599,6 +5640,93 @@ export interface components {
             msg: string;
             /** Error Type */
             type: string;
+        };
+        /** WorkflowRun */
+        WorkflowRun: {
+            /** Finished At */
+            finished_at?: string | null;
+            /** Message */
+            message?: string | null;
+            /** Name */
+            name: string;
+            /** Namespace */
+            namespace: string;
+            /**
+             * Nodes
+             * @default []
+             */
+            nodes: components["schemas"]["WorkflowRunNode"][];
+            /** Phase */
+            phase?: string | null;
+            /** Started At */
+            started_at?: string | null;
+            /** Trace Id */
+            trace_id?: string | null;
+            /** Uid */
+            uid: string;
+        };
+        /** WorkflowRunLog */
+        WorkflowRunLog: {
+            /** Excerpt */
+            excerpt: string;
+            /** Source */
+            source: string;
+            /** Truncated */
+            truncated: boolean;
+        };
+        /** WorkflowRunNode */
+        WorkflowRunNode: {
+            /** Boundary Id */
+            boundary_id?: string | null;
+            /**
+             * Children
+             * @default []
+             */
+            children: string[];
+            /** Display Name */
+            display_name?: string | null;
+            /** Exit Code */
+            exit_code?: string | null;
+            /** Finished At */
+            finished_at?: string | null;
+            /** Id */
+            id: string;
+            /**
+             * Inputs
+             * @default []
+             */
+            inputs: components["schemas"]["WorkflowRunParameter"][];
+            log?: components["schemas"]["WorkflowRunLog"] | null;
+            /** Message */
+            message?: string | null;
+            /** Name */
+            name: string;
+            /**
+             * Outputs
+             * @default []
+             */
+            outputs: components["schemas"]["WorkflowRunParameter"][];
+            /** Phase */
+            phase?: string | null;
+            /** Pod Name */
+            pod_name?: string | null;
+            /** Span Id */
+            span_id?: string | null;
+            /** Started At */
+            started_at?: string | null;
+            /** Template Name */
+            template_name?: string | null;
+            /** Trace Id */
+            trace_id?: string | null;
+            /** Type */
+            type: string;
+        };
+        /** WorkflowRunParameter */
+        WorkflowRunParameter: {
+            /** Name */
+            name: string;
+            /** Value */
+            value?: string | null;
         };
     };
     responses: never;
@@ -9248,6 +9376,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_workflow_run_v1_resources_apis_argoproj_io_v1alpha1_namespaces__namespace__workflows__workflow_name__run_get: {
+        parameters: {
+            query?: {
+                /** @description Log lines to include per node, from the end */
+                log_lines?: number;
+            };
+            header?: never;
+            path: {
+                namespace: string;
+                workflow_name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowRun"];
                 };
             };
             /** @description Validation Error */
