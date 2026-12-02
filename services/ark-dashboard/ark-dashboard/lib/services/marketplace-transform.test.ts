@@ -159,7 +159,25 @@ describe('buildItemsFromGroups', () => {
       name: 'Phoenix',
       type: 'agent',
       ...ark,
+      installable: false,
     });
+  });
+
+  it('marks an item installable only when ark.installable is true', async () => {
+    vi.mocked(apiClient.get).mockResolvedValue({ items: [] });
+    const group = (installable: unknown) => ({
+      source: 'a',
+      displayName: 'A',
+      items: [ghItem({ name: 'phoenix', ark: { installable } })],
+    });
+    const installableOf = async (value: unknown) =>
+      (await buildItemsFromGroups([group(value)], 'team-a'))[0].catalog
+        ?.installable;
+
+    expect(await installableOf(true)).toBe(true);
+    expect(await installableOf('true')).toBe(false);
+    expect(await installableOf(false)).toBe(false);
+    expect(await installableOf(undefined)).toBe(false);
   });
 
   it('leaves the catalogue fields out when the item has no origin', () => {

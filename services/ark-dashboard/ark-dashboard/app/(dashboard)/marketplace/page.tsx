@@ -30,6 +30,11 @@ import type {
 } from '@/lib/api/generated/marketplace-types';
 import { SEARCH_DEBOUNCE_MS, useUrlState } from '@/lib/hooks/use-url-state';
 import { useGetMarketplaceItems } from '@/lib/services/marketplace-hooks';
+import {
+  isInstalledState,
+  resolveInstallState,
+} from '@/lib/services/marketplace-install-state';
+import { useMarketplaceInstallRecords } from '@/lib/services/marketplace-installs-hooks';
 import { parsePage } from '@/lib/utils/pagination';
 
 const FILTERS: Record<string, Partial<MarketplaceFilters>> = {
@@ -125,15 +130,32 @@ export default function MarketplacePage() {
   const [urlState, setUrlState, committedState] = useUrlState(URL_STATE_SPEC);
   const itemsPerPage = 6;
 
+  const installRecords = useMarketplaceInstallRecords({
+    refetchOnEntry: true,
+  });
+  const installedFromServer =
+    installRecords !== undefined && urlState.category === 'installed';
+
   const filters = useMemo<MarketplaceFilters>(
     () => ({
       ...FILTERS[urlState.category],
       search: committedState.q || undefined,
+      ...(installedFromServer ? { status: undefined } : {}),
     }),
-    [urlState.category, committedState.q],
+    [urlState.category, committedState.q, installedFromServer],
   );
 
   const { data, isPending } = useGetMarketplaceItems(filters);
+
+  const items = useMemo(() => {
+    const all = data?.items ?? [];
+    if (!installedFromServer) {
+      return all;
+    }
+    return all.filter(item =>
+      isInstalledState(resolveInstallState(item, installRecords)),
+    );
+  }, [data?.items, installedFromServer, installRecords]);
 
   // Silent migration: discard the legacy per-browser source list. Sources now
   // live in the cluster (marketplace-sources ConfigMap). One-shot and
@@ -147,7 +169,7 @@ export default function MarketplacePage() {
     }
   }, []);
 
-  const totalItems = data?.items.length || 0;
+  const totalItems = items.length;
   const totalPages = Math.ceil(totalItems / itemsPerPage);
 
   useEffect(() => {
@@ -158,9 +180,9 @@ export default function MarketplacePage() {
   }, [data, totalPages, urlState.page, setUrlState]);
   const startIndex = (urlState.page - 1) * itemsPerPage;
   const endIndex = startIndex + itemsPerPage;
-  const currentItems = data?.items.slice(startIndex, endIndex) || [];
+  const currentItems = items.slice(startIndex, endIndex);
 
-  const pageTitle = data ? `Marketplace (${data.items.length})` : 'Marketplace';
+  const pageTitle = data ? `Marketplace (${totalItems})` : 'Marketplace';
 
   return (
     <div className="content-shell flex min-h-0 w-full flex-1 flex-col">
@@ -219,7 +241,7 @@ export default function MarketplacePage() {
           </div>
         )}
 
-        {!isPending && data && data.items.length > 0 && (
+        {!isPending && data && totalItems > 0 && (
           <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
             {currentItems.map(item => (
               <MarketplaceItemCard key={item.id} item={item} />
@@ -227,7 +249,7 @@ export default function MarketplacePage() {
           </div>
         )}
 
-        {!isPending && data && data.items.length === 0 && (
+        {!isPending && data && totalItems === 0 && (
           <ResourceNoResults
             icon={<Storefront />}
             message="No marketplace items found"

@@ -1,0 +1,369 @@
+'use client';
+
+import { useEffect, useState } from 'react';
+
+import { SaveAlt } from '@/components/icons';
+import { InstallNotice } from '@/components/marketplace/install-notice';
+import { InstallResourceTable } from '@/components/marketplace/install-resource-table';
+import {
+  InstallStageList,
+  installStages,
+} from '@/components/marketplace/install-stage-list';
+import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { IconShell } from '@/components/ui/icon-shell';
+import { ScrollArea } from '@/components/ui/scroll-area';
+import { Skeleton } from '@/components/ui/skeleton';
+import type { MarketplaceItem } from '@/lib/api/generated/marketplace-types';
+import { findInstallRecord } from '@/lib/services/marketplace-install-state';
+import {
+  type MarketplaceInstallPreview,
+  type MarketplaceInstallRecord,
+  installErrorOf,
+} from '@/lib/services/marketplace-installs';
+import {
+  useMarketplaceInstallRecords,
+  useMarketplaceInstalls,
+  usePreviewMarketplaceInstall,
+  useStartMarketplaceInstall,
+} from '@/lib/services/marketplace-installs-hooks';
+
+const DIGEST_SHOWN_LENGTH = 19;
+
+type InstallPhase = 'preview' | 'installing' | 'done' | 'failed';
+
+interface DialogNotice {
+  readonly tone: 'error' | 'warning';
+  readonly message: string;
+}
+
+const PREVIEW_AGAIN_MESSAGES: Readonly<Record<string, string>> = {
+  'preview-expired': 'The preview expired. Review it again before installing.',
+  'conflicts-changed':
+    'Something in the namespace changed since the preview. Review it again before installing.',
+};
+
+function withoutFinalPeriod(text: string): string {
+  return text.endsWith('.') ? text.slice(0, -1) : text;
+}
+
+function startMayHaveRun(code: string | undefined, status?: number): boolean {
+  if (code === 'busy') {
+    return true;
+  }
+  return code === undefined && (status === undefined || status >= 500);
+}
+
+const BUSY_MESSAGE =
+  'The install is taking a while to start. Its progress will show here.';
+
+interface MarketplaceInstallDialogProps {
+  readonly item: MarketplaceItem;
+  readonly open: boolean;
+  readonly onOpenChange: (open: boolean) => void;
+}
+
+function shortDigest(digest: string): string {
+  return digest.length > DIGEST_SHOWN_LENGTH
+    ? `${digest.slice(0, DIGEST_SHOWN_LENGTH)}…`
+    : digest;
+}
+
+function PreviewSummary({
+  preview,
+}: Readonly<{ preview: MarketplaceInstallPreview }>) {
+  const rows: [string, string, string][] = [
+    ['Source', preview.source, preview.source],
+    ['Chart', preview.chartName, preview.chartRef],
+    ['Version', preview.chartVersion, preview.chartVersion],
+    ['Digest', shortDigest(preview.digest), preview.digest],
+    ['Release', preview.releaseName, preview.releaseName],
+    ['Namespace', preview.namespace, preview.namespace],
+  ];
+
+  return (
+    <dl className="border-stroke-divider grid grid-cols-2 gap-x-6 gap-y-3 border-b px-3 pb-5 sm:grid-cols-3">
+      {rows.map(([label, value, full]) => (
+        <div key={label} className="flex min-w-0 flex-col gap-1">
+          <dt className="label-small-primary text-fg-secondary">{label}</dt>
+          <dd
+            className="paragraph-small-primary text-fg-primary truncate"
+            title={full}>
+            {value}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+function PreviewSkeleton() {
+  return (
+    <div className="flex flex-col gap-4">
+      <output className="sr-only">Loading installation preview</output>
+      <Skeleton className="h-14 w-full" />
+      {Array.from({ length: 4 }, (_, index) => (
+        <Skeleton key={index} className="h-8 w-full" />
+      ))}
+    </div>
+  );
+}
+
+function phaseOf(record: MarketplaceInstallRecord | undefined): InstallPhase {
+  switch (record?.state) {
+    case 'installing':
+      return 'installing';
+    case 'installed':
+    case 'platform-managed':
+      return 'done';
+    case 'failed':
+    case 'timed-out':
+      return 'failed';
+    default:
+      return 'preview';
+  }
+}
+
+function failureMessage(record: MarketplaceInstallRecord): string {
+  if (record.state === 'timed-out') {
+    return 'The install did not finish in time and was stopped. Contact the platform team.';
+  }
+  const failed = installStages(record).find(stage => stage.state === 'failed');
+  return failed
+    ? `The install failed while ${failed.label.toLowerCase()}. Contact the platform team.`
+    : 'The install failed. Contact the platform team.';
+}
+
+function blockedMessage(count: number): string {
+  if (count === 0) {
+    return 'This install cannot proceed. Contact the platform team.';
+  }
+  return count === 1
+    ? '1 resource cannot be installed as it is. Remove the conflict or contact the platform team.'
+    : `${count} resources cannot be installed as they are. Remove the conflicts or contact the platform team.`;
+}
+
+export function MarketplaceInstallDialog({
+  item,
+  open,
+  onOpenChange,
+}: MarketplaceInstallDialogProps) {
+  const catalog = item.catalog;
+  const name = catalog?.name;
+  const source = catalog?.source;
+  const preview = usePreviewMarketplaceInstall();
+  const start = useStartMarketplaceInstall();
+  const [notice, setNotice] = useState<DialogNotice | null>(null);
+  const [waitingForServer, setWaitingForServer] = useState(false);
+  const [expectingRecord, setExpectingRecord] = useState(false);
+  const records = useMarketplaceInstallRecords({
+    poll: open && expectingRecord,
+  });
+  const installs = useMarketplaceInstalls();
+  const { mutate, reset } = preview;
+
+  const serverRecord = findInstallRecord(item, records);
+  const serverRecordActive =
+    serverRecord !== undefined && serverRecord.state !== 'installable';
+  const record = serverRecordActive ? serverRecord : start.data;
+  const phase = phaseOf(record);
+
+  useEffect(() => {
+    if (serverRecordActive) {
+      setExpectingRecord(false);
+    }
+  }, [serverRecordActive]);
+
+  const recordsKnown = records !== undefined || installs.isError;
+  useEffect(() => {
+    if (!open || !name || !source || !recordsKnown || phase !== 'preview') {
+      return;
+    }
+    mutate({ name, source });
+    return () => reset();
+  }, [open, name, source, recordsKnown, phase, mutate, reset]);
+
+  const resetStart = start.reset;
+  useEffect(() => {
+    if (!open) {
+      setNotice(null);
+      setWaitingForServer(false);
+      setExpectingRecord(false);
+      resetStart();
+    }
+  }, [open, resetStart]);
+
+  const otherInstall = records?.find(
+    entry => entry.state === 'installing' && entry !== serverRecord,
+  );
+  const listFailure = installs.isError
+    ? installErrorOf(installs.error)
+    : undefined;
+  const failure = preview.error ? installErrorOf(preview.error) : undefined;
+  const existing =
+    failure?.code === 'already-installed' ? failure.record : undefined;
+  const data = preview.data;
+  const blockedCount = data
+    ? data.resources.filter(resource => resource.state !== 'free').length
+    : 0;
+  const hasUnverifiable = data?.resources.some(
+    resource => resource.state === 'unverifiable',
+  );
+  const canStart =
+    Boolean(data) &&
+    !data?.blocked &&
+    !otherInstall &&
+    !start.isPending &&
+    !waitingForServer;
+
+  const handleInstall = () => {
+    if (!data || !name || !source) {
+      return;
+    }
+    setNotice(null);
+    start.mutate(
+      { name, source, digest: data.digest },
+      {
+        onSuccess: () => setExpectingRecord(true),
+        onError: error => {
+          const startFailure = installErrorOf(error);
+          const code = startFailure.code ?? '';
+          if (Object.hasOwn(PREVIEW_AGAIN_MESSAGES, code)) {
+            setNotice({
+              tone: 'warning',
+              message: PREVIEW_AGAIN_MESSAGES[code],
+            });
+            mutate({ name, source });
+          } else if (startMayHaveRun(startFailure.code, startFailure.status)) {
+            setWaitingForServer(true);
+            setExpectingRecord(true);
+            setNotice({ tone: 'warning', message: BUSY_MESSAGE });
+          } else if (code === 'another-install-active') {
+            setNotice({ tone: 'warning', message: startFailure.message });
+          } else if (code !== 'already-installed') {
+            setNotice({
+              tone: 'error',
+              message: `The install did not start: ${withoutFinalPeriod(startFailure.message)}. Contact the platform team.`,
+            });
+          }
+        },
+      },
+    );
+  };
+
+  let description = 'These resources will be created in your namespace.';
+  if (phase === 'installing') {
+    description = 'Installing. You can close this, it keeps running.';
+  } else if (phase === 'done') {
+    description = 'The install finished.';
+  } else if (phase === 'failed') {
+    description = 'The install did not complete.';
+  } else if (data?.blocked) {
+    description = 'This install cannot proceed as it is.';
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>
+            {phase === 'done'
+              ? `${item.name} installed`
+              : `Install ${item.name}`}
+          </DialogTitle>
+          <DialogDescription>{description}</DialogDescription>
+        </DialogHeader>
+
+        <ScrollArea className="max-h-[22rem] pr-4">
+          <div className="flex flex-col gap-6">
+            {listFailure && (
+              <InstallNotice
+                tone="warning"
+                message={`Could not read the install state of this namespace: ${listFailure.message}`}
+              />
+            )}
+            {notice && (
+              <InstallNotice tone={notice.tone} message={notice.message} />
+            )}
+
+            {record && phase !== 'preview' && (
+              <InstallStageList stages={installStages(record)} />
+            )}
+            {record && phase === 'failed' && (
+              <InstallNotice tone="error" message={failureMessage(record)} />
+            )}
+
+            {phase === 'preview' && (
+              <>
+                {(preview.isPending || !recordsKnown) && <PreviewSkeleton />}
+                {existing && (
+                  <InstallNotice
+                    tone="warning"
+                    message={`This item already has an install in this namespace (${existing.state}).`}
+                  />
+                )}
+                {failure && !existing && (
+                  <InstallNotice
+                    tone="error"
+                    message={`Could not prepare the install: ${failure.message}`}
+                  />
+                )}
+                {data && (
+                  <>
+                    <PreviewSummary preview={data} />
+                    {data.blocked && (
+                      <InstallNotice
+                        tone="error"
+                        message={blockedMessage(blockedCount)}
+                      />
+                    )}
+                    {!data.blocked && otherInstall && (
+                      <InstallNotice
+                        tone="warning"
+                        message={`Installing ${otherInstall.itemName ?? otherInstall.release}. One install runs at a time in a namespace, so this can start once that finishes.`}
+                      />
+                    )}
+                    {!data.blocked && hasUnverifiable && (
+                      <InstallNotice
+                        tone="warning"
+                        message="Some resources could not be checked because you cannot read them, so conflicts cannot be ruled out."
+                      />
+                    )}
+                    <InstallResourceTable resources={data.resources} />
+                  </>
+                )}
+              </>
+            )}
+          </div>
+        </ScrollArea>
+
+        <DialogFooter>
+          {phase === 'preview' ? (
+            <>
+              <Button variant="ghost" onClick={() => onOpenChange(false)}>
+                Cancel
+              </Button>
+              <Button onClick={handleInstall} disabled={!canStart}>
+                <IconShell size="sm">
+                  <SaveAlt />
+                </IconShell>
+                Install
+              </Button>
+            </>
+          ) : (
+            <Button variant="outline" onClick={() => onOpenChange(false)}>
+              Close
+            </Button>
+          )}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

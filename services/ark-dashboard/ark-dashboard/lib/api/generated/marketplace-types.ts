@@ -33,6 +33,7 @@ export interface MarketplaceItemCatalog {
   helmReleaseName?: string;
   namespace?: string;
   installArgs?: string[];
+  installable: boolean;
 }
 
 export type MarketplaceCategory =

@@ -4,12 +4,15 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import {
   CHAT_STREAMING_FEATURE_KEY,
   MARKETPLACE_FEATURE_KEY,
+  MARKETPLACE_INSTALL_FEATURE_KEY,
   QUERY_TIMEOUT_SETTING_KEY,
   isChatStreamingEnabledAtom,
   isMarketplaceEnabledAtom,
+  isMarketplaceInstallEnabledAtom,
   queryTimeoutSettingAtom,
   storedIsChatStreamingEnabledAtom,
   storedIsMarketplaceEnabledAtom,
+  storedIsMarketplaceInstallEnabledAtom,
   storedQueryTimeoutSettingAtom,
 } from '@/atoms/experimental-features';
 
@@ -38,6 +41,23 @@ describe('Experimental Features', () => {
         // @ts-expect-error derived atoms are read-only
         store.set(isMarketplaceEnabledAtom, true);
       }).toThrow();
+    });
+  });
+
+  describe('experimental-marketplace-install', () => {
+    it('should default to false', () => {
+      expect(MARKETPLACE_INSTALL_FEATURE_KEY).toBe(
+        'experimental-marketplace-install',
+      );
+      expect(store.get(storedIsMarketplaceInstallEnabledAtom)).toBe(false);
+    });
+
+    it('should not follow the marketplace sources setting', () => {
+      store.set(storedIsMarketplaceEnabledAtom, true);
+      expect(store.get(isMarketplaceInstallEnabledAtom)).toBe(false);
+
+      store.set(storedIsMarketplaceInstallEnabledAtom, true);
+      expect(store.get(isMarketplaceInstallEnabledAtom)).toBe(true);
     });
   });
 
