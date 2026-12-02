@@ -1,9 +1,9 @@
 # Marketplace
 
-Each namespace has its own marketplace catalogue, stored in a `marketplace-sources` ConfigMap and served to the dashboard through ark-api. Platform teams control three things, all with native Kubernetes mechanisms:
+Each namespace has its own marketplace catalogue, stored in a `marketplace-sources` ConfigMap and served to the dashboard through ark-api. Platform teams control these things, all with native Kubernetes mechanisms:
 
 - **What each namespace sees** — seeded defaults via the dashboard Helm chart, then edited live through ark-api.
-- **Who can edit it** — a namespace-scoped Role bound per namespace with a RoleBinding.
+- **Who can edit it** — the tenant Role in namespaces provisioned with `ark-tenant`, or a namespace-scoped Role bound per namespace with a RoleBinding.
 - **Who can use a private source** — a user's `get` on the source's credential Secret, under impersonation.
 - **Where catalogues live** — one ConfigMap per namespace, governed independently.
 
@@ -79,11 +79,13 @@ kubectl create namespace team-b
 
 ## Grant edit access
 
-The chart ships a `marketplace-source-editor` **Role** (namespace-scoped, never a `ClusterRole`) granting `get`/`update`/`patch` on the `marketplace-sources` ConfigMap and `create`/`get`/`update`/`patch`/`delete` on `secrets` (editors manage per-source credential Secrets too). It is created in the install namespace and **bound to no one by default** — the marketplace is read-only until a platform team binds it.
+The chart ships a `marketplace-source-editor` **Role** (namespace-scoped, never a `ClusterRole`) granting `get`/`update`/`patch` on the `marketplace-sources` ConfigMap and `create`/`get`/`update`/`patch`/`delete` on `secrets` (editors manage per-source credential Secrets too). It is created in the install namespace and **bound to no one by default**.
 
 It is a Role, not a ClusterRole, because RBAC cannot scope `create` on secrets by name — a namespaced Role bounds the blast radius to the namespace. The trade-off is that editing other namespaces needs the Role replicated there.
 
 Read access to the catalogue is already granted by the tenant role, so every dashboard user sees the sources regardless of edit permission.
+
+In namespaces provisioned with the `ark-tenant` chart, the tenant Role already grants `update` on ConfigMaps and full access to Secrets, so every user bound to it can edit the sources and their credential Secrets without this Role. Bind `marketplace-source-editor` to give edit access in namespaces where users do not have the tenant Role. Users who must not edit sources need a Role without write access to ConfigMaps instead of the tenant Role.
 
 Bind it in the install namespace, or replicate the Role and bind it in another namespace. The sample ships both objects:
 
@@ -94,13 +96,13 @@ kubectl apply -f samples/marketplace/marketplace-source-editor-binding.yaml
 
 The dashboard shows add/edit/delete controls only when ark-api's permission probe reports `canEdit: true`; the probe runs a `SelfSubjectAccessReview` under the requesting user. The kube-apiserver is the real gate — a user without the binding gets HTTP 403 on writes even if the controls were forced.
 
-Revoke to return the namespace to read-only:
+Revoke the binding to remove the edit access it granted:
 
 ```bash
 kubectl delete rolebinding marketplace-source-editor -n team-a
 ```
 
-To disable editing everywhere — catalogues managed only through Helm/GitOps, never the dashboard — set `marketplaceSourceEditorRole.create: false`. The Role is not created, so no RoleBinding can grant edit access.
+To disable editing everywhere (catalogues managed only through Helm/GitOps, never the dashboard), set `marketplaceSourceEditorRole.create: false`. The Role is not created, so no RoleBinding can grant edit access through it; users with write access to ConfigMaps, such as those bound to the `ark-tenant` Role, can still edit the sources.
 
 ## Manage many namespaces
 
