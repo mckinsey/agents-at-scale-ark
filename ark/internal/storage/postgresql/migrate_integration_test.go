@@ -21,7 +21,7 @@ import (
 // longer creates the schema (it asserts compatibility), so the migration step must
 // run first, mirroring the production flow where the ark-controller-migrate image
 // (golang-migrate) migrates before the runtime starts. The suite applies the same
-// *.up.sql files that image ships and records the version in schema_migrations
+// *.up.sql files that image ships and records the version in ark_apiserver_schema_migrations
 // exactly as golang-migrate would.
 func TestMain(m *testing.M) {
 	host := os.Getenv("POSTGRES_HOST")
@@ -60,7 +60,7 @@ func TestMain(m *testing.M) {
 }
 
 // applyMigrations runs every *.up.sql in version order and records the highest
-// version in golang-migrate's schema_migrations table, reproducing what the
+// version in golang-migrate's version table, reproducing what the
 // ark-controller-migrate image does in production.
 func applyMigrations(ctx context.Context, cfg Config) error {
 	conn, err := sql.Open("postgres", buildConnString(cfg))

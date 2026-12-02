@@ -59,7 +59,7 @@ func TestAssertSchemaCompatible_CompatibleVersion(t *testing.T) {
 	}
 	defer func() { _ = db.Close() }()
 
-	mock.ExpectQuery("SELECT version, dirty FROM schema_migrations").
+	mock.ExpectQuery("SELECT version, dirty FROM ark_apiserver_schema_migrations").
 		WillReturnRows(sqlmock.NewRows([]string{"version", "dirty"}).AddRow(schemaVersion, false))
 
 	if err := assertSchemaCompatible(context.Background(), db); err != nil {
@@ -79,7 +79,7 @@ func TestAssertSchemaCompatible_Errors(t *testing.T) {
 		{
 			name: "missing version table",
 			expect: func(mock sqlmock.Sqlmock) {
-				mock.ExpectQuery("SELECT version, dirty FROM schema_migrations").
+				mock.ExpectQuery("SELECT version, dirty FROM ark_apiserver_schema_migrations").
 					WillReturnError(&pq.Error{Code: undefinedTableCode})
 			},
 			wantUnmig: true,
@@ -87,7 +87,7 @@ func TestAssertSchemaCompatible_Errors(t *testing.T) {
 		{
 			name: "no rows recorded",
 			expect: func(mock sqlmock.Sqlmock) {
-				mock.ExpectQuery("SELECT version, dirty FROM schema_migrations").
+				mock.ExpectQuery("SELECT version, dirty FROM ark_apiserver_schema_migrations").
 					WillReturnRows(sqlmock.NewRows([]string{"version", "dirty"}))
 			},
 			wantUnmig: true,
@@ -95,14 +95,14 @@ func TestAssertSchemaCompatible_Errors(t *testing.T) {
 		{
 			name: "dirty schema",
 			expect: func(mock sqlmock.Sqlmock) {
-				mock.ExpectQuery("SELECT version, dirty FROM schema_migrations").
+				mock.ExpectQuery("SELECT version, dirty FROM ark_apiserver_schema_migrations").
 					WillReturnRows(sqlmock.NewRows([]string{"version", "dirty"}).AddRow(schemaVersion, true))
 			},
 		},
 		{
 			name: "database behind this build",
 			expect: func(mock sqlmock.Sqlmock) {
-				mock.ExpectQuery("SELECT version, dirty FROM schema_migrations").
+				mock.ExpectQuery("SELECT version, dirty FROM ark_apiserver_schema_migrations").
 					WillReturnRows(sqlmock.NewRows([]string{"version", "dirty"}).AddRow(schemaVersion-1, false))
 			},
 		},

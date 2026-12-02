@@ -129,6 +129,11 @@ passed as client-side file paths that golang-migrate reads from the mounted secr
 {{- $user := required "a migration user is required (postgresql.migration.user or postgresql.user)" $migUser -}}
 {{- $host := required "postgresql.host is required" .Values.postgresql.host -}}
 {{- $params := list (printf "sslmode=%s" .Values.postgresql.sslMode) -}}
+{{- /* Custom version table so the apiserver's golang-migrate history does not
+       collide with ark-broker's, which runs its own golang-migrate (default
+       schema_migrations table) and may share this database. Must match
+       schemaMigrationsTable in internal/storage/postgresql/migrate.go. */ -}}
+{{- $params = append $params "x-migrations-table=ark_apiserver_schema_migrations" -}}
 {{- if and .Values.postgresql.sslSecretName .Values.postgresql.sslRootCertKey -}}
 {{- $params = append $params (printf "sslrootcert=/etc/ark/postgres-tls/%s" .Values.postgresql.sslRootCertKey) -}}
 {{- end -}}

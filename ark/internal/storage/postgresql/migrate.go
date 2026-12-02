@@ -30,8 +30,13 @@ var migrationsFS embed.FS
 var schemaVersion = mustLatestMigrationVersion()
 
 const (
-	// schemaMigrationsTable is golang-migrate's default version-tracking table.
-	schemaMigrationsTable = "schema_migrations"
+	// schemaMigrationsTable is the golang-migrate version-tracking table for the
+	// apiserver. It is deliberately NOT the default "schema_migrations": the
+	// ark-broker runs its own golang-migrate against the same database, and a
+	// shared default table makes the two migration histories collide - each tool
+	// reads the other's version and skips its own low-numbered migrations. The
+	// migrate Job passes the matching x-migrations-table in its -database URL.
+	schemaMigrationsTable = "ark_apiserver_schema_migrations"
 
 	// undefinedTableCode is the PostgreSQL error code for a missing relation.
 	undefinedTableCode = "42P01"
@@ -77,7 +82,7 @@ func mustLatestMigrationVersion() int64 {
 
 // assertSchemaCompatible verifies the database schema version is usable by this
 // binary, failing fast otherwise. It executes no DDL and reads the version
-// golang-migrate records in the schema_migrations table.
+// golang-migrate records in the schemaMigrationsTable.
 //
 // This build requires every migration it ships, so a database behind
 // schemaVersion is rejected: the runtime writes columns those migrations add and
