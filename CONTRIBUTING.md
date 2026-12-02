@@ -77,8 +77,6 @@ git commit --amend --signoff --no-edit
 
 - Disclose AI assistance in the PR description.
 - Run and read your change before you open the PR. Do not leave the first review to maintainers.
-- Respond to review comments yourself.
-
 ## Pre-commit hooks
 
 The repository ships a [pre-commit](https://pre-commit.com/) configuration for formatting, validation, Terraform checks, and Gitleaks secret scanning. Run it across the repository at any time:
