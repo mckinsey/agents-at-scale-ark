@@ -1,0 +1,123 @@
+---
+title: "Contributor standards"
+description: "Engineering rules for contributing code, tests, and docs to Ark"
+---
+
+# Contributor standards
+
+These rules apply to every change. Reviewers check them, and `CLAUDE.md` files in the repository reference the same rules for AI tools. The process for submitting a change is in [CONTRIBUTING.md](https://github.com/mckinsey/agents-at-scale-ark/blob/main/CONTRIBUTING.md).
+
+## General
+
+- Keep a change to one concern. Raise unrelated ideas as separate issues.
+- Reuse existing code. Check the standard library and existing dependencies before writing a helper.
+- Do not add code comments unless a reviewer asks for them.
+- Write "Ark", never "ARK".
+- Every code change ships with tests.
+
+## Add a resource or a field
+
+Add a new CRD only for a core agentic runtime concept, such as Agent, Model, Query, Team, Tool, MCPServer, or ExecutionEngine. Use an alternative when one fits:
+
+| Need | Use |
+|------|-----|
+| Extra configuration on an existing concept | A field on the existing CRD. |
+| Another implementation of an existing concept | A new `type` on a polymorphic CRD, as `Model` and `Tool` do. |
+| Resources discovered from another resource | A derived resource created by the controller, as `MCPServer` creates `Tool`. |
+| An add-on that extends Ark | A [marketplace](https://github.com/mckinsey/agents-at-scale-marketplace) component. Marketplace items depend on core, never the reverse. |
+
+Propose a new CRD in an issue before writing code. New CRDs start at `v1alpha1`, or `v1prealpha1` while experimental.
+
+### CRD design
+
+Follow the [CRD design guidelines](./crd-design-guide). In summary:
+
+- Model resources on Kubernetes core resources: separate `Spec` and `Status`, camelCase JSON.
+- Name embedded configuration `...Config` and references `...Ref`. Use typed references, not strings.
+- Reuse common types such as `Parameter` and `ValueSource`. Do not hard-code values.
+- Add kubebuilder validation to every field.
+- Report state in status fields, not annotations.
+- Set owner references on resources the controller creates.
+- The controller is the only writer of Query status. Executors never write to Query resources.
+
+### Regenerate after a type change
+
+A change to `ark/api/v1alpha1/*_types.go` needs all of these in the same PR:
+
+1. `make manifests` in `ark/`. This regenerates the CRDs and the Helm chart copies.
+2. `make ark-sdk-build` for the Python SDK.
+3. `make ark-api-build`, then `npm run generate:api` in the dashboard, when the field is exposed over the API.
+4. Updated Pydantic models in `services/ark-api/` for new exposed fields. Class names must be unique across files, so prefix them with the resource (`AgentHeader`, not `Header`).
+
+A breaking CRD change also updates the Upgrade Guide, adds a Troubleshooting entry, and updates the resource reference.
+
+## Go (`ark/`)
+
+- Use table-driven stdlib tests for helpers, Ginkgo with envtest for controllers, and Ginkgo for webhooks.
+- A controller branch needs tests for the happy path, each failure mode with a distinct condition reason, idempotency, and no regression of existing branches.
+- Do not inline durations, retry counts, or buffer sizes. Use a spec field if one exists, otherwise a named constant.
+- Raise events as `{Operation}{State}`, for example `QueryExecutionStart`.
+- Run `make lint` and `make test` before pushing. See [logging and events](./logging-and-events).
+
+## Python (`services/ark-api/`)
+
+- Put imports at the top of the file.
+- Routes are async and live in `src/ark_api/api/v1`. Pydantic models live in `src/ark_api/models`.
+- Use the `handle_k8s_errors` decorator and the `with_ark_client` context manager.
+- Do not swallow exceptions. Return a fallback only when the absence of data is a valid, expected state.
+
+## Dashboard (`services/ark-dashboard/`)
+
+- Use kebab-case file names.
+- Avoid `any` and `as`. Use the generated types in `lib/api/generated`.
+- Services are objects of async functions. Namespaced endpoints take `namespace` as the first parameter.
+- Navigate with `useNamespacedNavigation`, not `useRouter`.
+- Keep filters, sorting, and pagination in the URL through `useUrlState`. Do not mirror them in local state.
+- Follow the [form validation standards](./form-validation-standards).
+- Run `npm run build` after every change.
+
+## Broker (`services/ark-broker/`)
+
+- Use dependency injection. Do not export module-level singletons such as a logger or config.
+- Route errors through the shared error handler.
+
+## Tests
+
+- Unit tests cover new functions and branches. A PR touching `ark/internal/` without a `_test.go` file is incomplete.
+- Run the deterministic end-to-end suite before opening a PR that changes controller behavior:
+
+  ```bash
+  cd tests && chainsaw test --selector '!llm'
+  ```
+
+  Run the LLM suite only when the change needs it.
+- Each Chainsaw test directory has a `README.md` describing what it tests and how to run it.
+- Tests that create queries include RBAC.
+- Use `assert` instead of shell `grep`, and `wait` instead of polling.
+- Wait for a response field before using `contains()` on it.
+- Do not assert exact event counts.
+
+See the [end-to-end testing guide](./testing) for patterns.
+
+## Documentation
+
+- A change to user-visible behavior updates `docs/`.
+- Place content by purpose: Tutorials, How-to guides, Core concepts, or Reference. Do not mix purposes in one page.
+- Verify reference content against the Go types, the generated CRDs, and the webhooks.
+- Use sentence case headings without gerunds, imperative instructions, active voice, and US English.
+- Write descriptive link text. Do not write "click here".
+- Run `npm run build` in `docs/` before pushing.
+
+## Languages
+
+| Language | Used for |
+|----------|----------|
+| Go | Kubernetes-integrated and performance-sensitive components: the controller, low-level services, and `fark`. |
+| Python | Higher-order services where logic changes often and community contributions are expected, such as `ark-api`. |
+| TypeScript | The dashboard and the Ark CLI. |
+
+## How decisions are made
+
+- Non-trivial changes start with a design in an issue. Larger changes use an RFC pull request.
+- Propose new APIs together with end-to-end tests that show the behavior change.
+- Maintainers make the final decision on scope and design.

@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/mckinsey/agents-at-scale-ark/security/advisories/new
+    about: Report vulnerabilities privately. Do not open a public issue.
+  - name: Ask a question
+    url: https://github.com/mckinsey/agents-at-scale-ark/discussions
+    about: Ask usage questions and share ideas in Discussions.

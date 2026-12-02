@@ -1,0 +1,47 @@
+name: Bug report
+description: Report something that is not working
+labels: ["bug", "needs-triage"]
+body:
+  - type: checkboxes
+    attributes:
+      label: Before you start
+      options:
+        - label: I searched existing issues and this is not a duplicate
+          required: true
+  - type: input
+    attributes:
+      label: Ark version
+      placeholder: "0.1.50"
+    validations:
+      required: true
+  - type: dropdown
+    attributes:
+      label: Component
+      options:
+        - Controller
+        - Completions executor
+        - ark-api
+        - Dashboard
+        - Ark CLI
+        - Broker
+        - Docs
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: What happened
+      description: Describe the behavior and what you expected.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Steps to reproduce
+      description: Include resource YAML where relevant.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Logs and events
+      description: Controller logs and `kubectl describe` output. Remove secrets.
+      render: shell

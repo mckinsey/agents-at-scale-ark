@@ -1,0 +1,34 @@
+name: Feature request
+description: Propose a new capability
+labels: ["enhancement", "needs-triage"]
+body:
+  - type: checkboxes
+    attributes:
+      label: Before you start
+      options:
+        - label: I searched existing issues and this is not a duplicate
+          required: true
+  - type: textarea
+    attributes:
+      label: Problem
+      description: What do you need to do that you cannot do today?
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Proposed behavior
+      description: How should it work? Include example resource YAML or API calls where relevant.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Alternatives considered
+  - type: dropdown
+    attributes:
+      label: Willing to contribute
+      options:
+        - "Yes"
+        - "No"
+        - With guidance
+    validations:
+      required: true
