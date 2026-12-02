@@ -33,7 +33,6 @@ func TestGenericStorage_Create_RejectsInvalidName(t *testing.T) {
 	}
 
 	for _, tc := range cases {
-		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			gs, backend := newTestStorage()
@@ -153,13 +152,15 @@ func TestGenericStorage_Create_AcceptsValidName(t *testing.T) {
 	}
 }
 
+const testGenerateNamePrefix = "test-agent-"
+
 func TestGenericStorage_Create_GenerateNameProducesValidName(t *testing.T) {
 	t.Parallel()
 	gs, backend := newTestStorage()
 	ctx := contextWithNamespace(testNS())
 
 	agent := &arkv1alpha1.Agent{}
-	agent.GenerateName = "test-agent-"
+	agent.GenerateName = testGenerateNamePrefix
 
 	if _, err := gs.Create(ctx, agent, nil, &metav1.CreateOptions{}); err != nil {
 		t.Fatalf("valid generateName should be accepted, got %v", err)
@@ -209,6 +210,47 @@ func TestGenericStorage_Update_RejectsOversizedAnnotations(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected Invalid error on update, got nil")
 	}
+	if !apierrors.IsInvalid(err) {
+		t.Fatalf("expected apierrors.IsInvalid, got %T: %v", err, err)
+	}
+}
+
+func TestGenericStorage_Update_AllowsLegacyInvalidName(t *testing.T) {
+	t.Parallel()
+	gs, backend := newTestStorage()
+	ctx := contextWithNamespace(testNS())
+
+	const legacyName = "Legacy_Name"
+	existing := &arkv1alpha1.Agent{}
+	existing.Name = legacyName
+	existing.Namespace = testNS()
+	existing.ResourceVersion = "1"
+	existing.Finalizers = []string{"ark.mckinsey.com/finalizer"}
+	backend.objects[backend.key("Agent", testNS(), legacyName)] = existing
+
+	updated := existing.DeepCopy()
+	updated.Finalizers = nil
+
+	if _, _, err := gs.Update(ctx, legacyName, staticUpdatedObjectInfo{obj: updated}, nil, nil, false, &metav1.UpdateOptions{}); err != nil {
+		t.Fatalf("update of object stored with a legacy invalid name should succeed, got %v", err)
+	}
+}
+
+func TestGenericStorage_Update_RejectsInvalidLabels(t *testing.T) {
+	t.Parallel()
+	gs, backend := newTestStorage()
+	ctx := contextWithNamespace(testNS())
+
+	existing := &arkv1alpha1.Agent{}
+	existing.Name = testAgentName
+	existing.Namespace = testNS()
+	existing.ResourceVersion = "1"
+	backend.objects[backend.key("Agent", testNS(), testAgentName)] = existing
+
+	updated := existing.DeepCopy()
+	updated.Labels = map[string]string{"bad label key": "value"}
+
+	_, _, err := gs.Update(ctx, testAgentName, staticUpdatedObjectInfo{obj: updated}, nil, nil, false, &metav1.UpdateOptions{})
 	if !apierrors.IsInvalid(err) {
 		t.Fatalf("expected apierrors.IsInvalid, got %T: %v", err, err)
 	}
