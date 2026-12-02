@@ -1103,6 +1103,10 @@ func (p *PostgreSQLBackend) Watch(ctx context.Context, kind, namespace string, o
 		allowBookmarks:    opts.AllowWatchBookmarks,
 	}
 	w.lastSeenRV.Store(startRV)
+	if at, ok := p.resumeTime(ctx, startRV); ok {
+		w.resumeAt = at.Add(resumeTimeSlack)
+		w.resumeAtKnown = true
+	}
 
 	// The broadcaster is a shared per-kind singleton that outlives any single
 	// Watch request; its relist deliberately uses the backend lifetime context
@@ -1276,7 +1280,9 @@ type postgresWatcher struct {
 	// startRV is the client-supplied resume point. Relists floor at resumeFloor()
 	// (a lookback window below it) so out-of-order commits are recovered; seenRVs
 	// then dedups within the session. Zero means replay all current state.
-	startRV int64
+	startRV       int64
+	resumeAt      time.Time
+	resumeAtKnown bool
 	// behind is set by the broadcaster when this watcher's inputCh is full and a row
 	// was dropped; run() then does a private catch-up relist to recover it.
 	behind atomic.Bool
@@ -1406,7 +1412,7 @@ func (w *postgresWatcher) forwardRow(row *changeRow) bool {
 	if w.markSeen(row.uid, row.rv) {
 		return true
 	}
-	eventType := w.resumeEventType(row.rv, row.deleted, uidNew)
+	eventType := w.resumeEventType(row.rv, row.deleted, uidNew, row.createdAt)
 	w.advanceRV(row.rv)
 	select {
 	case w.outCh <- watch.Event{Type: eventType, Object: row.obj.DeepCopyObject()}:
@@ -1508,13 +1514,13 @@ func (w *postgresWatcher) hasSeenUID(uid string) bool {
 // resyncs state it already holds instead of seeing phantom creations; a genuinely
 // missed row here is still delivered (an informer applies Modified as an add), so
 // nothing is lost. startRV is 0 when replaying all state. See #3246.
-func (w *postgresWatcher) resumeEventType(rv int64, deleted, uidNew bool) watch.EventType {
+func (w *postgresWatcher) resumeEventType(rv int64, deleted, uidNew bool, createdAt time.Time) watch.EventType {
 	switch {
 	case deleted:
 		return watch.Deleted
 	case rv <= w.startRV:
 		return watch.Modified
-	case uidNew:
+	case uidNew && (!w.resumeAtKnown || !createdAt.Before(w.resumeAt)):
 		return watch.Added
 	default:
 		return watch.Modified
@@ -1605,7 +1611,7 @@ func (w *postgresWatcher) emitRow(rv, generation int64, ns, name, uid string, sp
 	if err != nil {
 		return true
 	}
-	eventType := w.resumeEventType(rv, deletedAt.Valid, uidNew)
+	eventType := w.resumeEventType(rv, deletedAt.Valid, uidNew, createdAt)
 	w.advanceRV(rv)
 	select {
 	case w.outCh <- watch.Event{Type: eventType, Object: obj}:
