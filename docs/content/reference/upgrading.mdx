@@ -95,6 +95,15 @@ Exports created by older Ark CLI versions may contain stale `metadata.resourceVe
 
 ## Unreleased
 
+### Marketplace Installs from the Dashboard
+
+Users can install marketplace items from the dashboard into their namespace. Nothing changes until you turn it on: the feature needs `marketplaceInstall.enabled=true` on the `ark-tenant` release of each namespace, users listed in `marketplaceInstall.installers`, and the **Marketplace install** setting under **Settings → Experimental Features** in each user's browser. Only items with `ark.installable: true` can be installed, and no official item sets it yet. See [Enable dashboard installs](/operations-guide/marketplace#enable-dashboard-installs).
+
+- The ark-api ClusterRole can now `get` ValidatingAdmissionPolicies and their bindings, to check the policy that protects the installer ServiceAccount.
+- The ark-api chart adds `MARKETPLACE_INSTALL_*` environment variables, listed in [Marketplace Installs](/reference/marketplace-installs#configuration). The registry allowlist defaults to the official marketplace.
+- The ark-api image pins Helm 3.22.1.
+- The dashboard builds the `ark install` and `helm upgrade --install` commands of the **Get** dialog in the browser. The Next.js route `/api/marketplace/[id]/install` (`POST` and `DELETE`) is removed; callers outside the dashboard can build the same commands from the catalogue entry.
+
 ### Duplicate MCP Header Names Rejected on Agents
 
 The admission webhook and `ark-api` now reject an Agent whose `mcpserver` overrides send the same header name twice to one MCP server. Names are compared case-insensitively, after trimming whitespace, so `Authorization` and `authorization` count as the same header.
