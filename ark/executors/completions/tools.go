@@ -21,6 +21,7 @@ import (
 	"mckinsey.com/ark/internal/common"
 	"mckinsey.com/ark/internal/eventing"
 	arkmcp "mckinsey.com/ark/internal/mcp"
+	"mckinsey.com/ark/internal/modelurl"
 	"mckinsey.com/ark/internal/resolution"
 	"mckinsey.com/ark/internal/telemetry"
 )
@@ -90,6 +91,14 @@ func (h *HTTPExecutor) Execute(ctx context.Context, call ToolCall) (ToolResult, 
 			Name:  call.Function.Name,
 			Error: fmt.Sprintf("invalid URL: %v", err),
 		}, fmt.Errorf("invalid URL: %w", err)
+	}
+
+	if err := modelurl.ValidateToolURL(parsedURL.String()); err != nil {
+		return ToolResult{
+			ID:    call.ID,
+			Name:  call.Function.Name,
+			Error: fmt.Sprintf("URL not allowed: %v", err),
+		}, fmt.Errorf("URL not allowed: %w", err)
 	}
 
 	// Determine HTTP method
