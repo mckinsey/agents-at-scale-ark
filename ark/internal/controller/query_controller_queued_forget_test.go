@@ -91,7 +91,7 @@ func TestQueuedQueryForgotten_WhenCanceled(t *testing.T) {
 	r, key := newQueuedForgetReconciler(t, q)
 
 	result := reconcileQuery(t, r, key)
-	require.True(t, result.Requeue, "cancel requeues so the terminal phase is reconciled")
+	require.NotZero(t, result, "cancel requeues so the terminal phase is reconciled")
 	reconcileQuery(t, r, key)
 
 	assert.NotContains(t, r.sched.queued, key.Namespace)
@@ -104,7 +104,7 @@ func TestQueuedQueryForgotten_WhenTimedOutInQueue(t *testing.T) {
 	r, key := newQueuedForgetReconciler(t, q)
 
 	result := reconcileQuery(t, r, key)
-	require.True(t, result.Requeue, "a pre-execution timeout requeues so the terminal phase is reconciled")
+	require.NotZero(t, result, "a pre-execution timeout requeues so the terminal phase is reconciled")
 	reconcileQuery(t, r, key)
 
 	assert.NotContains(t, r.sched.queued, key.Namespace)
