@@ -80,6 +80,10 @@ Use this template:
 
 [Who is affected? What breaks or degrades? How severe is this?]
 
+## Environment
+
+[Bugs only: Ark version and component (Controller, Completions executor, ark-api, Dashboard, Ark CLI, Broker, Docs, Other).]
+
 ## Related Issues
 
 - #N — [brief description of relationship]

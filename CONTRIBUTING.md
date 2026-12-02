@@ -17,7 +17,7 @@ We enforce a [Code of Conduct](./CODE_OF_CONDUCT.md). By participating you agree
 
 ## Submit a change
 
-1. **Start with an issue.** For anything beyond a typo or small docs fix, open or find an issue and wait for a maintainer to mark it `accepted` or `help wanted` before you start. This avoids work on changes we can't merge. Larger changes need a design discussion in the issue first.
+1. **Start with an issue.** This step applies to external contributors. For anything beyond a typo or small docs fix, open or find an issue and wait for a maintainer to mark it `accepted` or `help wanted` before you start. This avoids work on changes we can't merge. Larger changes need a design discussion in the issue first.
 2. **Fork and branch.** Branch from `main`. Never commit to `main`.
 3. **Set up your environment.** Install the [pre-commit](https://pre-commit.com/) hooks and the sign-off hook:
 

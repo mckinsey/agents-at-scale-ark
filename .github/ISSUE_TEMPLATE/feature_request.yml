@@ -1,6 +1,6 @@
 name: Feature request
 description: Propose a new capability
-labels: ["enhancement", "needs-triage"]
+labels: ["enhancement", "needs grooming"]
 body:
   - type: checkboxes
     attributes:
