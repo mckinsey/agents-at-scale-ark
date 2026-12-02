@@ -7,6 +7,8 @@ description: The ark-api endpoints that let the dashboard install marketplace it
 
 ark-api can install a marketplace item into the current namespace on behalf of the dashboard user. The install runs as a dedicated `ark-marketplace-installer` ServiceAccount, which exists only in namespaces where the platform team has enabled the feature through the `marketplaceInstall` values of the `ark-tenant` chart.
 
+To turn the feature on, see [Enable dashboard installs](/operations-guide/marketplace#enable-dashboard-installs).
+
 The installer ServiceAccount is a namespace admin. Anyone allowed to start an install can make a chart grant them lasting permissions in the namespace, so treat the permission below as namespace admin.
 
 ## Who may install
@@ -113,7 +115,7 @@ Each object gets the first verdict that applies. Every verdict except `free` blo
 | `psa-violation` | A server-side dry run of the object reports a Pod Security warning or rejection for the namespace. |
 | `free` | The object does not exist yet and passed every check. |
 
-The existence checks and dry runs run as the installer ServiceAccount. Objects in the `ark.mckinsey.com` group are never dry run, because Ark's API server stores objects even when a dry run is requested. Other aggregated API servers are dry run like any other kind, so a chart should not include kinds from an aggregated API that ignores `dryRun`.
+The existence checks and dry runs run as the installer ServiceAccount. Objects in the `ark.mckinsey.com` group are never dry run, because Ark's API server stored objects even when a dry run was requested, up to v0.2.0. Other aggregated API servers are dry run like any other kind, so a chart should not include kinds from an aggregated API that ignores `dryRun`.
 
 ```json
 {
@@ -160,6 +162,20 @@ timeout -k 10 --signal=TERM 660 helm install <release> <chartRef>@<digest> --nam
 ```
 
 `--plain-http` is added for registries listed in `MARKETPLACE_INSTALL_PLAIN_HTTP_REGISTRIES`, and `--description` names the signed-in user (not in open mode). The chart is installed by digest, so it is the one the preview rendered. Helm never runs `upgrade`, never takes ownership of existing objects and never gets values. When the outer `timeout` stops helm, the Job fails through its pod failure policy and the install is `timed-out`. Jobs are not deleted automatically, so their status and log stay available.
+
+The install Job has these fixed parts:
+
+| Field | Value |
+| --- | --- |
+| Name | `marketplace-install-<release>`. A name longer than 63 characters is cut and ends with 8 characters of a SHA-256 of the release name. |
+| Label | `ark.mckinsey.com/marketplace-install: <release>` |
+| Annotations | `ark.mckinsey.com/marketplace-install-source`, `-item`, `-digest`, `-chart-version`, and `-installed-by` (not in open mode) |
+| ServiceAccount | `ark-marketplace-installer` |
+| Limits | `backoffLimit: 0`, `activeDeadlineSeconds` from `MARKETPLACE_INSTALL_JOB_DEADLINE_SECONDS`, no TTL. A client that deletes the Job through the API must set `propagationPolicy: Background`: the API default for Jobs leaves the pod behind |
+| Pod | sidecar injection turned off for Istio and Linkerd; container `helm` requests 50m CPU and 64Mi memory, limits 500m and 256Mi |
+| Event | `MarketplaceInstallStarted` on the Job, created by ark-api |
+
+ark-api trusts a Job only when it has the label and runs as the installer ServiceAccount, and ignores Jobs that are being deleted. To clean up a failed or timed-out install, see [Clean up an install](/operations-guide/marketplace#clean-up-an-install).
 
 The lock counts as free once the Job of the item that holds it has finished, or when its holder has no Job and the Lease is older than `MARKETPLACE_INSTALL_LOCK_STALE_SECONDS`. ark-api deletes it only when a request fails before creating the Job; after a lost connection it keeps it, because the Job may exist. The admission policy lets only ark-api's ServiceAccount create, change or delete that Lease. To release a lock that has no install Job before it goes stale, see [Clean up an install](/operations-guide/marketplace#clean-up-an-install).
 
