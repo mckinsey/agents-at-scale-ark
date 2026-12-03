@@ -99,9 +99,9 @@ runs:
           --storage-backend ${{ inputs.storage-backend }} \
           ${{ inputs.prefetch-test-images == 'true' && '--prefetch-test-images' || '' }} \
           ${{ inputs.prefetch-argo-images == 'true' && '--prefetch-argo-images' || '' }} \
-          ${{ inputs.enable-third-party-webhooks == 'true' && '--enable-third-party-webhooks' || '' }} \
-          ${{ inputs.disable-store-query-raw == 'true' && '--disable-store-query-raw' || '' }}
+          ${{ inputs.enable-third-party-webhooks == 'true' && '--enable-third-party-webhooks' || '' }}
       env:
+        DISABLE_STORE_QUERY_RAW: ${{ inputs.disable-store-query-raw }}
         DOCKER_CICD_CACHE_REGISTRY: ${{ inputs.ci-cache-registry || format('ghcr.io/{0}', github.repository_owner) }}
         DOCKER_CICD_CACHE_REGISTRY_USERNAME: ${{ inputs.ci-cache-registry-username || github.actor }}
         DOCKER_CICD_CACHE_REGISTRY_PASSWORD: ${{ inputs.ci-cache-registry-password || github.token }}

@@ -22,6 +22,9 @@ PREFETCH_ARGO_IMAGES="false"
 # dedicated third-party-webhooks job turns this on.
 ENABLE_THIRD_PARTY_WEBHOOKS="false"
 STORE_QUERY_RAW="true"
+if [ "${DISABLE_STORE_QUERY_RAW:-false}" = "true" ]; then
+  STORE_QUERY_RAW="false"
+fi
 
 # Parse arguments
 while [[ $# -gt 0 ]]; do
