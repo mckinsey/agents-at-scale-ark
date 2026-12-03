@@ -14,15 +14,21 @@ import { Dashboard } from '@/components/icons';
 import { NamespacedLink } from '@/components/namespaced-link';
 import { Button } from '@/components/ui/button';
 import { ScrollArea } from '@/components/ui/scroll-area';
+import { isArgoNotInstalledError } from '@/lib/services/workflow-templates';
+import { useGetAllWorkflowTemplates } from '@/lib/services/workflow-templates-hooks';
 import { useNamespace } from '@/providers/NamespaceProvider';
 
 export default function HomePage() {
   const { readOnlyMode } = useNamespace();
+  const { error: workflowTemplatesError } = useGetAllWorkflowTemplates();
+  const cardColumns = isArgoNotInstalledError(workflowTemplatesError)
+    ? 'xl:grid-cols-5'
+    : 'xl:grid-cols-6';
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <ScrollArea className="min-h-0 flex-1">
-        <div className="flex w-full content-shell flex-col gap-5">
+        <div className="content-shell flex w-full flex-col gap-5">
           <ResourcePageHeader
             icon={<Dashboard />}
             title="Home"
@@ -40,7 +46,8 @@ export default function HomePage() {
 
           <NoDefaultModelAlert />
 
-          <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+          <div
+            className={`grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3 ${cardColumns}`}>
             <HomepageModelsCard />
             <HomepageAgentsCard />
             <HomepageTeamsCard />
