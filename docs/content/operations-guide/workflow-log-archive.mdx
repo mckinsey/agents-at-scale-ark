@@ -14,7 +14,12 @@ Archived logs are used by:
 - The Ark dashboard log viewer. Open **Monitoring > Workflow runs**, pick the run, and expand a step.
 - The ark-api `/run` endpoint, and the [Argo exporter](/developer-guide/workflows#sending-workflow-runs-to-an-observability-tool) that sends runs to Langfuse. The step span then has `argo.log.source` set to `archive`.
 
-Setting it up takes two parts: a bucket configured as Argo's artifact repository, and `archiveLogs: true` on the workflows whose logs you want to keep.
+Archiving has two parts, done by different people:
+
+- **You, the operator,** set up an S3 bucket as Argo's artifact repository. This page covers that, plus how Ark reaches the archived logs. You do it once per namespace.
+- **Workflow authors** then turn archiving on in their workflows with `archiveLogs: true`. That's covered in the [Workflows developer guide](/developer-guide/workflows#archive-step-logs-to-s3).
+
+Until the bucket is set up, a step with archiving turned on fails, because Argo has nowhere to upload its log.
 
 <Callout type="info">
 Reading archived logs needs an Ark release later than v0.2.0. Ark v0.2.0 and earlier don't read the archive, so step logs are unavailable once their pods are deleted.
@@ -28,7 +33,16 @@ Reading archived logs needs an Ark release later than v0.2.0. Ark v0.2.0 and ear
 
 ## Configure your S3 bucket
 
-1. Create the bucket. Argo doesn't create it, and a step whose log can't be uploaded fails.
+<Callout type="warning">
+**Set this up before anyone turns archiving on.** If a workflow uses `archiveLogs: true` and the bucket isn't ready, its steps still run, but Argo can't upload their logs. It then marks each step, and the whole run, as **Error**:
+
+- No `artifact-repositories` ConfigMap in the namespace: `artifact storage is not configured`.
+- The ConfigMap names a bucket that doesn't exist: `failed to put file: The specified bucket does not exist`.
+
+Workflows that don't turn archiving on aren't affected.
+</Callout>
+
+1. Create the bucket. Argo doesn't create it for you.
 
 2. Create a Secret with the bucket's access keys, in the namespace where workflows run:
 
@@ -73,88 +87,11 @@ On Amazon EKS, you can use the workflow pods' IAM role instead of access keys. S
 
 See [Configuring your artifact repository](https://argo-workflows.readthedocs.io/en/latest/configure-artifact-repository/) for other providers, such as GCS and Azure Blob Storage.
 
-## Turn on log archiving in a workflow template
+## Turning archiving on in workflows
 
-The artifact repository sets where logs go, not which workflows archive them. Add `archiveLogs: true` to the spec of each workflow or workflow template:
+The bucket decides *where* logs go, not *which* workflows keep them. Nothing is archived until a workflow asks for it with `archiveLogs: true`, either for the whole workflow or for chosen steps.
 
-```yaml
-apiVersion: argoproj.io/v1alpha1
-kind: WorkflowTemplate
-metadata:
-  name: weather-briefing
-spec:
-  archiveLogs: true
-  entrypoint: main
-  serviceAccountName: argo-workflow
-  templates:
-    - name: main
-      steps:
-        - - name: forecast
-            template: forecast
-    - name: forecast
-      container:
-        image: busybox
-        command: [sh, -c]
-        args: ["echo 'Forecast for London: 14C, light rain'"]
-```
-
-```bash
-kubectl apply -f weather-briefing.yaml
-```
-
-To archive only some steps, leave `archiveLogs` out of the spec and set it on those templates instead:
-
-```yaml
-    - name: forecast
-      archiveLocation:
-        archiveLogs: true
-      container:
-        image: busybox
-        command: [sh, -c]
-        args: ["echo 'Forecast for London: 14C, light rain'"]
-```
-
-With per-step archiving, only the marked steps keep their log once pods are deleted. Here `kept` sets `archiveLocation.archiveLogs` and its sibling `not-kept` doesn't:
-
-![A run where only the kept step was archived](./images/workflow-log-per-step.png)
-
-Argo saves each step's log as `<workflow-name>/<pod-name>/main.log` in the bucket.
-
-## Check that it works
-
-1. Run the template, with the `argo` CLI or with `kubectl`:
-
-   ```bash
-   argo submit --from workflowtemplate/weather-briefing
-   ```
-
-   ```bash
-   kubectl create -f - <<'EOF'
-   apiVersion: argoproj.io/v1alpha1
-   kind: Workflow
-   metadata:
-     generateName: weather-briefing-
-   spec:
-     workflowTemplateRef:
-       name: weather-briefing
-   EOF
-   ```
-
-2. Wait for the run to finish, and note its name:
-
-   ```bash
-   kubectl get workflows
-   ```
-
-3. Delete its pods to simulate them being cleaned up:
-
-   ```bash
-   kubectl delete pod -l workflows.argoproj.io/workflow=<workflow-name>
-   ```
-
-4. Open **Monitoring > Workflow runs** in the Ark dashboard, pick the run, and expand the `forecast` step. The log still opens, now read from the bucket.
-
-   ![The forecast step's log in the Ark dashboard after its pod was deleted](./images/workflow-log-archived.png)
+That part is up to whoever writes the workflows. Point them to [Archive step logs to S3](/developer-guide/workflows#archive-step-logs-to-s3) in the developer guide, which also shows how to check that a log survives its pod being deleted. Running through that check once is the quickest way to confirm your bucket setup works.
 
 ## Where Ark reads a step's log from
 
@@ -184,8 +121,9 @@ If Argo Server rejects ark-api or doesn't respond, the dashboard log viewer retu
 
 ## Troubleshooting
 
-- **A step fails with `failed to put file`.** Argo couldn't upload the step's log. Check that the bucket exists, and that the endpoint and credentials in `artifact-repositories` are correct.
-- **The dashboard says the pod has been deleted.** The step wasn't archived. Check that the workflow sets `archiveLogs: true`, and that it ran after the artifact repository was configured.
+- **A run ends in Error with `artifact storage is not configured`.** The namespace has no `artifact-repositories` ConfigMap, so Argo has nowhere to put logs. Create it as shown in [Configure your S3 bucket](#configure-your-s3-bucket).
+- **A run ends in Error with `failed to put file`.** Argo couldn't upload the step's log. Check that the bucket exists, and that the endpoint and credentials in `artifact-repositories` are correct.
+- **The dashboard says the pod has been deleted.** That step's log wasn't archived. Either the workflow doesn't set `archiveLogs: true` (see the [developer guide](/developer-guide/workflows#archive-step-logs-to-s3)), or it ran before the artifact repository was configured.
 
   ![The message for a step whose log wasn't archived](./images/workflow-log-not-archived.png)
 
