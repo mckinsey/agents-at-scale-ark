@@ -40,6 +40,10 @@ class ArgoServerAuthError(Exception):
         self.status_code = status_code
 
 
+class ArgoServerUnavailableError(Exception):
+    pass
+
+
 def _auth_headers() -> dict:
     token_file = os.getenv(ARGO_SERVER_TOKEN_FILE_ENV, "")
     if not token_file:
@@ -227,7 +231,8 @@ async def get_workflow_log(
 
     Returns the raw log text, or None when Argo Server has no archived log for
     the node (so the caller can degrade to the "pod deleted" message). Raises
-    ArgoServerAuthError when Argo Server rejects ark-api's credentials.
+    ArgoServerAuthError when Argo Server rejects ark-api's credentials, and
+    ArgoServerUnavailableError when it does not respond.
     """
     artifact = f"{container}-logs"
     if archived_uid:
@@ -255,9 +260,8 @@ async def get_workflow_log(
             )
         return None
     except httpx.HTTPError as e:
-        logger.warning(
-            f"Argo Server archived-log fetch failed for {workflow_name}/{node_id}: {e}"
-        )
-        return None
+        raise ArgoServerUnavailableError(
+            f"Argo Server did not respond ({type(e).__name__}). Check ARGO_SERVER_URL and that Argo Server is running."
+        ) from e
 
     return response.text
