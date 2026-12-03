@@ -229,6 +229,10 @@ func (s *GenericStorage) Create(ctx context.Context, obj runtime.Object, createV
 		return s.createWithGeneratedName(ctx, obj, accessor, admit, dryRun, start)
 	}
 
+	if err := s.validateObjectMeta(obj, "create", start); err != nil {
+		return nil, err
+	}
+
 	if err := admit(); err != nil {
 		metrics.RecordStorageLatency("create", s.config.Kind, start)
 		return nil, err
@@ -263,6 +267,10 @@ func (s *GenericStorage) Create(ctx context.Context, obj runtime.Object, createV
 func (s *GenericStorage) createWithGeneratedName(ctx context.Context, obj runtime.Object, accessor metav1.Object, admit func() error, dryRun bool, start time.Time) (runtime.Object, error) {
 	for attempt := 0; attempt < maxGenerateNameAttempts; attempt++ {
 		accessor.SetName(names.SimpleNameGenerator.GenerateName(accessor.GetGenerateName()))
+
+		if err := s.validateObjectMeta(obj, "create", start); err != nil {
+			return nil, err
+		}
 
 		if err := admit(); err != nil {
 			metrics.RecordStorageLatency("create", s.config.Kind, start)
@@ -325,6 +333,10 @@ func (s *GenericStorage) Update(ctx context.Context, name string, objInfo rest.U
 	}
 
 	updatedAccessor := carryOverServerManagedFields(existing, updated)
+
+	if err := s.validateObjectMetaUpdate(updated, existing, start); err != nil {
+		return nil, false, err
+	}
 
 	// `updated` is passed live, not copied: AdmissionStorage runs Ark's defaulting inside this
 	// callback, so copying would silently drop those defaults. Upstream can copy because its
