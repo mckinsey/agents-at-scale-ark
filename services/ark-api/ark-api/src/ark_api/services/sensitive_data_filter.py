@@ -30,6 +30,7 @@ SENSITIVE_KEYS = frozenset({
     "apikey",
     "api-key",
     "secret",
+    "secret_key",
     "client_key",
     "aws_secret_access_key",
     "secret_access_key",
@@ -194,6 +195,10 @@ def _redact_string(s: str) -> str:
             s,
         )
     return s
+
+
+def redact(v):
+    return _redact_value(v)
 
 
 def _redact_value(v):
