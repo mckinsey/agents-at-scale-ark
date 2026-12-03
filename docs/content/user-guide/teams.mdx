@@ -310,7 +310,7 @@ EOF
 
 kubectl get query team-q1 -w
 kubectl get query team-q1 -o jsonpath='{.status.response.content}'   # final assistant message
-kubectl get query team-q1 -o jsonpath='{.status.response.raw}'       # full conversation (JSON array)
+kubectl get query team-q1 -o jsonpath='{.status.response.raw}'       # messages (JSON array, deprecated)
 ```
 
 In the dashboard, opening a team also opens an embedded chat panel on the right — type into it to query the team interactively. While a turn is in flight the **Send** button becomes a **Stop** button that cancels the conversation. The panel also surfaces selector decisions inline (`<selector-agent> chose <speaker>`) and a `Maximum turns reached (N)` badge when `maxTurns` is hit.
@@ -427,6 +427,6 @@ Most common cause is `Agent member 'X' is not available` — the team's Availabl
 
 **Selector team terminates immediately with no response.** The selector agent returned text instead of calling the `select-next-speaker` tool. Either reset the prompt (the dashboard has a button) or make sure your custom prompt instructs the agent to use the tool. The mutating webhook also stamps an `ark.mckinsey.com/migration-warning-selector-prompt` annotation when your custom prompt doesn't reference the tool — check for that on the team.
 
-**Conversation hit `maxTurns` but the work isn't done.** The team appends a system message `Team conversation reached maximum turns limit (N)` to the conversation, the query still completes with `phase: done`, and the dashboard chat panel shows a `Maximum turns reached (N)` badge. To detect this case in YAML/kubectl flows, grep `.status.response.raw` for `maximum turns limit`. To fix: increase `maxTurns`, or give a member (or the selector) the `terminate` built-in tool so the team can exit cleanly earlier.
+**Conversation hit `maxTurns` but the work isn't done.** The team appends a system message `Team conversation reached maximum turns limit (N)` to the conversation, the query still completes with `phase: done`, and the dashboard chat panel shows a `Maximum turns reached (N)` badge. To detect this case in YAML/kubectl flows, grep `.status.response.raw` (or the query's `GET /v1/queries/{name}/messages`) for `maximum turns limit`. To fix: increase `maxTurns`, or give a member (or the selector) the `terminate` built-in tool so the team can exit cleanly earlier.
 
 **Ready for the next step?** Move on to [Queries](/user-guide/queries) for parameter passing, streaming, and session management.

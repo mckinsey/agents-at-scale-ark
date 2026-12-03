@@ -738,16 +738,7 @@ func (r *QueryReconciler) sendQueryA2A(ctx context.Context, address string, quer
 		// Extract any text from the task status or artifacts
 		responseText, _ := extractA2AResponseText(result)
 
-		response := &arkv1alpha1.Response{
-			Target:  target,
-			Content: responseText,
-			Raw:     "{}",
-			Phase:   statusInputRequired,
-			A2A: &arkv1alpha1.A2AMetadata{
-				ContextID: task.ContextID,
-				TaskID:    task.ID,
-			},
-		}
+		response := newInputRequiredResponse(target, responseText, task)
 
 		return response, engineResponseMeta{A2AContextID: task.ContextID, A2ATaskID: task.ID}, nil
 	}
@@ -762,26 +753,7 @@ func (r *QueryReconciler) sendQueryA2A(ctx context.Context, address string, quer
 
 	log.V(1).Info("query A2A call completed", "query", query.Name, "target", target.Name, "address", address)
 
-	rawJSON := engineMeta.MessagesRaw
-	if rawJSON == "" {
-		rawJSON = buildFallbackRaw(responseText)
-	}
-
-	response := &arkv1alpha1.Response{
-		Target:  target,
-		Content: responseText,
-		Raw:     rawJSON,
-		Phase:   statusDone,
-	}
-
-	if engineMeta.A2AContextID != "" || engineMeta.A2ATaskID != "" {
-		response.A2A = &arkv1alpha1.A2AMetadata{
-			ContextID: engineMeta.A2AContextID,
-			TaskID:    engineMeta.A2ATaskID,
-		}
-	}
-
-	return response, engineMeta, nil
+	return newDoneResponse(target, responseText, engineMeta), engineMeta, nil
 }
 
 func extractUserInput(ctx context.Context, query arkv1alpha1.Query, k8sClient client.Client) string {
@@ -1289,7 +1261,7 @@ func createErrorResponse(target arkv1alpha1.QueryTarget, err error) *arkv1alpha1
 	return &arkv1alpha1.Response{
 		Target:  target,
 		Content: err.Error(),
-		Raw:     string(errorRaw),
+		Raw:     rawIfStored(string(errorRaw)),
 		Phase:   statusError,
 	}
 }

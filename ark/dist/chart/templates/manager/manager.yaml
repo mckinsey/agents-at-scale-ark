@@ -53,6 +53,8 @@ spec:
           {{- end }}
           - name: ARK_DEFAULT_MEMORY_AUTO_PROVISION
             value: {{ .Values.defaultMemory.autoProvision | quote }}
+          - name: ARK_QUERY_STORE_RAW
+            value: {{ .Values.controllerManager.storeQueryRaw | quote }}
           {{- if .Values.telemetry.tenantRouting.otelDiscovery }}
           - name: ARK_TELEMETRY_OTEL_DISCOVERY
             value: "true"

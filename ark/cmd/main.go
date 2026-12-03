@@ -135,6 +135,11 @@ func main() {
 		os.Exit(1)
 	}
 
+	if err := envBool("ARK_QUERY_STORE_RAW", &controller.StoreQueryRaw); err != nil {
+		setupLog.Error(err, "invalid ARK_QUERY_STORE_RAW")
+		os.Exit(1)
+	}
+
 	setupLog.Info("starting ark controller", "version", Version, "commit", GitCommit, "role", result.role)
 
 	if limit, err := memlimit.Set(); err != nil {

@@ -77,7 +77,7 @@ The A2ATask will show phase `completed` with the message history and artifacts f
 
 An A2A agent can return multiple text artifacts from a single task. Ark preserves all of them, but `status.response.content` and `status.response.raw` expose them differently, and picking the wrong field is a common source of confusion.
 
-Ark turns each text artifact into its own assistant message, in artifact order, deduplicated by artifact name or ID. That message list is what you get in `status.response.raw`. `status.response.content` is the final assistant message, so for a multi-artifact reply it holds only the last artifact.
+Ark turns each text artifact into its own assistant message, in artifact order, deduplicated by artifact name or ID. That message list is what you get in `status.response.raw` and in `GET /v1/queries/{name}/messages`. `status.response.content` is the final assistant message, so for a multi-artifact reply it holds only the last artifact.
 
 Given an agent that returns three artifacts named `alpha`, `beta` and `gamma`:
 
@@ -118,7 +118,7 @@ This is intended behavior, not truncation. `content` mirrors OpenAI chat-complet
 Choose the field to match what you need:
 
 - **One canonical answer**: read `status.response.content`. Correct for single-artifact agents and for agents whose last artifact is the summary.
-- **Every artifact**: read `status.response.raw` and iterate the message array. Required for agents that split their output across artifacts.
+- **Every artifact**: read the query's messages from `GET /v1/queries/{name}/messages`, or from `status.response.raw` while it is stored, and iterate the array. Required for agents that split their output across artifacts.
 
 If your consumer needs a single string containing everything, join the `raw` messages yourself, or have the agent return one artifact whose text already combines the sections.
 
