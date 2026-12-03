@@ -17,7 +17,7 @@ class TestWaitForQueryCompletion(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["phase"], "cancelled")
         self.assertFalse(result["success"])
 
-    async def test_legacy_canceled_is_terminal(self):
+    async def test_canceled_is_terminal(self):
         result = await self._wait_with_phase("canceled")
 
         self.assertEqual(result["phase"], "canceled")

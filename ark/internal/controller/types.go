@@ -15,7 +15,7 @@ const (
 	statusInputRequired = arkv1alpha1.QueryPhaseInputRequired
 	statusDone          = arkv1alpha1.QueryPhaseDone
 	statusError         = arkv1alpha1.QueryPhaseError
-	statusCancelled     = arkv1alpha1.QueryPhaseCancelled
+	statusCanceled      = arkv1alpha1.QueryPhaseCanceled
 	statusReady         = "ready"
 
 	finalizer = annotations.Finalizer

@@ -434,7 +434,7 @@ describe('chatService', () => {
       });
     });
 
-    it('should return legacy canceled status as terminal', async () => {
+    it('should return canceled status as terminal', async () => {
       vi.mocked(apiClient.get).mockResolvedValue({
         name: 'query-123',
         status: { phase: 'canceled' },

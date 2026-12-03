@@ -310,7 +310,7 @@ describe('ChatClient', () => {
       expect(result).toBe('');
     });
 
-    it('should return empty string when legacy canceled and call content onChunk', async () => {
+    it('should return empty string when canceled and call content onChunk', async () => {
       const client = new ChatClient(mockArkApiClient);
       mockCreateQuery.mockResolvedValue({name: 'cancel-q'});
       mockGetQuery.mockResolvedValue({

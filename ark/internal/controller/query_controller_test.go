@@ -634,21 +634,21 @@ var _ = Describe("Query Controller handleRunningPhase", func() {
 			},
 			Entry("done stays done", "cancel-done", statusDone, "QuerySucceeded"),
 			Entry("error stays error", "cancel-error", statusError, "QueryErrored"),
-			Entry("cancelled stays cancelled", "cancel-cancelled", statusCancelled, "QueryCanceled"),
+			Entry("canceled stays canceled", "cancel-canceled", statusCanceled, "QueryCanceled"),
 		)
 
-		It("leaves a query stored with the legacy canceled phase untouched", func() {
-			q := newTimeoutQuery("cancel-legacy-canceled").seed(ctx, k8sClient, arkv1alpha1.QueryPhaseLegacyCanceled)
+		It("leaves a query stored with the cancelled phase untouched", func() {
+			q := newTimeoutQuery("cancel-cancelled").seed(ctx, k8sClient, arkv1alpha1.QueryPhaseCancelled)
 
 			refetched := &arkv1alpha1.Query{}
 			Expect(k8sClient.Get(ctx, types.NamespacedName{Name: q.Name, Namespace: q.Namespace}, refetched)).To(Succeed())
-			legacyRV := refetched.ResourceVersion
+			cancelledRV := refetched.ResourceVersion
 
 			refetched.Spec.Cancel = true
 			after := reconcile(refetched)
 
-			Expect(after.Status.Phase).To(Equal(arkv1alpha1.QueryPhaseLegacyCanceled))
-			Expect(after.ResourceVersion).To(Equal(legacyRV))
+			Expect(after.Status.Phase).To(Equal(arkv1alpha1.QueryPhaseCancelled))
+			Expect(after.ResourceVersion).To(Equal(cancelledRV))
 		})
 
 		It("does not clobber a query that reached done after the reconcile snapshot was taken", func() {
@@ -673,7 +673,7 @@ var _ = Describe("Query Controller handleRunningPhase", func() {
 			Expect(after.Status.Phase).To(Equal(statusDone), "refetched terminal phase must win over the stale running snapshot")
 			Expect(after.ResourceVersion).To(Equal(terminalRV), "cancel must issue no status write once the refetch sees a terminal phase")
 			Expect(after.Status.Response).NotTo(BeNil())
-			Expect(after.Status.Response.Phase).To(Equal(statusDone), "the completed response must not be stranded under a cancelled phase")
+			Expect(after.Status.Response.Phase).To(Equal(statusDone), "the completed response must not be stranded under a canceled phase")
 			afterCond := findCompletedCondition(after)
 			Expect(afterCond).NotTo(BeNil())
 			Expect(afterCond.Reason).To(Equal("QuerySucceeded"), "condition reason must not be clobbered to QueryCanceled")
@@ -707,7 +707,7 @@ var _ = Describe("Query Controller handleRunningPhase", func() {
 
 			after := &arkv1alpha1.Query{}
 			Expect(k8sClient.Get(ctx, req.NamespacedName, after)).To(Succeed())
-			Expect(after.Status.Phase).To(Equal(statusCancelled), "a running query must transition to cancelled")
+			Expect(after.Status.Phase).To(Equal(statusCanceled), "a running query must transition to canceled")
 			afterCond := findCompletedCondition(after)
 			Expect(afterCond).NotTo(BeNil())
 			Expect(afterCond.Reason).To(Equal("QueryCanceled"), "condition reason must reflect the cancel")
@@ -955,11 +955,11 @@ var _ = Describe("Query TTL helpers", func() {
 	})
 
 	Describe("isTerminalPhase", func() {
-		It("returns true for done/error/cancelled and legacy canceled", func() {
+		It("returns true for done/error and both cancel spellings", func() {
 			Expect(isTerminalPhase(statusDone)).To(BeTrue())
 			Expect(isTerminalPhase(statusError)).To(BeTrue())
-			Expect(isTerminalPhase(statusCancelled)).To(BeTrue())
-			Expect(isTerminalPhase(arkv1alpha1.QueryPhaseLegacyCanceled)).To(BeTrue())
+			Expect(isTerminalPhase(statusCanceled)).To(BeTrue())
+			Expect(isTerminalPhase(arkv1alpha1.QueryPhaseCancelled)).To(BeTrue())
 		})
 		It("returns false for in-flight or unknown phases", func() {
 			Expect(isTerminalPhase(statusRunning)).To(BeFalse())

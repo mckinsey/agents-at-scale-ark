@@ -799,7 +799,7 @@ class TestWatchChunksUntilTerminal(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(events, ["data: [DONE]\n\n"])
 
-    async def test_legacy_canceled_closes_with_done(self):
+    async def test_canceled_closes_with_done(self):
         self.broker()
         self.custom_api.get_namespaced_custom_object.return_value = query_object("canceled")
 

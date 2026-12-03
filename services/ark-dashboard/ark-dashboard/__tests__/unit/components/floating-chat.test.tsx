@@ -605,7 +605,7 @@ describe('FloatingChat', () => {
       expect(screen.queryByText('Query failed')).not.toBeInTheDocument();
     });
 
-    it('force-closes cleanly on legacy phase:canceled without marking a failure (#2862)', async () => {
+    it('force-closes cleanly on phase:canceled without marking a failure (#2862)', async () => {
       const user = userEvent.setup();
 
       vi.mocked(chatService.streamChatResponse).mockImplementation(
