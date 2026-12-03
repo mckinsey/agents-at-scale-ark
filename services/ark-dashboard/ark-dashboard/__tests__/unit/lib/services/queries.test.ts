@@ -175,3 +175,45 @@ describe('queriesService.cancel', () => {
       '/api/v1/queries/q-1/cancel', undefined, { params: { namespace: 'default' } });
   });
 });
+
+describe('queriesService.getMessages', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('calls the messages endpoint with the namespace and returns items', async () => {
+    const items = [
+      { role: 'user', content: 'hi' },
+      { role: 'assistant', content: 'hello' },
+    ];
+    vi.mocked(apiClient.get).mockResolvedValueOnce({
+      items,
+      conversationId: 'conv-1',
+    });
+
+    const result = await queriesService.getMessages('test-namespace', 'q-1');
+
+    expect(apiClient.get).toHaveBeenCalledWith('/api/v1/queries/q-1/messages', {
+      params: { namespace: 'test-namespace' },
+    });
+    expect(result).toEqual(items);
+  });
+
+  it('drops items that are not messages', async () => {
+    vi.mocked(apiClient.get).mockResolvedValueOnce({
+      items: [{ role: 'user', content: 'hi' }, { content: 'no role' }, 'text'],
+    });
+
+    const result = await queriesService.getMessages('test-namespace', 'q-1');
+
+    expect(result).toEqual([{ role: 'user', content: 'hi' }]);
+  });
+
+  it('returns an empty array when the request fails', async () => {
+    vi.mocked(apiClient.get).mockRejectedValueOnce(new Error('503'));
+
+    const result = await queriesService.getMessages('test-namespace', 'q-1');
+
+    expect(result).toEqual([]);
+  });
+});

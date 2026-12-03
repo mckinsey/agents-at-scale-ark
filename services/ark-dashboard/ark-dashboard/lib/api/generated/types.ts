@@ -1600,6 +1600,26 @@ export interface paths {
         patch: operations["cancel_query_v1_queries__query_name__cancel_patch"];
         trace?: never;
     };
+    "/v1/queries/{query_name}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Query Messages
+         * @description Get the conversation messages stored in Memory for a query.
+         */
+        get: operations["get_query_messages_v1_queries__query_name__messages_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/resources/access-review": {
         parameters: {
             query?: never;
@@ -4892,6 +4912,18 @@ export interface components {
              * @default 0
              */
             total: number;
+        };
+        /**
+         * QueryMessagesResponse
+         * @description Conversation messages stored in Memory for a query.
+         */
+        QueryMessagesResponse: {
+            /** Conversationid */
+            conversationId?: string | null;
+            /** Items */
+            items: {
+                [key: string]: unknown;
+            }[];
         };
         /**
          * QueryParameter
@@ -8708,6 +8740,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["QueryDetailResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_query_messages_v1_queries__query_name__messages_get: {
+        parameters: {
+            query?: {
+                /** @description Namespace for this request (defaults to current context) */
+                namespace?: string | null;
+            };
+            header?: never;
+            path: {
+                query_name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QueryMessagesResponse"];
                 };
             };
             /** @description Validation Error */

@@ -6,11 +6,35 @@ type QueryListResponse = components['schemas']['QueryListResponse'];
 type QueryDetailResponse = components['schemas']['QueryDetailResponse'];
 type QueryCreateRequest = components['schemas']['QueryCreateRequest'];
 type QueryUpdateRequest = components['schemas']['QueryUpdateRequest'];
+type QueryMessagesResponse = components['schemas']['QueryMessagesResponse'];
+
+export interface QueryMessageToolCall {
+  id: string;
+  type: string;
+  function: { name: string; arguments: string };
+}
+
+export interface QueryMessage {
+  role: string;
+  content?: string;
+  name?: string;
+  tool_calls?: QueryMessageToolCall[];
+  tool_call_id?: string;
+}
 
 export interface ListQueriesParams {
   page?: number;
   pageSize?: number;
   search?: string;
+}
+
+function isQueryMessage(value: unknown): value is QueryMessage {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'role' in value &&
+    typeof value.role === 'string'
+  );
 }
 
 export const queriesService = {
@@ -39,6 +63,22 @@ export const queriesService = {
       { params: { namespace } },
     );
     return response;
+  },
+
+  async getMessages(
+    namespace: string,
+    queryName: string,
+  ): Promise<QueryMessage[]> {
+    try {
+      const response = await apiClient.get<QueryMessagesResponse>(
+        `/api/v1/queries/${queryName}/messages`,
+        { params: { namespace } },
+      );
+      const items: unknown[] = response.items;
+      return items.filter(isQueryMessage);
+    } catch {
+      return [];
+    }
   },
 
   async create(
