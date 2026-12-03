@@ -427,6 +427,21 @@ func (h *Handler) setupExecution(ctx context.Context, query *arkv1alpha1.Query, 
 	return ctx, state, nil
 }
 
+func streamToolResult(ctx context.Context, state *executionState, responseMessages []Message) {
+	if state.eventStream == nil {
+		return
+	}
+	content := extractAssistantText(responseMessages)
+	if content == "" {
+		return
+	}
+	chunk := NewContentChunk("chatcmpl-tool", state.target.Name, content)
+	chunk.Choices[0].Delta.Role = RoleAssistant
+	if err := state.eventStream.StreamChunk(ctx, WrapChunkWithMetadata(ctx, chunk, "", nil)); err != nil {
+		logf.FromContext(ctx).Error(err, "failed to stream tool result")
+	}
+}
+
 func (h *Handler) dispatchTarget(ctx context.Context, state *executionState) (*ExecutionResult, []Message, error) {
 	var execResult *ExecutionResult
 	var responseMessages []Message
@@ -439,6 +454,9 @@ func (h *Handler) dispatchTarget(ctx context.Context, state *executionState) (*E
 		responseMessages, err = h.executeModel(ctx, state.query, state.target.Name, state.inputMessages, state.memoryMessages, state.eventStream)
 	case "tool":
 		responseMessages, err = h.executeTool(ctx, state.query, state.target.Name, state.inputMessages)
+		if err == nil {
+			streamToolResult(ctx, state, responseMessages)
+		}
 	default:
 		err = fmt.Errorf("unsupported target type: %s", state.target.Type)
 	}
