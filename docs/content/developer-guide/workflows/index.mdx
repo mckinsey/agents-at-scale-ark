@@ -129,7 +129,7 @@ The exporter reads runs from ark-api with an API key, so ark-api must run with `
 Notes:
 
 - Steps are sent when they finish, not while they run.
-- A step's log comes from its pod. If the pod is already deleted, for example by `podGC`, the step is sent without its log.
+- A step's log comes from its pod. Once the pod is deleted, for example by `podGC`, it is read from the archive if the workflow archived it (`archiveLogs: true` with an artifact repository). Otherwise the step is sent without its log.
 - Credential redaction is pattern based. Steps should not print secrets.
 
 ### Adding the `ark-query` template to an existing Argo installation
