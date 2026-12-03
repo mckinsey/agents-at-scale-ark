@@ -6,9 +6,13 @@
 package postgresql
 
 import (
+	"bytes"
 	"context"
+	"strings"
 	"testing"
 	"time"
+
+	"k8s.io/klog/v2"
 )
 
 func TestResumeTime_Integration(t *testing.T) {
@@ -105,6 +109,71 @@ func TestResumeTime_Integration(t *testing.T) {
 
 		if got, ok := backend.resumeTime(context.Background(), 5); ok {
 			t.Errorf("resumeTime(5) on an empty store = (%v, true), want false", got)
+		}
+	})
+
+	captureKlog := func(t *testing.T) *bytes.Buffer {
+		t.Helper()
+		var buf bytes.Buffer
+		klog.LogToStderr(false)
+		klog.SetOutput(&buf)
+		t.Cleanup(func() {
+			klog.Flush()
+			klog.SetOutput(nil)
+			klog.LogToStderr(true)
+		})
+		return &buf
+	}
+
+	t.Run("logs and returns false on a query failure", func(t *testing.T) {
+		backend := newBackend(t, testConfig(t))
+		buf := captureKlog(t)
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+
+		if got, ok := backend.resumeTime(ctx, 5); ok {
+			t.Errorf("resumeTime with cancelled ctx = (%v, true), want false", got)
+		}
+		klog.Flush()
+		if !strings.Contains(buf.String(), "resume time lookup failed") {
+			t.Errorf("expected an error log for a failed lookup, got %q", buf.String())
+		}
+	})
+
+	t.Run("does not log when no row exists at or above startRV", func(t *testing.T) {
+		backend := newBackend(t, freshDatabaseConfig(t))
+		buf := captureKlog(t)
+
+		backend.resumeTime(context.Background(), 5)
+		klog.Flush()
+		if buf.Len() != 0 {
+			t.Errorf("empty resume point must not log, got %q", buf.String())
+		}
+	})
+
+	t.Run("treats NULL updated_at as unknown and logs", func(t *testing.T) {
+		backend := newBackend(t, testConfig(t))
+		ctx := context.Background()
+		cleanup(backend)
+		t.Cleanup(func() { cleanup(backend) })
+
+		if err := backend.Create(ctx, testKind, testNS, "null-ts", mkObj("null-ts", "uid-null-ts")); err != nil {
+			t.Fatalf("create: %v", err)
+		}
+		rv, _ := rowState(t, backend, "null-ts")
+		if _, err := backend.db.ExecContext(ctx,
+			"UPDATE resources SET updated_at = NULL WHERE kind = $1 AND namespace = $2 AND name = $3",
+			testKind, testNS, "null-ts"); err != nil {
+			t.Fatalf("null updated_at: %v", err)
+		}
+		buf := captureKlog(t)
+
+		if got, ok := backend.resumeTime(ctx, rv); ok {
+			t.Errorf("resumeTime with NULL updated_at = (%v, true), want false", got)
+		}
+		klog.Flush()
+		if !strings.Contains(buf.String(), "NULL updated_at") {
+			t.Errorf("expected a NULL warning, got %q", buf.String())
 		}
 	})
 
