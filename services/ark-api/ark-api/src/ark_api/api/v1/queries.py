@@ -21,6 +21,11 @@ from ...models.queries import (
     QueryCreateRequest,
     QueryUpdateRequest,
     QueryDetailResponse,
+    QueryMessagesResponse,
+)
+from ...utils.memory_client import (
+    get_memory_service_address,
+    fetch_memory_service_data,
 )
 from .exceptions import handle_k8s_errors
 
@@ -262,6 +267,51 @@ async def get_query(request: Request, query_name: str, namespace: Optional[str] 
         result = await ark_client.queries.a_get(query_name)
         
         return query_to_detail_response(result.to_dict())
+
+
+DEFAULT_MEMORY_NAME = "default"
+
+
+async def _get_memory_dict(ark_client, query: dict, impersonation: Optional[ImpersonationConfig]) -> dict:
+    memory_ref = query["spec"].get("memory") or {}
+    memory_name = memory_ref.get("name") or DEFAULT_MEMORY_NAME
+    memory_namespace = memory_ref.get("namespace")
+    if memory_namespace and memory_namespace != query["metadata"]["namespace"]:
+        async with with_ark_client(memory_namespace, VERSION, impersonation=impersonation) as memory_client:
+            memory = await memory_client.memories.a_get(memory_name)
+    else:
+        memory = await ark_client.memories.a_get(memory_name)
+    return memory.to_dict()
+
+
+async def _fetch_query_messages(service_url: str, memory_name: str, conversation_id: str, query_name: str) -> list:
+    records = []
+    params = {"conversation_id": conversation_id, "query_id": query_name}
+    while True:
+        page = await fetch_memory_service_data(service_url, "/messages", params=params, memory_name=memory_name)
+        records.extend(page.get("items", []))
+        next_cursor = page.get("nextCursor")
+        if not page.get("hasMore") or next_cursor is None:
+            break
+        params = {**params, "cursor": str(next_cursor)}
+    records.sort(key=lambda record: record.get("sequence") or 0)
+    return [record["message"] for record in records]
+
+
+@router.get("/{query_name}/messages", response_model=QueryMessagesResponse)
+@handle_k8s_errors(operation="get", resource_type="query")
+async def get_query_messages(request: Request, query_name: str, namespace: Optional[str] = Query(None, description=NAMESPACE_QUERY_DESCRIPTION), impersonation: Optional[ImpersonationConfig] = Depends(get_impersonation_config)) -> QueryMessagesResponse:
+    """Get the conversation messages stored in Memory for a query."""
+    async with with_ark_client(namespace, VERSION, impersonation=impersonation) as ark_client:
+        query = (await ark_client.queries.a_get(query_name)).to_dict()
+        conversation_id = (query.get("status") or {}).get("conversationId")
+        if not conversation_id:
+            return QueryMessagesResponse(items=[])
+        memory_dict = await _get_memory_dict(ark_client, query, impersonation)
+        memory_name = memory_dict.get("metadata", {}).get("name", DEFAULT_MEMORY_NAME)
+        service_url = get_memory_service_address(memory_dict)
+        items = await _fetch_query_messages(service_url, memory_name, conversation_id, query_name)
+        return QueryMessagesResponse(items=items, conversationId=conversation_id)
 
 
 @router.put("/{query_name}", response_model=QueryDetailResponse)
