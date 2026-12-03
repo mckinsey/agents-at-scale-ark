@@ -256,6 +256,163 @@ func TestGenericStorage_Update_RejectsInvalidLabels(t *testing.T) {
 	}
 }
 
+func seedLegacyAgent(backend *mockBackend, mutate func(*arkv1alpha1.Agent)) *arkv1alpha1.Agent {
+	existing := &arkv1alpha1.Agent{}
+	existing.Name = testAgentName
+	existing.Namespace = testNS()
+	existing.ResourceVersion = "1"
+	existing.Finalizers = []string{"ark.mckinsey.com/finalizer"}
+	mutate(existing)
+	backend.objects[backend.key("Agent", testNS(), testAgentName)] = existing
+	return existing
+}
+
+func TestGenericStorage_Update_AllowsFinalizerRemovalOnLegacyMetadata(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name   string
+		mutate func(*arkv1alpha1.Agent)
+	}{
+		{"oversized annotations", func(a *arkv1alpha1.Agent) {
+			a.Annotations = map[string]string{
+				"ark.mckinsey.com/schema": strings.Repeat("x", apimachineryvalidation.TotalAnnotationSizeLimitB+1),
+			}
+		}},
+		{"invalid annotation key", func(a *arkv1alpha1.Agent) {
+			a.Annotations = map[string]string{"bad key": "value"}
+		}},
+		{"invalid label value", func(a *arkv1alpha1.Agent) {
+			a.Labels = map[string]string{"team": "has spaces"}
+		}},
+		{"invalid label key", func(a *arkv1alpha1.Agent) {
+			a.Labels = map[string]string{"bad label key": "value"}
+		}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			gs, backend := newTestStorage()
+			ctx := contextWithNamespace(testNS())
+
+			updated := seedLegacyAgent(backend, tc.mutate).DeepCopy()
+			updated.Finalizers = nil
+
+			if _, _, err := gs.Update(ctx, testAgentName, staticUpdatedObjectInfo{obj: updated}, nil, nil, false, &metav1.UpdateOptions{}); err != nil {
+				t.Fatalf("finalizer removal on legacy object should succeed, got %v", err)
+			}
+		})
+	}
+}
+
+func TestGenericStorage_Update_AllowsChangingValueOfLegacyMetadata(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name   string
+		seed   func(*arkv1alpha1.Agent)
+		change func(*arkv1alpha1.Agent)
+	}{
+		{
+			"fix invalid label value",
+			func(a *arkv1alpha1.Agent) { a.Labels = map[string]string{"team": "has spaces"} },
+			func(a *arkv1alpha1.Agent) { a.Labels["team"] = "fixed" },
+		},
+		{
+			"change value under invalid label key",
+			func(a *arkv1alpha1.Agent) { a.Labels = map[string]string{"bad label key": "v1"} },
+			func(a *arkv1alpha1.Agent) { a.Labels["bad label key"] = "v2" },
+		},
+		{
+			"change value under invalid annotation key",
+			func(a *arkv1alpha1.Agent) { a.Annotations = map[string]string{"bad key": "v1"} },
+			func(a *arkv1alpha1.Agent) { a.Annotations["bad key"] = "v2" },
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			gs, backend := newTestStorage()
+			ctx := contextWithNamespace(testNS())
+
+			updated := seedLegacyAgent(backend, tc.seed).DeepCopy()
+			tc.change(updated)
+
+			if _, _, err := gs.Update(ctx, testAgentName, staticUpdatedObjectInfo{obj: updated}, nil, nil, false, &metav1.UpdateOptions{}); err != nil {
+				t.Fatalf("update should succeed, got %v", err)
+			}
+		})
+	}
+}
+
+func TestGenericStorage_Update_AllowsShrinkingOversizedAnnotations(t *testing.T) {
+	t.Parallel()
+	gs, backend := newTestStorage()
+	ctx := contextWithNamespace(testNS())
+
+	updated := seedLegacyAgent(backend, func(a *arkv1alpha1.Agent) {
+		a.Annotations = map[string]string{
+			"ark.mckinsey.com/schema": strings.Repeat("x", apimachineryvalidation.TotalAnnotationSizeLimitB+10),
+		}
+	}).DeepCopy()
+	updated.Annotations["ark.mckinsey.com/schema"] = strings.Repeat("x", apimachineryvalidation.TotalAnnotationSizeLimitB+5)
+
+	if _, _, err := gs.Update(ctx, testAgentName, staticUpdatedObjectInfo{obj: updated}, nil, nil, false, &metav1.UpdateOptions{}); err != nil {
+		t.Fatalf("shrinking oversized annotations should succeed, got %v", err)
+	}
+}
+
+func TestGenericStorage_Update_RejectsGrowingOversizedAnnotations(t *testing.T) {
+	t.Parallel()
+	gs, backend := newTestStorage()
+	ctx := contextWithNamespace(testNS())
+
+	updated := seedLegacyAgent(backend, func(a *arkv1alpha1.Agent) {
+		a.Annotations = map[string]string{
+			"ark.mckinsey.com/schema": strings.Repeat("x", apimachineryvalidation.TotalAnnotationSizeLimitB+1),
+		}
+	}).DeepCopy()
+	updated.Annotations["extra"] = "y"
+
+	_, _, err := gs.Update(ctx, testAgentName, staticUpdatedObjectInfo{obj: updated}, nil, nil, false, &metav1.UpdateOptions{})
+	if !apierrors.IsInvalid(err) {
+		t.Fatalf("expected apierrors.IsInvalid, got %T: %v", err, err)
+	}
+}
+
+func TestGenericStorage_Update_RejectsNewInvalidMetadataAlongsideLegacy(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name   string
+		mutate func(*arkv1alpha1.Agent)
+	}{
+		{"changed label value", func(a *arkv1alpha1.Agent) { a.Labels["team"] = "still has spaces" }},
+		{"new invalid label", func(a *arkv1alpha1.Agent) { a.Labels["other"] = "bad value!" }},
+		{"new invalid annotation key", func(a *arkv1alpha1.Agent) { a.Annotations = map[string]string{"bad key": "v"} }},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			gs, backend := newTestStorage()
+			ctx := contextWithNamespace(testNS())
+
+			updated := seedLegacyAgent(backend, func(a *arkv1alpha1.Agent) {
+				a.Labels = map[string]string{"team": "has spaces"}
+			}).DeepCopy()
+			tc.mutate(updated)
+
+			_, _, err := gs.Update(ctx, testAgentName, staticUpdatedObjectInfo{obj: updated}, nil, nil, false, &metav1.UpdateOptions{})
+			if !apierrors.IsInvalid(err) {
+				t.Fatalf("expected apierrors.IsInvalid, got %T: %v", err, err)
+			}
+		})
+	}
+}
+
 type staticUpdatedObjectInfo struct {
 	obj runtime.Object
 }

@@ -334,7 +334,7 @@ func (s *GenericStorage) Update(ctx context.Context, name string, objInfo rest.U
 
 	updatedAccessor := carryOverServerManagedFields(existing, updated)
 
-	if err := s.validateObjectMeta(updated, "update", start); err != nil {
+	if err := s.validateObjectMetaUpdate(updated, existing, start); err != nil {
 		return nil, false, err
 	}
 
