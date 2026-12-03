@@ -1,0 +1,8 @@
+apiVersion: ark.mckinsey.com/v1alpha1
+kind: Agent
+metadata:
+  name: raw-disabled-agent
+spec:
+  modelRef:
+    name: mock-gpt-4.1
+  prompt: You are a helpful assistant.

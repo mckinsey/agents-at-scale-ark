@@ -1,0 +1,9 @@
+apiVersion: ark.mckinsey.com/v1alpha1
+kind: Query
+metadata:
+  name: raw-disabled-query
+spec:
+  input: hello raw disabled
+  target:
+    type: agent
+    name: raw-disabled-agent

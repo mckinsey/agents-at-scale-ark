@@ -21,6 +21,7 @@ PREFETCH_ARGO_IMAGES="false"
 # Off by default so the standard legs exercise the shipped default. Only the
 # dedicated third-party-webhooks job turns this on.
 ENABLE_THIRD_PARTY_WEBHOOKS="false"
+STORE_QUERY_RAW="true"
 
 # Parse arguments
 while [[ $# -gt 0 ]]; do
@@ -49,14 +50,19 @@ while [[ $# -gt 0 ]]; do
       ENABLE_THIRD_PARTY_WEBHOOKS="true"
       shift
       ;;
+    --disable-store-query-raw)
+      STORE_QUERY_RAW="false"
+      shift
+      ;;
     -h|--help)
-      echo "Usage: $0 [--install-coverage] [--install-broker] [--storage-backend etcd|postgresql] [--prefetch-test-images] [--prefetch-argo-images] [--enable-third-party-webhooks]"
+      echo "Usage: $0 [--install-coverage] [--install-broker] [--storage-backend etcd|postgresql] [--prefetch-test-images] [--prefetch-argo-images] [--enable-third-party-webhooks] [--disable-store-query-raw]"
       echo "  --install-coverage      Install coverage collection components"
       echo "  --install-broker        Install ark-broker (only needed for tests that use it)"
       echo "  --storage-backend       Storage backend to use (default: etcd)"
       echo "  --prefetch-test-images  Pre-pull chainsaw test images (mock-llm, curl, mockserver, etc.)"
       echo "  --prefetch-argo-images  Pre-pull Argo Workflows images (only needed for jobs that install Argo)"
       echo "  --enable-third-party-webhooks  Set policy.thirdPartyWebhooks.enabled=true on the apiserver (postgresql only)"
+      echo "  --disable-store-query-raw  Set controllerManager.storeQueryRaw=false so the controller stops writing status.response.raw"
       exit 0
       ;;
     *)
@@ -240,6 +246,7 @@ HELM_ARGS=(
   --set controllerManager.container.image.pullPolicy=IfNotPresent
   --set rbac.enable=true
   --set rbac.impersonation.enabled=true
+  --set controllerManager.storeQueryRaw="${STORE_QUERY_RAW}"
 )
 
 if [ "${STORAGE_BACKEND}" = "postgresql" ]; then
