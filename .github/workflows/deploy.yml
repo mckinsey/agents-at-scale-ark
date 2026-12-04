@@ -111,9 +111,9 @@ jobs:
             image: argo-workflows-exporter
           - path: services/ark-broker/ark-broker
             image: ark-broker
-          - path: services/ark-broker/ark-broker
+          - path: services/ark-broker
             image: ark-broker-migrate
-            dockerfile: Dockerfile.migrate
+            dockerfile: migrate/Dockerfile
           - path: tools/ark-cli
             image: ark-cli
             prebuild: "make ark-cli-build"
