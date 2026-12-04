@@ -554,6 +554,57 @@ describe('FloatingChat', () => {
       );
     });
 
+    it('force-closes cleanly on phase:cancelled without marking a failure (#2862)', async () => {
+      const user = userEvent.setup();
+
+      vi.mocked(chatService.streamChatResponse).mockImplementation(
+        async function* (
+          _namespace,
+          _input,
+          _targetType,
+          _targetName,
+          options,
+        ) {
+          yield { choices: [{ delta: { content: 'partial' } }] };
+          await new Promise<void>((_resolve, reject) => {
+            if (options?.abortSignal?.aborted) return reject(makeAbortError());
+            options?.abortSignal?.addEventListener(
+              'abort',
+              () => reject(makeAbortError()),
+              { once: true },
+            );
+          });
+        },
+      );
+      vi.mocked(chatService.streamQueryStatus).mockImplementation(
+        async (
+          _namespace,
+          _queryName,
+          _onUpdate,
+          _pollInterval,
+          onTerminal,
+        ) => {
+          onTerminal?.('cancelled');
+          return () => {};
+        },
+      );
+
+      renderFloatingChat(defaultProps);
+      const input = screen.getByPlaceholderText(MESSAGE_PLACEHOLDER);
+      await user.type(input, 'Hi');
+      await user.click(screen.getByRole('button', { name: /send/i }));
+
+      await waitFor(
+        () => {
+          expect(input).not.toBeDisabled();
+        },
+        { timeout: 4000 },
+      );
+      // cancelled is not a failure: the partial answer stays, nothing is marked failed.
+      expect(screen.getByText('partial')).toBeInTheDocument();
+      expect(screen.queryByText('Query failed')).not.toBeInTheDocument();
+    });
+
     it('force-closes cleanly on phase:canceled without marking a failure (#2862)', async () => {
       const user = userEvent.setup();
 
@@ -600,7 +651,6 @@ describe('FloatingChat', () => {
         },
         { timeout: 4000 },
       );
-      // canceled is not a failure: the partial answer stays, nothing is marked failed.
       expect(screen.getByText('partial')).toBeInTheDocument();
       expect(screen.queryByText('Query failed')).not.toBeInTheDocument();
     });
