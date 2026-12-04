@@ -53,6 +53,11 @@ postgresql:
   # sits outside it, so budget (maxOpenConns + 1) x replicas against Postgres max_connections.
   maxOpenConns: 40
 
+watchCache:
+  # true: serve GET, LIST and WATCH from an in-memory cache per replica, fed by the WAL stream.
+  # The cache holds every object of every kind, so budget memory for the whole data set.
+  enabled: false
+
 resources:
   limits:
     cpu: 1000m
