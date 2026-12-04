@@ -331,6 +331,7 @@ status:
 | `done` | Execution finished successfully. |
 | `error` | Execution failed; details in `status.response.content`. |
 | `canceled` | `spec.cancel: true` was honoured. |
+| `cancelled` | Accepted and treated as terminal, but not written yet. A later release will report cancelled queries as `cancelled`; match both spellings to be ready for it. |
 
 ### Print columns
 
