@@ -226,3 +226,42 @@ func TestMatchDomainPatternDispatchesEmbeddedWildcard(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateToolURL(t *testing.T) {
+	allowed := []string{
+		"https://api.example.com/v1",
+		"http://api.example.com/v1",
+		"http://ssrf-canary.ark-system.svc.cluster.local:5678/",
+		"http://mock-weather-api/v1/forecast?latitude=1&longitude=2",
+	}
+	for _, u := range allowed {
+		if err := ValidateToolURL(u); err != nil {
+			t.Errorf("ValidateToolURL(%q) = %v, want nil", u, err)
+		}
+	}
+
+	rejected := []struct {
+		url  string
+		rule Rule
+	}{
+		{"file:///etc/passwd", RuleScheme},
+		{"api.example.com/v1", RuleScheme},
+		{"https:///v1", RuleHostname},
+		{"http://127.0.0.1/", RuleLoopback},
+		{"http://[::1]/", RuleLoopback},
+		{"http://169.254.169.254/latest/meta-data/", RuleLinkLocal},
+		{"http://10.0.0.1/", RulePrivateIP},
+		{"http://192.168.1.1/", RulePrivateIP},
+		{"https://api.example.com@10.0.0.1/v1", RulePrivateIP},
+	}
+	for _, tt := range rejected {
+		err := ValidateToolURL(tt.url)
+		if err == nil {
+			t.Errorf("ValidateToolURL(%q) = nil, want error", tt.url)
+			continue
+		}
+		if rule, ok := RuleOf(err); !ok || rule != tt.rule {
+			t.Errorf("ValidateToolURL(%q) rule = %q, want %q", tt.url, rule, tt.rule)
+		}
+	}
+}

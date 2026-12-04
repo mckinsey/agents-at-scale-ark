@@ -279,7 +279,7 @@ wheels = [
 
 [[package]]
 name = "ark-api"
-version = "0.2.0rc3"
+version = "0.2.0"
 source = { editable = "." }
 dependencies = [
     { name = "a2a-sdk", extra = ["http-server"] },
@@ -317,7 +317,7 @@ dependencies = [
 requires-dist = [
     { name = "a2a-sdk", extras = ["http-server"], specifier = ">=1.0.0,<2.0.0" },
     { name = "aiofiles", specifier = ">=24.1.0" },
-    { name = "ark-sdk", path = "out/ark_sdk-0.2.0rc3-py3-none-any.whl" },
+    { name = "ark-sdk", path = "out/ark_sdk-0.2.0-py3-none-any.whl" },
     { name = "bcrypt", specifier = ">=5.0.0" },
     { name = "coverage", specifier = ">=7.10.4" },
     { name = "defusedxml", specifier = ">=0.7.1" },
@@ -348,8 +348,8 @@ requires-dist = [
 
 [[package]]
 name = "ark-sdk"
-version = "0.2.0rc3"
-source = { path = "out/ark_sdk-0.2.0rc3-py3-none-any.whl" }
+version = "0.2.0"
+source = { path = "out/ark_sdk-0.2.0-py3-none-any.whl" }
 dependencies = [
     { name = "a2a-sdk", extra = ["http-server"] },
     { name = "build" },
@@ -367,7 +367,7 @@ dependencies = [
     { name = "uvicorn", extra = ["standard"] },
 ]
 wheels = [
-    { filename = "ark_sdk-0.2.0rc3-py3-none-any.whl", hash = "sha256:dca6fe84cd31db3d203b7a27af613c0fe3d3f8486de40d3b380a4dc754682270" },
+    { filename = "ark_sdk-0.2.0-py3-none-any.whl", hash = "sha256:13ec4bf46300f1c3c937f6f340d0de42140fa2acb43b832c6fc0a2293733ddd2" },
 ]
 
 [package.metadata]

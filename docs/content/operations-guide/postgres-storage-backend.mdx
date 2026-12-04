@@ -36,22 +36,24 @@ The controller observes resources through the same K8s API path; it doesn't talk
 
 ## PostgreSQL requirements
 
-The apiserver creates a logical replication slot to drive its watch stream, so the database **must** allow logical replication:
+Each apiserver replica opens its own logical replication slot to drive its watch stream, so the database **must** allow logical replication and have a free slot and WAL sender per replica, plus two spare. One covers a rolling update, where old and new replicas hold slots at the same time. The other covers a pod that died without closing its connection, whose slot stays active until Postgres notices (`wal_sender_timeout`, 60 s by default). If no slot is free, the replica keeps serving but its watches fall back to the ~120 second relist:
 
 ```
 wal_level             = logical
-max_replication_slots >= 1
-max_wal_senders       >= 1
+max_replication_slots >= replicas + 2
+max_wal_senders       >= replicas + 2
 ```
 
 ### Minimum version
 
 The hard minimum is **PostgreSQL 15** — the apiserver checks `server_version_num` at startup and refuses to run against anything older. The floor tracks community support: 13 is already end-of-life, 14 follows in November 2026, and 15 is supported until November 2027. The storage integration suite runs against PostgreSQL 15 in CI to keep the floor honest; bump it together with the startup check when raising the minimum.
 
-A user/role with permission to:
+Two database roles, applying least privilege (see [Schema migrations](#schema-migrations)):
 
-- `CREATE TABLE`, `CREATE INDEX`, `CREATE PUBLICATION` on the target database
-- the **`REPLICATION`** attribute (`ALTER ROLE ark REPLICATION`). Postgres permits replication slots only to roles that hold this attribute, and no predefined role grants it. Managed services often withhold `ALTER ROLE` and expose an equivalent grant instead (for example `rds_replication` on AWS RDS) — check your provider's documentation.
+- A **migration role** used only by the schema-migration step (a pre-install/pre-upgrade hook Job). It owns the schema objects and needs `CREATE TABLE`, `CREATE INDEX`, `CREATE PUBLICATION`, and `ALTER`/`DROP` on the target database.
+- A **runtime role** used by the apiserver pods. It needs only row-level `SELECT, INSERT, UPDATE, DELETE` on the schema objects plus the **`REPLICATION`** attribute (`ALTER ROLE ark REPLICATION`). Postgres permits replication slots only to roles that hold this attribute, and no predefined role grants it. Managed services often withhold `ALTER ROLE` and expose an equivalent grant instead (for example `rds_replication` on AWS RDS) — check your provider's documentation. The runtime role holds **no DDL or ownership privilege**.
+
+Set the migration role with `postgresql.migration.user` / `postgresql.migration.passwordSecretName` and the runtime role with `postgresql.user` / `postgresql.passwordSecretName`. If the migration values are left empty the migration step reuses the runtime credentials, which then must carry DDL privileges — convenient for a quick start, but not least-privilege.
 
 For managed services:
 
@@ -66,44 +68,76 @@ The connection settings the chart accepts are listed in [`ark/dist/chart-apiserv
 
 ### Connection pooling and PgBouncer
 
-In addition to its regular query pool, the apiserver holds two session-scoped connections: a logical replication connection for the WAL stream (leader only) and a `LISTEN ark_resource_change` connection for cross-replica watch notifications (every replica). Route only the **query** traffic through an external pooler, and keep both of these direct:
+In addition to its regular query pool, every replica holds one session-scoped connection: a logical replication connection for the WAL stream. Route only the **query** traffic through an external pooler, and keep the replication connection direct:
 
 - **PgBouncer in transaction or statement pooling mode is incompatible with logical replication.** The replication connection must reach Postgres directly (or through a session-pooling/`session` mode pooler — for PgBouncer this requires version 1.21.0 or newer, which added replication-connection passthrough; older versions reject the replication protocol even in session mode). Point `ARK_POSTGRES_HOST` at a direct endpoint, or run a separate session-mode pooler for the apiserver.
-- **`LISTEN` is session state and fails silently behind a transaction-mode pooler.** The `LISTEN` command succeeds, but the server backend it registered on is handed to the next client at the end of the transaction, so notifications are never delivered: `ark_apiserver_notify_listener_connected` reads `1` while watches on that replica silently fall back to the ~120s relist.
-- Managed poolers (RDS Proxy, Cloud SQL connectors) have the same constraints — replication slots and `LISTEN` both require a session-scoped connection.
+- Managed poolers (RDS Proxy, Cloud SQL connectors) have the same constraints — replication slots require a session-scoped connection.
 
-The apiserver already pools its own query connections. The pool holds up to 40 connections per replica by default; set `postgresql.maxOpenConns` in the chart (`ARK_POSTGRES_MAX_OPEN_CONNS` in the container) to change it. The replication and `LISTEN` connections are held outside that pool, so budget `maxOpenConns + 2` per replica against `max_connections`. This is an upper bound: the leader holds the pool, a `LISTEN` and the replication connection, and every other replica holds the pool and a `LISTEN`, so the real ceiling is `maxOpenConns × replicas + replicas + 1`.
+The apiserver already pools its own query connections. The pool holds up to 40 connections per replica by default; set `postgresql.maxOpenConns` in the chart (`ARK_POSTGRES_MAX_OPEN_CONNS` in the container) to change it. The replication connection is held outside that pool, so budget `maxOpenConns + 1` per replica against `max_connections`, which gives a ceiling of `(maxOpenConns + 1) × replicas`.
 
-Pick a size between about 20 and 40. Below 20, creates slow down and update tail latency grows (at 5, creates dropped to half and update p99 reached 2.2 s). Above 40, writes do not get faster: commits queue on the Postgres NOTIFY lock, so a larger pool only adds waiting connections. Lower the pool only to fit `max_connections`. The chart accepts integers from 1 to 262143 and rejects anything else at render time.
+Pick a size between about 20 and 40. Below 20, creates slow down and update tail latency grows (at 5, creates dropped to half and update p99 reached 2.2 s). Above 40, writes do not get faster: a larger pool only adds waiting connections. Lower the pool only to fit `max_connections`. The chart accepts integers from 1 to 262143 and rejects anything else at render time.
 
-An external transaction-pooling layer in front of the query path is optional and must not carry either of the two session connections.
+An external transaction-pooling layer in front of the query path is optional and must not carry the replication connection.
 
-## Schema and replication slot
+## Schema migrations
 
-On first start, `ark-apiserver` creates:
+The schema is managed by **versioned migrations** ([golang-migrate](https://github.com/golang-migrate/migrate)), not by DDL run at apiserver startup. A dedicated migration step applies them and records the applied version in a `schema_migrations` table; the runtime never executes DDL.
 
-- A single table, `resources`, with one row per Ark resource (Agent, Model, Query, Team, …). Columns include `kind`, `namespace`, `name`, `uid`, `resource_version`, JSONB columns for `spec`, `status`, `labels`, `annotations`, `finalizers`, `owner_references`, plus timestamps and a soft-delete flag (`deleted_at`).
+- **When they run.** The chart ships a `pre-install`/`pre-upgrade` hook Job (`ark-apiserver-postgres-migrate`) that runs the `ark-controller-migrate` image with the privileged migration role before any apiserver pod starts. A failed migration fails the Helm release, so pods never start against an unmigrated schema.
+- **Why a hook Job, not an init container.** An init container would re-run on every apiserver pod start — restart, scale-up, node drain — and so would need the privileged migration role to stay valid at all times, even when there is nothing to migrate. The hook Job needs that role only during an `install`/`upgrade`, so a DBA can keep it disabled the rest of the time. The trade-off is that Helm hooks do not run under `helm template | kubectl apply`; if you deploy that way, apply the migrations yourself (see [Running migrations manually](#running-migrations-manually)) before rolling the apiserver.
+- **Adoption of existing databases.** The baseline migration is idempotent (`CREATE … IF NOT EXISTS`), so a database provisioned by an older build (schema present, no `schema_migrations` table) is adopted in place with no data loss and recorded at the baseline version; later migrations apply on top.
+- **Version-skew / rolling upgrades.** On startup each apiserver pod asserts the recorded schema version is at or ahead of the version its build requires, and fails fast otherwise (an unmigrated, dirty, or behind database is rejected rather than silently created). The required version is derived from the migration files the build ships, so it cannot drift from the SQL that the migration step applies. Migrations are additive (expand/contract), so a database ahead of a pod's build is tolerated: during a rollout a previous-release pod keeps serving against a database the migration step has already advanced.
+- **Rollback.** Prefer forward-fix. If you must revert, run the migration step's `down`/`goto` command (see below), then redeploy the prior apiserver image. Destructive down steps are only defined where safe.
+
+### Running migrations manually
+
+Under Helm the hook Job runs migrations automatically on every `install`/`upgrade`, so you normally do not run anything by hand. Run them manually when you apply migrations as a separate step (for example against a managed Postgres where DDL is gated), to re-run after a transient failure, or to roll back.
+
+The `ark-controller-migrate` image is the migration tool: it is the standard `migrate/migrate` CLI with the Ark migrations baked in at `/migrations`. Pass a `-database` URL for the **privileged migration role**, not the runtime role. Use the same `<tag>` as the apiserver, and set `sslmode` (plus any `sslrootcert`/`sslcert`/`sslkey` paths) in the URL to match your deployment:
+
+```bash
+# Apply all pending migrations.
+kubectl -n ark-system run ark-migrate --rm -i --restart=Never \
+  --image=ghcr.io/mckinsey/agents-at-scale-ark/ark-controller-migrate:<tag> \
+  -- -path /migrations \
+  -database "postgres://<migration-role>:<password>@<host>:5432/ark?sslmode=require" up
+
+# Roll back to a specific version (e.g. 1) by replacing the final argument:
+#   ... up      ->  goto 1
+```
+
+The chart's hook Job (`ark-apiserver-postgres-migrate`) uses this same image with the migration-role credentials already wired. You can clone it with `kubectl create job --from=job/ark-apiserver-postgres-migrate` only while the Job object is still present. It is removed once it succeeds (`hook-delete-policy: hook-succeeded`), and a failed Job is kept only for `ttlSecondsAfterFinished: 600` — ten minutes — so clone it promptly, or just run the standalone `kubectl run` command above, which does not depend on the Job still existing.
+
+The migration records its applied version in `schema_migrations`; check the current version with:
+
+```sql
+SELECT version, dirty FROM schema_migrations;
+```
+
+The migration step creates:
+
+- A single table, `resources`, with one row per Ark resource (Agent, Model, Query, Team, …). Columns include `kind`, `namespace`, `name`, `uid`, `resource_version`, `api_version` (the per-row storage-version marker), JSONB columns for `spec`, `status`, `labels`, `annotations`, `finalizers`, `owner_references`, plus timestamps and a soft-delete flag (`deleted_at`).
 - Indexes on `(kind, namespace)`, `(kind, namespace, name)`, a GIN index on `labels`, and a unique partial index on active (non-deleted) rows.
 - Indexes on `(kind, resource_version)` and `(resource_version)`, which serve the watch path: watches read changes as a resource-version range within a kind, and the bookmark refresh reads the highest resource version in the table.
-- A publication and a logical replication slot, both named `ark_cdc`. The slot is what powers `kubectl get -w` and controller informers.
+- A publication named `ark_cdc`. Each replica's replication slot reads from it, and the slots power `kubectl get -w` and controller informers.
 
-The slot is **persistent**: it survives apiserver restarts. It is dropped automatically on `helm uninstall` — see [Uninstall and cleanup](#uninstall-and-cleanup) below.
+Each replica creates a **temporary** slot named `ark_cdc_<pod>_<random>`. Postgres drops it when the connection closes, so a stopped replica never leaves a slot behind. A replica that reconnects relists every kind, so no change is missed across the gap. Creating the slot waits for every open transaction that holds a transaction ID on the whole instance, including transactions in other databases. A long write transaction, or an idle-in-transaction session from another application, delays the slot, and until it exists that replica's watches fall back to the relist. The replica logs `Replication slot creation is slow` when the wait passes 5 seconds. A timeout and retry does not help, because the retry queues behind the same transaction. Earlier versions used a persistent slot named `ark_cdc`; the apiserver drops it on startup once no replica holds it. See [Uninstall and cleanup](#uninstall-and-cleanup) below.
 
 ### WAL retention
 
-`ark_cdc` publishes only the `resources` table, but WAL is cluster-wide: while the slot holds a position, Postgres keeps every segment from that point, including changes for unrelated tables and databases on the same instance. The consumer therefore acknowledges the server's reported WAL position on each keepalive, not just its own last write, so an idle Ark install does not pin WAL on a busy instance.
+The `ark_cdc` publication covers only the `resources` table, but WAL is cluster-wide: while a slot holds a position, Postgres keeps every segment from that point, including changes for unrelated tables and databases on the same instance. The consumer therefore acknowledges the server's reported WAL position on each keepalive, not just its own last write, so an idle Ark install does not pin WAL on a busy instance.
 
-Check that the slot is keeping up:
+Check that the slots are keeping up:
 
 ```sql
 SELECT slot_name, active,
        pg_size_pretty(pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn)) AS retained
-FROM pg_replication_slots WHERE slot_name = 'ark_cdc';
+FROM pg_replication_slots WHERE slot_name LIKE 'ark\_cdc%';
 ```
 
-`retained` should stay small. Sustained growth means no replica is consuming the slot — check that a pod holds the `ark-apiserver-leader` lease and that `active` is true. Setting `max_slot_wal_keep_size` caps the damage: Postgres invalidates the slot instead of filling the disk, and the apiserver recreates it on the next restart.
+`retained` should stay small, and there should be one active slot per replica. A leftover `ark_cdc` row that is not active is the legacy slot and pins WAL until it is dropped; the apiserver does this itself, checking every minute, once no older replica holds it. During a rolling update the previous leader keeps it active until its pod is gone. Or run `SELECT pg_drop_replication_slot('ark_cdc');`. Setting `max_slot_wal_keep_size` caps the damage: Postgres invalidates the slot instead of filling the disk, and the replica opens a new slot on its next reconnect.
 
-Upgrading an existing deployment creates any index the schema is missing on the next apiserver start. Each build holds a write lock on `resources` until it completes — under half a second for a table of 100k rows, proportionally longer for a larger one.
+Upgrading an existing deployment applies any missing migrations through the pre-upgrade migration Job before the new apiserver pods roll. A migration that adds an index holds a write lock on `resources` until it completes — under half a second for a table of 100k rows, proportionally longer for a larger one.
 
 ## Installing PostgreSQL mode
 
@@ -478,7 +512,7 @@ helm upgrade --install ark-controller \
 
 Removing the APIServices releases the group-version path. If the CRDs were kept, the original etcd resources are reachable again as they were before the switch; if they were deleted, the etcd-mode controller chart reinstalls the CRDs empty. Either way, import `ark-export-postgres/` to bring across everything created while PostgreSQL was serving. Use `--upsert` when the CRDs were kept, since the pre-switch resources are already there. Re-create any ArkConfig by hand: the aggregated apiserver never served it, so it is not in the export.
 
-`helm uninstall ark-apiserver` drops the `ark_cdc` replication slot but leaves the `resources` table, so the PostgreSQL copy survives a rollback and the migration can be retried in either direction. See [Uninstall and cleanup](#uninstall-and-cleanup).
+`helm uninstall ark-apiserver` drops the `ark_cdc` publication and any legacy slot but leaves the `resources` table, so the PostgreSQL copy survives a rollback and the migration can be retried in either direction. See [Uninstall and cleanup](#uninstall-and-cleanup).
 
 ## Security model
 
@@ -496,9 +530,9 @@ The chart defaults to two replicas, a PodDisruptionBudget (`minAvailable: 1`) an
 How multiple replicas behave:
 
 - **API serving is active-active.** Every replica serves reads and writes directly against Postgres. Requests reach more than one replica only if kube-apiserver spreads them; see [Scalability](/reference/scalability#replicas). Killing any one pod leaves the APIService available.
-- **The WAL stream is single-consumer by design.** Only the replica holding the `ark-apiserver-leader` lease runs the WAL consumer (the logical replication slot admits one connection; the slot's `active` flag is a backstop even without the lease). Non-leader replicas do not touch the slot.
-- **Cross-replica watch delivery is `pg_notify`-driven.** Every write emits a `pg_notify` on the `ark_resource_change` channel after commit, and every replica holds a `LISTEN` connection that wakes its watchers immediately — typically well under a second, regardless of which replica took the write. The notification carries only the resource kind; watchers are refreshed from the `resources` table, so a dropped notification delays delivery instead of losing it. The periodic relist (~120 seconds) remains as the backstop.
-- **Failover:** if the leader dies, a surviving replica acquires the lease (roughly the 15s lease duration) and starts the WAL consumer; the slot position is persistent, so no events are lost across the handover.
+- **Every replica streams WAL through its own slot.** There is no leader election. Each replica opens a temporary replication slot, so a watch served by any replica sees writes taken by any other, typically well under a second. Writes do not call `pg_notify`, so commits do not queue on the Postgres NOTIFY lock. The stream carries only the resource kind and namespace; watchers are refreshed from the `resources` table, so a dropped message delays delivery instead of losing it. The periodic relist (~120 seconds) remains as the backstop.
+- **Failover:** a replica that loses its stream or its pod needs no handover. The other replicas keep streaming, and the replacement relists every kind when it connects.
+- **Rolling update:** replicas from the previous version still read `pg_notify`, which new replicas no longer send. Until the rollout finishes, watches on the previous replicas fall back to the ~120 second relist.
 
 ### Read consistency and resourceVersion
 
@@ -521,7 +555,7 @@ Treat the `resources` table like any other application table:
 
 ## Uninstall and cleanup
 
-`helm uninstall` runs a `post-delete` hook Job that drops the `ark_cdc` replication slot and publication. Without this cleanup, an orphaned slot would pin WAL retention and can fill the disk. The Job connects with the same credentials as the apiserver, so the password secret must still exist when you uninstall.
+`helm uninstall` runs a `post-delete` hook Job that drops the `ark_cdc` publication and any legacy `ark_cdc` slot. Per-replica slots are temporary and disappear with their pods. A leftover legacy slot would pin WAL retention and can fill the disk. The Job connects with the same credentials as the apiserver, so the password secret must still exist when you uninstall.
 
 Confirm in the database that the slot is gone rather than trusting the Job's log line — both queries should return no rows:
 

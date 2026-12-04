@@ -80,9 +80,14 @@ class TestAuthorizationBlock(unittest.TestCase):
 
     def test_no_token_material_serialized(self):
         mcp = _mcp_dict(state="Authorized", expires_at="2030-01-01T00:00:00Z")
+        mcp["spec"]["headers"] = [
+            {"name": "Authorization", "value": {"valueFrom": {"secretKeyRef": {"name": "gh-token", "key": "token"}}}},
+            {"name": "X-Tenant", "value": {"value": "acme-plain-value"}},
+        ]
         dumped = mcp_server_to_response(mcp).model_dump()
+        self.assertEqual(dumped["header_names"], ["Authorization", "X-Tenant"])
         serialized = str(dumped)
-        for forbidden in ("access_token", "refresh_token", "client_secret"):
+        for forbidden in ("access_token", "refresh_token", "client_secret", "gh-token", "acme-plain-value"):
             self.assertNotIn(forbidden, serialized)
 
 
@@ -313,6 +318,71 @@ class TestNameLabel(unittest.TestCase):
 
         self.assertEqual(written, {"team": "a"})
         self.assertEqual(returned, written)
+
+
+RICH_SPEC = {
+    "transport": "http",
+    "description": "oauth stub",
+    "address": {"value": "http://mt-tokmcp.default.svc.cluster.local/mcp"},
+    "pollInterval": "10s",
+    "timeout": "45s",
+    "toolCallTimeout": "5m",
+    "authorization": {"tokenSecretRef": {"name": "mt-oauth-tok"}},
+}
+
+
+class TestSpecPreservation(unittest.TestCase):
+    """A dashboard edit preserves spec fields the form does not carry."""
+
+    def setUp(self):
+        from ark_api.main import app
+        self.client = TestClient(app)
+        patcher = patch("ark_api.api.v1.mcp_servers.with_ark_client")
+        with_ark_client = patcher.start()
+        self.addCleanup(patcher.stop)
+        self.ark = AsyncMock()
+        with_ark_client.return_value.__aenter__.return_value = self.ark
+        self.ark.mcpservers.a_update = AsyncMock(side_effect=lambda resource: resource)
+
+    def _put(self, body):
+        self.ark.mcpservers.a_get = AsyncMock(return_value=MCPServerV1alpha1(
+            metadata={"name": "mt-oauth", "namespace": "default"},
+            spec=RICH_SPEC,
+        ))
+        response = self.client.put(
+            "/v1/mcp-servers/mt-oauth?namespace=default", json=body
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        return self.ark.mcpservers.a_update.await_args.args[0].to_dict()["spec"]
+
+    def test_no_change_save_preserves_hidden_fields(self):
+        """The spec the dashboard sends drops nothing the form cannot edit."""
+        written = self._put({"spec": {
+            "transport": "http",
+            "description": "oauth stub",
+            "address": {"value": "http://mt-tokmcp.default.svc.cluster.local/mcp"},
+            "headers": [],
+        }})
+
+        self.assertEqual(
+            written["authorization"]["tokenSecretRef"]["name"], "mt-oauth-tok"
+        )
+        self.assertEqual(written["pollInterval"], "10s")
+        self.assertEqual(written["timeout"], "45s")
+        self.assertEqual(written["toolCallTimeout"], "5m")
+
+    def test_header_edit_changes_only_headers(self):
+        """Editing one field leaves the hidden fields intact."""
+        written = self._put({"spec": {
+            "transport": "http",
+            "description": "oauth stub",
+            "address": {"value": "http://mt-tokmcp.default.svc.cluster.local/mcp"},
+            "headers": [{"name": "X-Extra", "value": {"value": "abc"}}],
+        }})
+
+        self.assertEqual(written["headers"][0]["name"], "X-Extra")
+        self.assertEqual(written["pollInterval"], "10s")
+        self.assertIn("authorization", written)
 
 
 if __name__ == "__main__":

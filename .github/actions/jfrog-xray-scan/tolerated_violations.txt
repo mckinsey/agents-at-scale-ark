@@ -99,3 +99,17 @@ XRAY-1179009 - GHSA-xwxv-2q49-qr35 (lestrrat-go/jwx/v2 <= 2.1.7, claim injection
 - NOT REACHABLE in Ark: the vulnerable package is github.com/lestrrat-go/jwx/v2/jwt. trpc-a2a-go imports only github.com/lestrrat-go/jwx/v2/jwk (jwk.ParseKey in auth/push_notification.go) and never imports the jwt subpackage; its own JWT verification uses golang-jwt/jwt. Ark's only JWT code (internal/mcp/clientcreds.go) also uses golang-jwt/jwt/v5, not jwx.
 - Verified with govulncheck ./... on the ark module: jwx is reported as a vulnerability "in modules you require, but your code doesn't appear to call" — no reachable call trace.
 - Remove this entry once trpc-a2a-go migrates to jwx v3/v4 and ark/go.mod no longer requires github.com/lestrrat-go/jwx/v2.
+
+XRAY-1180369 - CVE-2025-70034 (ssh2@1.17.0)
+- Inefficient regular expression complexity (CWE-1333) in ssh2 v1.17.0, a possible ReDoS. The supplier disputes it: none of the reported regular expressions can cause catastrophic backtracking.
+- No fix available: 1.17.0 is the latest published release and the advisory lists no patched version.
+- Not shipped by Ark: ssh2 is pulled only by testcontainers (dockerode -> docker-modem, ssh-remote-port-forward) in ark-broker, a devDependency used by integration tests. `npm ls ssh2 --omit=dev` returns empty and the Dockerfile runtime stage runs `npm ci --only=production`, so ssh2 never reaches the deployed container.
+- Not reachable in Ark: no Ark code imports ssh2, and the test containers do not open SSH connections.
+- Remove this entry once ssh2 publishes a release patching the flagged expressions.
+
+XRAY-1187223 - CVE-2026-142183 (fflate unzip/unzipSync ZIP64 DoS)
+- DoS in fflate's unzip/unzipSync: a ~100-byte crafted ZIP64 archive with a manipulated end-of-central-directory entry count drives an unchecked 32-bit loop counter to iterate over empty entries for minutes, blocking the event loop (CWE-606). Affects fflate through 0.8.3.
+- No fix available: 0.8.3 is the latest published release and is itself affected; upstream issue 101arrowz/fflate#320 is open with no patched version.
+- ark-dashboard: fflate is dev-only, pulled in transitively via @vitest/ui / @vitest/coverage-v8 / vitest (devDependencies, used by `npm run test` and `npm run test:ui`). The Dockerfile runner stage copies only .next/standalone and .next/static, so test tooling never ships in the deployed container.
+- Distinct from XRAY-1156947 (CVE-2026-122146): same package and dev-only reachability, different CVE and Xray violation ID.
+- Remove this entry once fflate publishes a patched release.

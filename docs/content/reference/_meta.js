@@ -19,6 +19,10 @@ export default {
   'secure-software-architecture': 'Secure Software Architecture',
   scalability: 'Scalability',
   'vulnerability-management': 'Vulnerability Management',
+  'workflow-log-archive': {
+    title: 'Workflow log archive',
+    href: '/operations-guide/workflow-log-archive'
+  },
   'penetration-testing': {
     title: 'Penetration testing',
     href: '/operations-guide/penetration-testing-reports'
