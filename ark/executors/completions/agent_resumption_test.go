@@ -147,6 +147,46 @@ func TestPriorInTurnMessages(t *testing.T) {
 	})
 }
 
+func TestEnsureSystemPrompt(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("leaves messages untouched when a system message is first", func(t *testing.T) {
+		agent := &Agent{Name: "probe", Namespace: "default", Prompt: "fresh"}
+		messages := []Message{NewSystemMessage("stored"), NewUserMessage("hi")}
+
+		result, err := agent.ensureSystemPrompt(ctx, messages)
+
+		require.NoError(t, err)
+		require.Len(t, result, 2)
+		assert.Equal(t, "stored", result[0].OfSystem.Content.OfString.Value)
+	})
+
+	t.Run("prepends the resolved prompt when no system message is present", func(t *testing.T) {
+		agent := &Agent{Name: "probe", Namespace: "default", Prompt: "resolved prompt"}
+		messages := []Message{NewUserMessage("hi")}
+
+		result, err := agent.ensureSystemPrompt(ctx, messages)
+
+		require.NoError(t, err)
+		require.Len(t, result, 2)
+		require.NotNil(t, result[0].OfSystem)
+		assert.Equal(t, "resolved prompt", result[0].OfSystem.Content.OfString.Value)
+	})
+
+	t.Run("propagates prompt resolution errors", func(t *testing.T) {
+		agent := &Agent{
+			Name:       "probe",
+			Namespace:  "default",
+			Parameters: []arkv1alpha1.Parameter{{Name: "missing"}},
+		}
+
+		_, err := agent.ensureSystemPrompt(ctx, []Message{NewUserMessage("hi")})
+
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "prompt resolution failed")
+	})
+}
+
 func TestExecuteToolCallsPreservesInTurnHistory(t *testing.T) {
 	agent := newTestAgent("probe", &mockChatProvider{})
 	agent.approvalRequiredTools = map[string]*arkv1alpha1.ToolApprovalConfig{
