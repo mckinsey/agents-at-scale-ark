@@ -1305,6 +1305,75 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/namespaces/{namespace}/marketplace-installs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Marketplace Installs */
+        get: operations["list_marketplace_installs_v1_namespaces__namespace__marketplace_installs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/namespaces/{namespace}/marketplace-installs/capability": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Marketplace Install Capability */
+        get: operations["get_marketplace_install_capability_v1_namespaces__namespace__marketplace_installs_capability_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/namespaces/{namespace}/marketplace-installs/{item}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Marketplace Install */
+        get: operations["get_marketplace_install_v1_namespaces__namespace__marketplace_installs__item__get"];
+        put?: never;
+        /** Start Marketplace Install */
+        post: operations["start_marketplace_install_v1_namespaces__namespace__marketplace_installs__item__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/namespaces/{namespace}/marketplace-installs/{item}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview Marketplace Install */
+        post: operations["preview_marketplace_install_v1_namespaces__namespace__marketplace_installs__item__preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/namespaces/{namespace}/marketplace-items": {
         parameters: {
             query?: never;
@@ -4212,6 +4281,148 @@ export interface components {
         };
         "MCPServerValueSource-Output": {
             [key: string]: unknown;
+        };
+        /** MarketplaceInstallCapability */
+        MarketplaceInstallCapability: {
+            /** Enabled */
+            enabled: boolean;
+            /** Reason */
+            reason?: ("read-only" | "api-key-not-supported" | "impersonation-disabled" | "namespace-not-enabled" | "policy-missing" | "not-permitted") | null;
+        };
+        /** MarketplaceInstallError */
+        MarketplaceInstallError: {
+            detail: components["schemas"]["MarketplaceInstallErrorDetail"];
+        };
+        /** MarketplaceInstallErrorDetail */
+        MarketplaceInstallErrorDetail: {
+            /** Code */
+            code: string;
+            /** Message */
+            message: string;
+            record?: components["schemas"]["MarketplaceInstallRecord"] | null;
+        };
+        /** MarketplaceInstallEvent */
+        MarketplaceInstallEvent: {
+            /**
+             * Count
+             * @default 1
+             */
+            count: number;
+            /** Lastseen */
+            lastSeen?: string | null;
+            /** Message */
+            message: string;
+            /** Objectkind */
+            objectKind: string;
+            /** Objectname */
+            objectName: string;
+            /** Reason */
+            reason: string;
+            /** Type */
+            type: string;
+        };
+        /** MarketplaceInstallList */
+        MarketplaceInstallList: {
+            /** Items */
+            items: components["schemas"]["MarketplaceInstallRecord"][];
+        };
+        /** MarketplaceInstallPreview */
+        MarketplaceInstallPreview: {
+            /** Blocked */
+            blocked: boolean;
+            /** Chartname */
+            chartName: string;
+            /** Chartref */
+            chartRef: string;
+            /** Chartversion */
+            chartVersion: string;
+            /** Digest */
+            digest: string;
+            /**
+             * Expiresat
+             * Format: date-time
+             */
+            expiresAt: string;
+            /** Itemname */
+            itemName: string;
+            /** Namespace */
+            namespace: string;
+            /** Releasename */
+            releaseName: string;
+            /** Resources */
+            resources: components["schemas"]["MarketplaceInstallResource"][];
+            /** Source */
+            source: string;
+        };
+        /** MarketplaceInstallPreviewRequest */
+        MarketplaceInstallPreviewRequest: {
+            /** Source */
+            source: string;
+        };
+        /** MarketplaceInstallRecord */
+        MarketplaceInstallRecord: {
+            /** Chartversion */
+            chartVersion?: string | null;
+            /** Digest */
+            digest?: string | null;
+            /**
+             * Events
+             * @default []
+             */
+            events: components["schemas"]["MarketplaceInstallEvent"][];
+            /** Failedstage */
+            failedStage?: ("resolve" | "apply" | "ready") | null;
+            /** Installedby */
+            installedBy?: string | null;
+            /** Itemname */
+            itemName?: string | null;
+            /** Log */
+            log?: string | null;
+            /** Release */
+            release: string;
+            /** Source */
+            source?: string | null;
+            /** Stage */
+            stage?: ("resolve" | "apply" | "ready") | null;
+            /** Startedat */
+            startedAt?: string | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "installable" | "installing" | "installed" | "failed" | "timed-out" | "platform-managed";
+        };
+        /** MarketplaceInstallRequest */
+        MarketplaceInstallRequest: {
+            /** Digest */
+            digest: string;
+            /** Source */
+            source: string;
+        };
+        /** MarketplaceInstallResource */
+        MarketplaceInstallResource: {
+            /** Apiversion */
+            apiVersion: string;
+            /**
+             * Hook
+             * @default false
+             */
+            hook: boolean;
+            /** Kind */
+            kind: string;
+            /** Message */
+            message?: string | null;
+            /** Name */
+            name: string;
+            /** Namespace */
+            namespace?: string | null;
+            /** Ownedbyrelease */
+            ownedByRelease?: string | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "free" | "conflict-release" | "conflict-unmanaged" | "cluster-scoped" | "namespace-mismatch" | "crd" | "skip-webhook-label" | "rbac-escalation" | "reserved-secret" | "personal-secret-ref" | "psa-violation" | "unverifiable";
         };
         /**
          * MarketplaceItemError
@@ -7920,6 +8131,210 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["NamespaceResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_marketplace_installs_v1_namespaces__namespace__marketplace_installs_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                namespace: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MarketplaceInstallList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_marketplace_install_capability_v1_namespaces__namespace__marketplace_installs_capability_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                namespace: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MarketplaceInstallCapability"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_marketplace_install_v1_namespaces__namespace__marketplace_installs__item__get: {
+        parameters: {
+            query: {
+                source: string;
+            };
+            header?: never;
+            path: {
+                namespace: string;
+                item: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MarketplaceInstallRecord"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_marketplace_install_v1_namespaces__namespace__marketplace_installs__item__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                namespace: string;
+                item: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MarketplaceInstallRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MarketplaceInstallRecord"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MarketplaceInstallError"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MarketplaceInstallError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MarketplaceInstallError"];
+                };
+            };
+        };
+    };
+    preview_marketplace_install_v1_namespaces__namespace__marketplace_installs__item__preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                namespace: string;
+                item: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MarketplaceInstallPreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MarketplaceInstallPreview"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MarketplaceInstallError"];
                 };
             };
             /** @description Validation Error */
