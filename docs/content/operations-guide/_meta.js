@@ -6,6 +6,7 @@ export default {
   'tenant-namespace-management': 'Tenant and Namespace Management',
   'multi-tenant-dashboard-hosting': 'Multi-Tenant Dashboard Hosting',
   workflows: 'Workflows',
+  'workflow-log-archive': 'Workflow Log Archive',
   marketplace: 'Marketplace',
   monitoring: 'Monitoring',
   'disaster-recovery': 'Disaster Recovery',
