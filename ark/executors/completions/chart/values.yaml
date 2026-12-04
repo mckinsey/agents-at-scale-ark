@@ -216,3 +216,11 @@ modelUrlSecurity:
 
 extraVolumes: []
 extraVolumeMounts: []
+
+# Egress NetworkPolicy for the completions pod. Off by default. When enabled,
+# blocks egress to the cloud metadata / link-local range (169.254.0.0/16 and
+# fe80::/10) to mitigate SSRF-based credential theft via tool and model URLs,
+# while allowing all other egress (DNS, cluster services, LLM providers, tools).
+# Requires a CNI that enforces NetworkPolicy (e.g. Calico/Cilium); kindnet does not.
+networkPolicy:
+  enabled: false

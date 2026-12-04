@@ -15,6 +15,7 @@ import (
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	arkv1alpha1 "mckinsey.com/ark/api/v1alpha1"
 	"mckinsey.com/ark/internal/common"
+	"mckinsey.com/ark/internal/modelurl"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 )
@@ -143,14 +144,28 @@ func performBackoff(ctx context.Context, attempt int, url string) error {
 	}
 }
 
+func mcpBaseTransport() *http.Transport {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.DialContext = (&net.Dialer{
+		Timeout:   30 * time.Second,
+		KeepAlive: 30 * time.Second,
+		Control:   modelurl.DialControlMetadataOnly,
+	}).DialContext
+	return transport
+}
+
 func createTransport(url string, headers map[string]string, transportType string) (mcpsdk.Transport, *headerTransport, error) {
+	if err := modelurl.ValidateServiceURL(url); err != nil {
+		return nil, nil, fmt.Errorf("MCP address not allowed: %w", err)
+	}
+
 	httpClient := &http.Client{}
 
 	// Always install a headerTransport so 401 responses can be captured,
 	// even when no authorization headers are configured on the MCPServer.
 	ht := &headerTransport{
 		headers: headers,
-		base:    http.DefaultTransport,
+		base:    mcpBaseTransport(),
 	}
 	httpClient.Transport = ht
 
