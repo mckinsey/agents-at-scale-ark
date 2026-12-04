@@ -5,6 +5,8 @@ import { apiUrl } from '@/lib/api/config';
 import { isNotFoundError } from '@/lib/api/errors';
 import type { components } from '@/lib/api/generated/types';
 import { a2aTasksService } from '@/lib/services/a2a-tasks';
+import { type QueryMessage, queriesService } from '@/lib/services/queries';
+import { resolveQueryMessages } from '@/lib/utils/resolve-query-messages';
 import { generateUUID } from '@/lib/utils/uuid';
 
 export type QueryParameter = components['schemas']['QueryParameter'];
@@ -199,17 +201,7 @@ export type ChatResponse = {
   notFound?: boolean;
   response?: string;
   memoryLookup?: MemoryNoticeLookup;
-  messages?: Array<{
-    role: string;
-    content?: string;
-    name?: string;
-    tool_calls?: Array<{
-      id: string;
-      type: string;
-      function: { name: string; arguments: string };
-    }>;
-    tool_call_id?: string;
-  }>;
+  messages?: QueryMessage[];
 };
 
 export type ChatMessage = {
@@ -444,30 +436,17 @@ export const chatService = {
           ? phase
           : 'unknown';
 
-        let messages:
-          | Array<{
-              role: string;
-              content?: string;
-              name?: string;
-              tool_calls?: Array<{
-                id: string;
-                type: string;
-                function: { name: string; arguments: string };
-              }>;
-              tool_call_id?: string;
-            }>
-          | undefined;
-
-        if (statusWithPhase.response?.raw) {
-          try {
-            messages = JSON.parse(statusWithPhase.response.raw);
-          } catch (error) {
-            console.error('Failed to parse raw messages:', error);
-          }
-        }
+        const terminal = isTerminalPhase(validatedPhase);
+        const fetchedMessages = terminal
+          ? await queriesService.getMessages(namespace, queryName)
+          : [];
+        const messages = resolveQueryMessages(
+          fetchedMessages,
+          statusWithPhase.response?.raw,
+        );
 
         return {
-          terminal: isTerminalPhase(validatedPhase),
+          terminal,
           status: validatedPhase,
           response: response,
           messages: messages,

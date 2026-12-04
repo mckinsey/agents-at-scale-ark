@@ -4,6 +4,7 @@ import { useCallback } from 'react';
 import { useNamespace } from '@/providers/NamespaceProvider';
 
 import type { ListQueriesParams } from './queries';
+import type { QueryMessage } from './queries';
 import { queriesService } from './queries';
 import type { components } from '@/lib/api/generated/types';
 import { NON_TERMINAL_QUERY_STATUS_PHASES } from '@/lib/services/chat';
@@ -54,6 +55,24 @@ export function useGetQuery(queryName: string | null | undefined, enabled = true
     enabled: enabled && !!queryName && Boolean(namespace),
     // Refetch to catch phase changes
     refetchInterval: 5000,
+  });
+}
+
+export function useGetQueryMessages(
+  queryName: string | null | undefined,
+  enabled = true,
+) {
+  const { namespace } = useNamespace();
+
+  return useQuery<QueryMessage[]>({
+    queryKey: ['query-messages', queryName, namespace],
+    queryFn: () => {
+      if (!queryName) {
+        throw new Error('Query name is required');
+      }
+      return queriesService.getMessages(namespace, queryName);
+    },
+    enabled: enabled && !!queryName && Boolean(namespace),
   });
 }
 

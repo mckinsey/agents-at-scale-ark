@@ -19,6 +19,34 @@ describe('ArkApiClient', () => {
     });
   });
 
+  describe('getQueryMessages', () => {
+    it('returns the messages from the endpoint', async () => {
+      mockFetch.mockResolvedValue({
+        ok: true,
+        json: async () => ({items: [{role: 'user', content: 'hi'}]}),
+      });
+
+      const messages = await client.getQueryMessages('q-1');
+
+      expect(mockFetch).toHaveBeenCalledWith(
+        expect.stringContaining('/v1/queries/q-1/messages')
+      );
+      expect(messages).toEqual([{role: 'user', content: 'hi'}]);
+    });
+
+    it('returns an empty array when the endpoint fails', async () => {
+      mockFetch.mockResolvedValue({ok: false, status: 503});
+
+      expect(await client.getQueryMessages('q-1')).toEqual([]);
+    });
+
+    it('returns an empty array when the request throws', async () => {
+      mockFetch.mockRejectedValue(new Error('Connection refused'));
+
+      expect(await client.getQueryMessages('q-1')).toEqual([]);
+    });
+  });
+
   describe('getQueryTargets', () => {
     it('returns query targets from resource endpoints', async () => {
       mockFetch.mockImplementation(async (url: string) => {

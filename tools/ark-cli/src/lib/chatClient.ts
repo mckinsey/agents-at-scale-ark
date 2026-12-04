@@ -43,6 +43,14 @@ export interface ArkMetadata {
   completedQuery?: Record<string, unknown>;
 }
 
+interface QueryMessageToolCalls {
+  tool_calls?: Array<{
+    id: string;
+    type: string;
+    function: {name: string; arguments: string};
+  }>;
+}
+
 export class ChatClient {
   private arkApiClient: ArkApiClient;
 
@@ -106,6 +114,32 @@ export class ChatClient {
     }
   }
 
+  private async loadMessages(
+    queryName: string,
+    raw: string | undefined
+  ): Promise<QueryMessageToolCalls[]> {
+    const fetched = (await this.arkApiClient.getQueryMessages(
+      queryName
+    )) as QueryMessageToolCalls[];
+    const parsedRaw = this.parseRaw(raw);
+    if (fetched.length > 0 && fetched.length >= parsedRaw.length) {
+      return fetched;
+    }
+    return parsedRaw;
+  }
+
+  private parseRaw(raw: string | undefined): QueryMessageToolCalls[] {
+    if (!raw) {
+      return [];
+    }
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      return Array.isArray(parsed) ? (parsed as QueryMessageToolCalls[]) : [];
+    } catch {
+      return [];
+    }
+  }
+
   private async pollResponse(
     queryName: string,
     onChunk?: (
@@ -126,27 +160,18 @@ export class ChatClient {
       if (phase === 'done' || phase === 'error' || phase === 'canceled') {
         const content = query.status?.response?.content || '';
 
+        const messages = await this.loadMessages(
+          queryName,
+          query.status?.response?.raw
+        );
         let toolCalls: ToolCall[] | undefined;
-        if (query.status?.response?.raw) {
-          try {
-            const rawMessages = JSON.parse(query.status.response.raw) as Array<{
-              tool_calls?: Array<{
-                id: string;
-                type: string;
-                function: {name: string; arguments: string};
-              }>;
-            }>;
-            for (const msg of rawMessages) {
-              if (msg.tool_calls && msg.tool_calls.length > 0) {
-                toolCalls = msg.tool_calls.map(tc => ({
-                  id: tc.id,
-                  type: 'function' as const,
-                  function: tc.function,
-                }));
-              }
-            }
-          } catch {
-            // ignore parse errors
+        for (const msg of messages) {
+          if (msg.tool_calls && msg.tool_calls.length > 0) {
+            toolCalls = msg.tool_calls.map(tc => ({
+              id: tc.id,
+              type: 'function' as const,
+              function: tc.function,
+            }));
           }
         }
 

@@ -45,7 +45,11 @@ import {
 import type { Agent } from '@/lib/services/agents';
 import { useArkConfig } from '@/lib/services/arkconfig-hooks';
 import { queriesService } from '@/lib/services/queries';
-import { useInvalidateQueriesList } from '@/lib/services/queries-hooks';
+import type { QueryMessage } from '@/lib/services/queries';
+import {
+  useGetQueryMessages,
+  useInvalidateQueriesList,
+} from '@/lib/services/queries-hooks';
 import type { ToolDetail } from '@/lib/services/tools';
 import { cn } from '@/lib/utils';
 import {
@@ -54,6 +58,7 @@ import {
   transformApiToQueryParameters,
   transformQueryParametersToApi,
 } from '@/lib/utils/query-parameters';
+import { resolveQueryMessages } from '@/lib/utils/resolve-query-messages';
 import { simplifyDuration } from '@/lib/utils/time';
 import { useNamespace } from '@/providers/NamespaceProvider';
 
@@ -62,33 +67,30 @@ function ResponseContent({
   content,
   viewMode,
   rawJson,
+  messages,
 }: {
   content: string;
   viewMode: 'content' | 'text' | 'markdown' | 'raw';
   rawJson?: unknown;
+  messages?: QueryMessage[];
 }) {
   const markdownContent = renderMarkdown(content);
 
   if (viewMode === 'raw') {
     const getJsonDisplay = () => {
-      if (
-        rawJson &&
-        typeof rawJson === 'object' &&
-        (rawJson as { raw?: string }).raw
-      ) {
-        try {
-          const parsed = JSON.parse((rawJson as { raw?: string }).raw!);
-          // Create a more readable structure
-          const readableJson = {
+      if (rawJson && typeof rawJson === 'object') {
+        const resolved = resolveQueryMessages(
+          messages ?? [],
+          (rawJson as { raw?: string }).raw,
+        );
+        if (resolved) {
+          return {
             content: (rawJson as { content?: string }).content || 'No content',
             target:
               (rawJson as { target?: { name?: string; type?: string } })
                 .target || 'No target',
-            raw: parsed,
+            raw: resolved,
           };
-          return readableJson;
-        } catch {
-          return rawJson;
         }
       }
       return rawJson;
@@ -193,6 +195,7 @@ interface QueryViewModeProps {
   errorViewMode: 'events' | 'details';
   setErrorViewMode: (mode: 'events' | 'details') => void;
   queryParameters: QueryParameter[];
+  messages?: QueryMessage[];
 }
 
 function QueryViewMode({
@@ -202,6 +205,7 @@ function QueryViewMode({
   errorViewMode,
   setErrorViewMode,
   queryParameters,
+  messages,
 }: Readonly<QueryViewModeProps>) {
   const phase = query.status?.phase;
   const hasResponse = !!query.status?.response;
@@ -321,6 +325,7 @@ function QueryViewMode({
               content={query.status?.response?.content || 'No content'}
               viewMode={responseViewMode}
               rawJson={query.status?.response}
+              messages={messages}
             />
           </div>
         </QuerySectionCard>
@@ -400,6 +405,10 @@ function QueryDetailContent() {
   const [saving, setSaving] = useState(false);
   const [responseViewMode, setResponseViewMode] = useState<'content' | 'raw'>(
     'content',
+  );
+  const { data: queryMessages } = useGetQueryMessages(
+    queryId,
+    mode === 'view' && responseViewMode === 'raw' && !!query?.status?.response,
   );
   const [errorViewMode, setErrorViewMode] = useState<'events' | 'details'>(
     'events',
@@ -701,6 +710,7 @@ function QueryDetailContent() {
         errorViewMode={errorViewMode}
         setErrorViewMode={setErrorViewMode}
         queryParameters={queryParameters}
+        messages={queryMessages}
       />
     );
   }
