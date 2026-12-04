@@ -26,6 +26,8 @@ import (
 
 const finishReasonStop = "stop"
 
+const streamDrainTimeout = 10 * time.Second
+
 // StreamMetadata contains ARK-specific metadata for streaming chunks
 type StreamMetadata struct {
 	Query          string             `json:"query,omitempty"`
@@ -432,6 +434,7 @@ type HTTPEventStream struct {
 	// For persistent streaming connection
 	streamWriter io.WriteCloser
 	streamMutex  sync.Mutex
+	streamDone   chan struct{}
 	// Latched on the first chunk-write failure for this query (a broken/closed
 	// ndjson pipe). Once abandoned, further chunk writes are no-ops so a failing
 	// broker is not hammered with reopen attempts for the rest of the query. The
@@ -501,8 +504,12 @@ func (h *HTTPEventStream) startStream(ctx context.Context) error {
 	req.Header.Set("Content-Type", "application/x-ndjson")
 	req.Header.Set("Transfer-Encoding", "chunked")
 
+	done := make(chan struct{})
+	h.streamDone = done
+
 	// Start the request in a goroutine
 	go func() {
+		defer close(done)
 		resp, err := h.client.Do(req)
 		if err != nil {
 			log.Error(err, "streaming request failed", "url", streamURL)
@@ -550,6 +557,15 @@ func (h *HTTPEventStream) NotifyCompletion(ctx context.Context) error {
 			logf.FromContext(ctx).Error(err, "failed to close stream writer on completion")
 		}
 		h.streamWriter = nil
+	}
+
+	if h.streamDone != nil {
+		select {
+		case <-h.streamDone:
+		case <-time.After(streamDrainTimeout):
+			logf.FromContext(ctx).Info("chunk stream did not finish before completion; final chunks may arrive after [DONE]", "query", h.queryName)
+		}
+		h.streamDone = nil
 	}
 
 	// Send completion signal. Detach from the request context's cancellation via
