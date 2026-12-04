@@ -14,7 +14,7 @@ from kubernetes.client import CustomObjectsApi
 from kubernetes.client.rest import ApiException
 
 from ark_sdk.k8s import create_sync_api_client
-from ark_sdk.client import with_ark_client
+from ...core.k8s_clients import with_ark_client
 from ark_sdk.impersonation import ImpersonationConfig
 
 from ...auth.dependencies import get_impersonation_config

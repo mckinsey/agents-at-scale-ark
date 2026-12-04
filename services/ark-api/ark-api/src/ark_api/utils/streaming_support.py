@@ -3,7 +3,7 @@
 import logging
 from typing import Optional
 
-from ark_sdk.client import with_ark_client
+from ..core.k8s_clients import with_ark_client
 from ark_sdk.impersonation import ImpersonationConfig
 
 from ..constants.annotations import STREAMING_SUPPORTED_ANNOTATION

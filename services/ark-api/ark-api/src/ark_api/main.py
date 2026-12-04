@@ -29,6 +29,7 @@ from .openapi.security import add_security_to_openapi
 from .api.v1.a2a_gateway import get_a2a_manager
 from .services.api_keys import start_api_key_reaper
 from ark_sdk.k8s import init_k8s
+from .core.k8s_clients import close_client_pool
 
 # Emit one Impersonate-Group header per group so group-based RBAC works for
 # users in more than one group. Also auto-applied when ark_sdk.k8s is imported;
@@ -121,6 +122,8 @@ async def lifespan(app: FastAPI):
     
     # Shutdown A2A manager
     await a2a_manager.shutdown()
+
+    await close_client_pool()
 
 
 app = FastAPI(
