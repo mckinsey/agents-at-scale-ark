@@ -311,8 +311,8 @@ status:
 | `status.phase` | One of `pending`, `provisioning`, `running`, `done`, `error`, `canceled`. |
 | `status.conditions[]` | Standard Kubernetes conditions. The `Completed` condition flips to `True` on success or failure. `MemoryUnavailable` and `MemoryDegraded` report conversation history that was dropped — both are written on every query whose dispatch completes, so read `status`, not presence. See [telling when memory is not working](/reference/resources/memory#telling-when-memory-is-not-working). |
 | `status.response` | Single response object (singular — there is no `responses[]` array). A selector resolves to one target, so there is always exactly one response. |
-| `status.response.content` | The final assistant message, not a concatenation of every message produced during execution. When a target emits multiple assistant messages, for example an A2A agent returning several text artifacts, only the last one lands here. Read `status.response.raw` for the full set. See [A2A queries](/developer-guide/queries/a2a-queries#artifacts). |
-| `status.response.raw` | The full conversation as a JSON-encoded array of messages, what the dashboard's Debug tab renders. This is the complete record; use it when you need every message rather than just the final answer. |
+| `status.response.content` | The final assistant message, not a concatenation of every message produced during execution. When a target emits multiple assistant messages, for example an A2A agent returning several text artifacts, only the last one lands here. Read the [conversation](#reading-the-conversation) for the full set. See [A2A queries](/developer-guide/queries/a2a-queries#artifacts). |
+| `status.response.raw` | Deprecated. The messages the target produced for this query, as a JSON-encoded array. Empty when the controller runs with `controllerManager.storeQueryRaw=false`. Read the conversation from `GET /v1/queries/{name}/messages` instead; see [Reading the conversation](#reading-the-conversation). |
 | `status.response.phase` | Per-response phase (mirrors top-level `phase`). |
 | `status.response.target` | The target the response is for. |
 | `status.response.a2a.contextId` | A2A context ID returned by the engine. When `conversationId` is set on the spec, the engine receives it as the `contextId` and echoes it back here. |
@@ -320,6 +320,25 @@ status:
 | `status.conversationId` | Effective conversation ID — either the one you supplied, or the auto-generated one when memory is set without a `conversationId`. |
 | `status.duration` | Total wall-clock execution time. |
 | `status.tokenUsage` | `promptTokens`, `completionTokens`, `totalTokens` from the underlying model call. |
+
+### Reading the conversation
+
+`GET /v1/queries/{name}/messages` on ark-api returns the messages stored in the Memory service for the query, in order. The dashboard and the Ark CLI read it and fall back to `status.response.raw` when it returns nothing.
+
+Large `raw` values make Query objects big, which slows list and watch calls. The controller writes `raw` by default. To stop writing it, set the Helm value on the `ark-controller` chart:
+
+```yaml
+controllerManager:
+  storeQueryRaw: false
+```
+
+The chart sets this as the `ARK_QUERY_STORE_RAW` environment variable on the controller. The controller restarts to apply it.
+
+With `storeQueryRaw: false`:
+
+- `kubectl get query -o jsonpath='{.status.response.raw}'` returns nothing.
+- The conversation expires with the Memory TTL instead of living as long as the Query.
+- The conversation is lost when the broker restarts unless the message backend is persistent. Set `backends.message=postgres` on the `ark-broker` chart first; see [Broker](/reference/broker).
 
 ### Phases
 
@@ -334,7 +353,7 @@ status:
 
 ### Print columns
 
-`kubectl get queries` prints `Type`, `Phase`, `Duration`, `Age`. Pipe through `-o jsonpath` for the content/raw fields.
+`kubectl get queries` prints `Type`, `Phase`, `Duration`, `Age`. Pipe through `-o jsonpath` for the content field.
 
 ## Webhook validation
 

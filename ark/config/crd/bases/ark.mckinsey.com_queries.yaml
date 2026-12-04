@@ -505,6 +505,9 @@ spec:
                   phase:
                     type: string
                   raw:
+                    description: |-
+                      This field is deprecated. Read the conversation from GET /v1/queries/{name}/messages.
+                      It is empty when the controller runs with ARK_QUERY_STORE_RAW=false.
                     type: string
                   target:
                     properties:

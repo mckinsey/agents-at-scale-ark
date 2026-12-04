@@ -155,6 +155,12 @@ expect_arg "override maxConcurrentReconciles=0" \
     '"--max-concurrent-reconciles=0"' \
     --set controllerManager.maxConcurrentReconciles=0
 
+# Query raw storage: on by default, switchable through controllerManager.storeQueryRaw.
+store_raw_default="$(render | grep -A1 'name: ARK_QUERY_STORE_RAW')"
+check_contains "default storeQueryRaw" 'value: "true"' "$store_raw_default"
+store_raw_off="$(render --set controllerManager.storeQueryRaw=false | grep -A1 'name: ARK_QUERY_STORE_RAW')"
+check_contains "override storeQueryRaw=false" 'value: "false"' "$store_raw_off"
+
 # Metrics serving cert: wired only when metrics + cert-manager are both enabled,
 # so the ServiceMonitor can verify the endpoint's TLS instead of hitting a
 # self-signed localhost cert (see issue #2597). Must be absent without
