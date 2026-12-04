@@ -1,5 +1,6 @@
 """API routes for Query resources."""
 
+import heapq
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, Query, Request
 from typing import Optional
@@ -31,6 +32,8 @@ router = APIRouter(
 
 # CRD configuration
 VERSION = "v1alpha1"
+
+LIST_BATCH_SIZE = 100
 
 NAMESPACE_QUERY_DESCRIPTION = "Namespace for this request (defaults to current context)"
 
@@ -144,6 +147,36 @@ def _creation_timestamp_key(item_dict: dict):
     return (dt, name)
 
 
+async def _newest_queries(queries_client, search: Optional[str], keep: int) -> tuple[list[dict], int]:
+    """Walk every Query in batches and keep only the `keep` newest that match.
+
+    Returns those queries newest first, and the number of queries that match.
+    Each batch is dropped once read, so memory is bounded by one batch plus
+    `keep` queries instead of the whole namespace.
+    """
+    needle = search.lower() if search else None
+    newest: list[tuple] = []
+    total = 0
+    continue_token = None
+    while True:
+        batch = await queries_client.a_list_page(limit=LIST_BATCH_SIZE, continue_token=continue_token)
+        for item in batch.items:
+            item_dict = item.to_dict()
+            if needle and needle not in _extract_search_text(item_dict.get("spec", {}).get("input")):
+                continue
+            total += 1
+            entry = (_creation_timestamp_key(item_dict), total, item_dict)
+            if len(newest) < keep:
+                heapq.heappush(newest, entry)
+            else:
+                heapq.heappushpop(newest, entry)
+        continue_token = batch.continue_token
+        if not continue_token:
+            break
+    newest.sort(reverse=True)
+    return [item_dict for _, _, item_dict in newest], total
+
+
 @router.get("", response_model=QueryListResponse)
 @handle_k8s_errors(operation="list", resource_type="query")
 async def list_queries(
@@ -155,23 +188,11 @@ async def list_queries(
     impersonation: Optional[ImpersonationConfig] = Depends(get_impersonation_config),
 ) -> QueryListResponse:
     """List queries in a namespace with pagination and text search."""
+    start = (page - 1) * page_size
+    end = start + page_size
     async with with_ark_client(namespace, VERSION, impersonation=impersonation) as ark_client:
-        result = await ark_client.queries.a_list()
-        raw_items = [item.to_dict() for item in result]
-
-        if search:
-            needle = search.lower()
-            raw_items = [
-                item for item in raw_items
-                if needle in _extract_search_text(item.get("spec", {}).get("input"))
-            ]
-
-        raw_items.sort(key=_creation_timestamp_key, reverse=True)
-
-        total = len(raw_items)
-        start = (page - 1) * page_size
-        end = start + page_size
-        page_items = [query_to_response(item) for item in raw_items[start:end]]
+        newest, total = await _newest_queries(ark_client.queries, search, keep=end)
+        page_items = [query_to_response(item) for item in newest[start:end]]
 
         return QueryListResponse(
             items=page_items,
