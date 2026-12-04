@@ -1,0 +1,140 @@
+---
+title: Workflow log archive
+description: Store Argo Workflows step logs in S3 so Ark can show them after their pods are deleted.
+---
+
+import { Callout } from 'nextra/components'
+
+# Workflow log archive
+
+Each Argo workflow step runs in a pod, and its log lives only as long as that pod. Pods are removed by `podGC`, node restarts, and cleanup jobs. With log archiving on, Argo uploads each step's log to an S3 bucket when the step finishes, and Ark reads it from there once the pod is gone.
+
+Archived logs are used by:
+
+- The Ark dashboard log viewer. Open **Monitoring > Workflow runs**, pick the run, and expand a step.
+- The ark-api `/run` endpoint, and the [Argo exporter](/developer-guide/workflows#sending-workflow-runs-to-an-observability-tool) that sends runs to Langfuse. The step span then has `argo.log.source` set to `archive`.
+
+Archiving has two parts, done by different people:
+
+- **You, the operator,** set up an S3 bucket as Argo's artifact repository. This page covers that, plus how Ark reaches the archived logs. You do it once per namespace.
+- **Workflow authors** then turn archiving on in their workflows with `archiveLogs: true`. That's covered in the [Workflows developer guide](/developer-guide/workflows#archive-step-logs-to-s3).
+
+Until the bucket is set up, a step with archiving turned on fails, because Argo has nowhere to upload its log.
+
+<Callout type="info">
+Reading archived logs needs an Ark release later than v0.2.0. Ark v0.2.0 and earlier don't read the archive, so step logs are unavailable once their pods are deleted.
+</Callout>
+
+## Prerequisites
+
+- Ark installed, including ark-api.
+- Argo Workflows installed with Ark's chart. See [Workflows](/developer-guide/workflows#installing).
+- An S3-compatible bucket, such as Amazon S3. For local development, the chart can deploy MinIO as the bucket instead; see [Minio artifact storage](/developer-guide/workflows#minio-artifact-storage). MinIO no longer publishes container images, so this needs a MinIO image from your own registry.
+
+## Configure your S3 bucket
+
+<Callout type="warning">
+**Set this up before anyone turns archiving on.** If a workflow uses `archiveLogs: true` and the bucket isn't ready, its steps still run, but Argo can't upload their logs. It then marks each step, and the whole run, as **Error**:
+
+- No `artifact-repositories` ConfigMap in the namespace: `artifact storage is not configured`.
+- The ConfigMap names a bucket that doesn't exist: `failed to put file: The specified bucket does not exist`.
+
+Workflows that don't turn archiving on aren't affected.
+</Callout>
+
+1. Create the bucket. Argo doesn't create it for you.
+
+2. Create a Secret with the bucket's access keys, in the namespace where workflows run:
+
+   ```bash
+   kubectl create secret generic workflow-logs-s3 \
+     --namespace default \
+     --from-literal=accessKey=<access-key> \
+     --from-literal=secretKey=<secret-key>
+   ```
+
+3. Create a ConfigMap named `artifact-repositories` in the same namespace. The annotation makes it the default artifact repository for every workflow in that namespace.
+
+   ```yaml
+   apiVersion: v1
+   kind: ConfigMap
+   metadata:
+     name: artifact-repositories
+     namespace: default
+     annotations:
+       workflows.argoproj.io/default-artifact-repository: default
+   data:
+     default: |
+       s3:
+         bucket: workflow-logs
+         endpoint: s3.amazonaws.com
+         region: us-east-1
+         accessKeySecret:
+           name: workflow-logs-s3
+           key: accessKey
+         secretKeySecret:
+           name: workflow-logs-s3
+           key: secretKey
+   ```
+
+   ```bash
+   kubectl apply -f artifact-repositories.yaml
+   ```
+
+For an S3-compatible service reached over plain HTTP, set `endpoint` to its `host:port` and add `insecure: true`.
+
+On Amazon EKS, you can use the workflow pods' IAM role instead of access keys. Skip the Secret, and replace `accessKeySecret` and `secretKeySecret` with `useSDKCreds: true`. The role must belong to the `argo-workflow` service account and allow writing to and reading from the bucket.
+
+See [Configuring your artifact repository](https://argo-workflows.readthedocs.io/en/latest/configure-artifact-repository/) for other providers, such as GCS and Azure Blob Storage.
+
+## Turning archiving on in workflows
+
+The bucket decides *where* logs go, not *which* workflows keep them. Nothing is archived until a workflow asks for it with `archiveLogs: true`, either for the whole workflow or for chosen steps.
+
+That part is up to whoever writes the workflows. Point them to [Archive step logs to S3](/developer-guide/workflows#archive-step-logs-to-s3) in the developer guide, which also shows how to check that a log survives its pod being deleted. Running through that check once is the quickest way to confirm your bucket setup works.
+
+## Where Ark reads a step's log from
+
+| Situation | Source |
+|-----------|--------|
+| The step's pod exists | The pod, through the Kubernetes API. |
+| The pod is gone, the workflow exists, and the step was archived | The bucket, through Argo Server. |
+| The workflow itself is deleted | The bucket, only if Argo's [workflow archive](https://argo-workflows.readthedocs.io/en/latest/workflow-archive/) database is configured. Ark's chart does not configure it. |
+| The step was not archived | No log. The dashboard reports that the pod has been deleted and suggests `archiveLogs: true`. |
+
+Ark reads archived logs only for callers who can read pod logs (`get` on `pods/log`) in the namespace.
+
+## Connect ark-api to Argo Server
+
+ark-api reads archived logs through Argo Server at `ARGO_SERVER_URL`, which defaults to `http://argo-workflows-server:2746` in ark-api's namespace.
+
+- If Argo runs in another namespace, change the `ARGO_SERVER_URL` entry in the ark-api chart's `app.env` values to `http://argo-workflows-server.<namespace>:2746`.
+- Ark's Argo chart runs Argo Server with `--auth-mode=server`, which needs no login. If your Argo Server uses `client` or `sso` auth mode, set `argoServer.tokenFile` on the ark-api chart to a token file, such as the service account token:
+
+  ```bash
+  helm upgrade ark-api oci://ghcr.io/mckinsey/agents-at-scale-ark/charts/ark-api \
+    --reuse-values \
+    --set argoServer.tokenFile=/var/run/secrets/kubernetes.io/serviceaccount/token
+  ```
+
+If Argo Server rejects ark-api or doesn't respond, the dashboard log viewer returns an error naming the cause, and the `/run` endpoint returns the run without the affected logs.
+
+## Troubleshooting
+
+- **A run ends in Error with `artifact storage is not configured`.** The namespace has no `artifact-repositories` ConfigMap, so Argo has nowhere to put logs. Create it as shown in [Configure your S3 bucket](#configure-your-s3-bucket).
+- **A run ends in Error with `failed to put file`.** Argo couldn't upload the step's log. Check that the bucket exists, and that the endpoint and credentials in `artifact-repositories` are correct.
+- **The dashboard says the pod has been deleted.** That step's log wasn't archived. Either the workflow doesn't set `archiveLogs: true` (see the [developer guide](/developer-guide/workflows#archive-step-logs-to-s3)), or it ran before the artifact repository was configured.
+
+  ![The message for a step whose log wasn't archived](./images/workflow-log-not-archived.png)
+
+## Notes
+
+- Archived logs are stored as the step wrote them. The bucket, the Argo UI, and the dashboard log viewer show them unredacted. Only the `/run` endpoint, and so the exporter, redacts credentials. Restrict access to the bucket.
+- Logs stay in the bucket until you delete them. Set a lifecycle rule on the bucket to expire old logs.
+- Argo describes log archiving as a convenience, not a log management system. For searching and long-term retention, also collect pod logs with a logging stack such as Loki or ELK.
+
+## Related
+
+- [Workflows](/operations-guide/workflows)
+- [Workflows developer guide](/developer-guide/workflows)
+- [Argo: archive logs](https://argo-workflows.readthedocs.io/en/latest/configure-archive-logs/)
