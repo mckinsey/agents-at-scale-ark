@@ -38,6 +38,12 @@ export const MISSING_INSTALL_CONFIGURATION =
 
 const BUILD_FAILED = 'Failed to install marketplace item';
 
+const SHELL_SAFE = /^[A-Za-z0-9_@%+=:,./-]+$/;
+
+export function shellQuote(arg: string): string {
+  return SHELL_SAFE.test(arg) ? arg : `'${arg.replaceAll("'", `'\\''`)}'`;
+}
+
 export interface MarketplaceInstallCommand {
   name: string;
   helmCommand: string;
@@ -110,7 +116,7 @@ export function buildInstallCommand(
   return {
     command: {
       name: catalog.name || id,
-      helmCommand: `helm ${helmArgs.join(' ')}`,
+      helmCommand: `helm ${helmArgs.map(arg => shellQuote(String(arg))).join(' ')}`,
       arkCommand: buildArkCommand(id, catalog),
     },
   };
