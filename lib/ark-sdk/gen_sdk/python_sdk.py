@@ -56,8 +56,9 @@ def generate_versioned_client(api_version: str, resources: List[Dict[str, Any]])
             plural="{resource['plural']}",
             model_class={to_class(kind)},
             namespace=namespace,
-            default_headers=self.default_headers,
-            user_agent=self.user_agent
+            default_headers=self.resource_default_headers,
+            user_agent=self.user_agent,
+            api_client=self.shared_api_client
         )'''
         resource_inits.append(resource_init)
 
@@ -72,8 +73,8 @@ def generate_versioned_client(api_version: str, resources: List[Dict[str, Any]])
 class {class_name}(_ARKClient):
     """ARK client for API version {api_version}"""
 
-    def __init__(self, namespace: Optional[str] = None, default_headers: Optional[Dict[str, str]] = None, user_agent: Optional[str] = None):
-        super().__init__(namespace, default_headers, user_agent=user_agent)
+    def __init__(self, namespace: Optional[str] = None, default_headers: Optional[Dict[str, str]] = None, user_agent: Optional[str] = None, shared_api_client: Optional[client.ApiClient] = None):
+        super().__init__(namespace, default_headers, user_agent=user_agent, shared_api_client=shared_api_client)
 
 {resource_inits_str}
         
