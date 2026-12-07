@@ -594,15 +594,15 @@ func TestNew_Defaults(t *testing.T) {
 	}
 }
 
-func TestServer_LeaderElectionSplit(t *testing.T) {
+func TestServer_DoesNotNeedManagerLeaderElection(t *testing.T) {
 	t.Parallel()
 
 	s := New(Config{})
 	if s.NeedLeaderElection() {
 		t.Error("Server must serve on every replica: NeedLeaderElection() = true, want false")
 	}
-	if !s.WALConsumer().NeedLeaderElection() {
-		t.Error("WAL consumer must be single-instance: NeedLeaderElection() = false, want true")
+	if s.WALConsumer().NeedLeaderElection() {
+		t.Error("WAL consumer must run on every replica: NeedLeaderElection() = true, want false")
 	}
 }
 

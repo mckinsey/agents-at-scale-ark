@@ -5,6 +5,14 @@ image:
   pullPolicy: IfNotPresent
   # tag defaults to .Chart.AppVersion if not specified
 
+# Image for the schema-migration hook Job. Built from Dockerfile.migrate
+# (golang-migrate) and ships the SQL migrations; applied before the runtime starts.
+migrate:
+  image:
+    repository: ghcr.io/mckinsey/agents-at-scale-ark/ark-controller-migrate
+    pullPolicy: IfNotPresent
+    # tag defaults to image.tag / .Chart.AppVersion if not specified
+
 serviceAccountName: ark-apiserver
 
 apiserver:
@@ -17,6 +25,16 @@ postgresql:
   user: ""
   passwordSecretName: ""
   passwordSecretKey: "password"
+  # Schema migrations run as a distinct pre-install/pre-upgrade hook Job (the
+  # ark-controller-migrate / golang-migrate image) with a privileged role so the
+  # runtime role above needs only DML + REPLICATION. Leave these empty to reuse the
+  # runtime credentials (requires that role to hold DDL/ownership privileges). Set
+  # them to a dedicated owner role for least-privilege operation.
+  migration:
+    enabled: true
+    user: ""
+    passwordSecretName: ""
+    passwordSecretKey: "password"
   # sslMode: disable | require | verify-ca | verify-full
   sslMode: "require"
   # Optional Secret holding PEM files for TLS verification and/or client auth.
@@ -31,8 +49,8 @@ postgresql:
   # 65532 matches the image USER (distroless nonroot). If you set
   # containerSecurityContext.runAsGroup, fsGroup follows that value instead.
   sslFsGroup: 65532
-  # Size of the query connection pool, per replica. The WAL replication and LISTEN connections
-  # sit outside it, so budget (maxOpenConns + 2) x replicas against Postgres max_connections.
+  # Size of the query connection pool, per replica. The WAL replication connection
+  # sits outside it, so budget (maxOpenConns + 1) x replicas against Postgres max_connections.
   maxOpenConns: 40
 
 resources:

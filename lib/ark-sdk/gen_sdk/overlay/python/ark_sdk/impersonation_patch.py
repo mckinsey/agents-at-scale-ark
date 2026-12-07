@@ -14,6 +14,14 @@ clients, so we patch both. Each list element becomes exactly one header with its
 value intact: a group name containing a comma (for example an LDAP DN) stays one
 group. A plain string value is passed through as a single group.
 
+Header value encoding also differs between the two clients, so it is handled
+here rather than where headers are built. The sync client hands str values to
+``http.client``, which encodes them as Latin-1 and raises UnicodeEncodeError for
+anything outside Latin-1 (Greek, Cyrillic, CJK, ...). The sync patch therefore
+re-encodes every ``Impersonate-*`` value's UTF-8 bytes as Latin-1 so the raw
+UTF-8 reaches the API server. The async client (aiohttp) already writes header
+values as UTF-8, so the async patch leaves them untouched.
+
 ``apply()`` is idempotent and is invoked automatically when ``ark_sdk.k8s`` is
 imported (every client-construction path imports it), so every consumer —
 ark-api, executors, the CLI — gets correct multi-group impersonation without any
@@ -24,6 +32,7 @@ import logging
 logger = logging.getLogger("ark_sdk")
 
 _HEADER = "Impersonate-Group"
+_USER_HEADER = "Impersonate-User"
 
 
 def _group_list(headers):
@@ -33,6 +42,26 @@ def _group_list(headers):
     if isinstance(value, (list, tuple)):
         return [str(g) for g in value]
     return None
+
+
+def _utf8_as_latin1(value):
+    if isinstance(value, str):
+        return value.encode("utf-8").decode("latin-1")
+    return value
+
+
+def _sync_headers(headers, header_dict):
+    if headers is None or (_HEADER not in headers and _USER_HEADER not in headers):
+        return headers
+    groups = _group_list(headers)
+    hh = header_dict()
+    for name, value in headers.items():
+        if name == _HEADER and groups is not None:
+            continue
+        hh.add(name, _utf8_as_latin1(value) if name in (_HEADER, _USER_HEADER) else value)
+    for g in groups or []:
+        hh.add(_HEADER, _utf8_as_latin1(g))
+    return hh
 
 
 def _patch_async():
@@ -72,17 +101,8 @@ def _patch_sync():
     original = srest.RESTClientObject.request
 
     def request(self, *args, **kwargs):
-        headers = kwargs.get("headers")
-        groups = _group_list(headers)
-        if groups is not None:
-            hh = HTTPHeaderDict()
-            for name, value in headers.items():
-                if name == _HEADER:
-                    continue
-                hh.add(name, value)
-            for g in groups:
-                hh.add(_HEADER, g)
-            kwargs["headers"] = hh
+        if "headers" in kwargs:
+            kwargs["headers"] = _sync_headers(kwargs["headers"], HTTPHeaderDict)
         return original(self, *args, **kwargs)
 
     request._ark_group_patch = True

@@ -19,7 +19,7 @@ app:
       memory: "256Mi"
       cpu: "250m"
     limits:
-      memory: "512Mi"
+      memory: "1Gi"
       cpu: "500m"
 
   # L2 FIX: Pod security context for hardening
@@ -68,7 +68,8 @@ app:
     - name: PROXY_MAX_UPLOAD_BYTES
       value: "1048576"
     # In-cluster Argo Server URL used to list workflows sorted by start time
-    # Requires Argo Server with --auth-mode=server; empty uses the Kubernetes API
+    # Empty uses the Kubernetes API. If Argo Server requires login (--auth-mode=client
+    # or sso), set argoServer.tokenFile to a token file, e.g. the service account token
     # Resolves in the ark-api namespace; use argo-workflows-server.<namespace> otherwise
     - name: ARGO_SERVER_URL
       value: "http://argo-workflows-server:2746"
@@ -91,6 +92,8 @@ app:
       value: "7776000"
     - name: API_KEY_REAPER_INTERVAL_SECONDS
       value: "3600"
+    - name: API_KEY_LAST_USED_INTERVAL_SECONDS
+      value: "300"
     # MCP authorization endpoints. Leave ARK_API_PUBLIC_CALLBACK_URL unset to
     # disable the four /api/v1/mcp-servers/{name}/auth/* endpoints (they will
     # return 503). When set, the URL MUST be https unless the host is a
@@ -127,11 +130,49 @@ app:
     #   value: "15"
     # - name: ARK_API_MCP_AUTH_TOKEN_TIMEOUT_SECONDS
     #   value: "15"
+    # Readiness probe tuning (default shown). ark-api checks the Kubernetes
+    # API in the background every interval and /ready reports the last result.
+    # The readiness probe failureThreshold absorbs a single failed check while
+    # the interval stays below periodSeconds x failureThreshold (15s).
+    # - name: ARK_API_READINESS_CHECK_INTERVAL_SECONDS
+    #   value: "10"
   # Optional: Import entire secrets/configmaps as env vars
   # envFrom:
   #   - secretRef:
   #       name: azure-openai-secret
   #       optional: true
+
+# Number of replicas. Ignored when autoscaling is enabled. Extra PVCs are
+# ReadWriteOnce, so mounting one limits the Deployment to a single node.
+replicaCount: 1
+
+# HorizontalPodAutoscaler. When enabled, the Deployment omits replicas and the
+# HPA owns the count. Requires metrics-server in the cluster.
+autoscaling:
+  enabled: false
+  minReplicas: 2
+  maxReplicas: 10
+  # Absolute per-pod CPU target. A pod saturates near the 500m limit, so 300m
+  # scales out before requests start queueing. Wins over the percentage target.
+  targetCPUAverageValue: 300m
+  # Percentage of requests.cpu. Used only when targetCPUAverageValue is empty.
+  targetCPUUtilizationPercentage: ""
+  # targetMemoryUtilizationPercentage: 80
+
+# PodDisruptionBudget. Rendered only when more than one replica is configured
+# (replicaCount, or autoscaling.minReplicas when autoscaling is enabled), so a
+# single replica never blocks node drains.
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+# Spreads replicas across nodes. ScheduleAnyway keeps pods schedulable on
+# single-node clusters.
+topologySpread:
+  enabled: true
+  maxSkew: 1
+  topologyKey: kubernetes.io/hostname
+  whenUnsatisfiable: ScheduleAnyway
 
 # Service configuration
 service:
@@ -192,6 +233,9 @@ impersonation:
   usernameClaim: email
   groupsClaim: groups
   prefix: ""
+
+argoServer:
+  tokenFile: ""
 
 # Restricts ark-api's configmap writes to the ones it owns - RBAC cannot.
 # Needs ValidatingAdmissionPolicy (Kubernetes 1.30+); skipped where absent.

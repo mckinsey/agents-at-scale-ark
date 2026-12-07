@@ -1461,6 +1461,51 @@ func TestSaveInputMessagesToMemory(t *testing.T) {
 	})
 }
 
+func TestSaveInTurnMessagesToMemory(t *testing.T) {
+	h := newTestHandler()
+	ctx := context.Background()
+
+	t.Run("no-op when memory is nil", func(t *testing.T) {
+		state := &executionState{
+			query: arkv1alpha1.Query{ObjectMeta: metav1.ObjectMeta{Name: "q"}},
+		}
+		h.saveInTurnMessagesToMemory(ctx, state, []Message{NewAssistantMessage("prior")})
+	})
+
+	t.Run("no-op when there are no in-turn messages", func(t *testing.T) {
+		mem := &stubMemory{}
+		state := &executionState{
+			query:  arkv1alpha1.Query{ObjectMeta: metav1.ObjectMeta{Name: "q"}},
+			memory: mem,
+		}
+		h.saveInTurnMessagesToMemory(ctx, state, nil)
+		assert.Zero(t, mem.addCalls, "should not call AddMessages with no in-turn messages")
+	})
+
+	t.Run("saves in-turn messages before approval", func(t *testing.T) {
+		mem := &stubMemory{}
+		inTurn := []Message{NewAssistantMessage("calling tool"), NewUserMessage("tool result")}
+		state := &executionState{
+			query:  arkv1alpha1.Query{ObjectMeta: metav1.ObjectMeta{Name: "query-1"}},
+			memory: mem,
+		}
+		h.saveInTurnMessagesToMemory(ctx, state, inTurn)
+		require.Equal(t, 1, mem.addCalls)
+		assert.Equal(t, "query-1", mem.receivedIDs[0])
+		assert.Len(t, mem.receivedMsg[0], 2)
+	})
+
+	t.Run("tolerates AddMessages error without panicking", func(t *testing.T) {
+		mem := &stubMemory{failOnAdd: fmt.Errorf("memory down")}
+		state := &executionState{
+			query:  arkv1alpha1.Query{ObjectMeta: metav1.ObjectMeta{Name: "q"}},
+			memory: mem,
+		}
+		h.saveInTurnMessagesToMemory(ctx, state, []Message{NewAssistantMessage("prior")})
+		assert.Equal(t, 1, mem.addCalls)
+	})
+}
+
 func TestSaveErrorMessagesToMemory(t *testing.T) {
 	h := newTestHandler()
 	ctx := context.Background()

@@ -1,6 +1,8 @@
 """Test cases for API key service."""
 
 import asyncio
+import threading
+import time
 import unittest
 from unittest.mock import Mock, patch, AsyncMock
 from datetime import datetime, timezone, timedelta
@@ -16,6 +18,7 @@ from ark_api.services.api_keys import (
     BCRYPT_MAX_INPUT_BYTES,
     DEFAULT_API_KEY_RETENTION_SECONDS,
     DEFAULT_API_KEY_REAPER_INTERVAL_SECONDS,
+    DEFAULT_API_KEY_LAST_USED_INTERVAL_SECONDS,
     run_api_key_reaper,
     start_api_key_reaper,
 )
@@ -125,8 +128,9 @@ class TestAPIKeyServiceIntegration(unittest.IsolatedAsyncioTestCase):
     def setUp(self, mock_get_context):
         """Set up test fixtures."""
         mock_get_context.return_value = {"namespace": "test-namespace", "cluster": "test"}
+        APIKeyService._reset_last_used_cache()
         self.service = APIKeyService()
-    
+
     @patch('ark_api.services.api_keys.create_api_client')
     @patch('ark_api.services.api_keys.client.CoreV1Api')
     async def test_create_api_key(self, mock_v1_api, mock_api_client):
@@ -481,6 +485,7 @@ class TestAPIKeyOwnershipScoping(unittest.IsolatedAsyncioTestCase):
     @patch('ark_api.services.api_keys.get_context')
     def setUp(self, mock_get_context):
         mock_get_context.return_value = {"namespace": "test-namespace", "cluster": "test"}
+        APIKeyService._reset_last_used_cache()
         self.service = APIKeyService()
 
     @patch('ark_api.services.api_keys.create_api_client')
@@ -710,6 +715,7 @@ class TestAPIKeyRetention(unittest.IsolatedAsyncioTestCase):
     @patch('ark_api.services.api_keys.get_context')
     def setUp(self, mock_get_context):
         mock_get_context.return_value = {"namespace": "test-namespace", "cluster": "test"}
+        APIKeyService._reset_last_used_cache()
         self.service = APIKeyService()
         self.now = datetime.now(timezone.utc)
 
@@ -997,6 +1003,7 @@ class TestAPIKeyRevocationAndVerification(unittest.IsolatedAsyncioTestCase):
     @patch('ark_api.services.api_keys.get_context')
     def setUp(self, mock_get_context):
         mock_get_context.return_value = {"namespace": "test-namespace", "cluster": "test"}
+        APIKeyService._reset_last_used_cache()
         self.service = APIKeyService()
         self.now = datetime.now(timezone.utc)
 
@@ -1075,6 +1082,175 @@ class TestAPIKeyRevocationAndVerification(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(result)
         mock_checkpw.assert_not_called()
         mock_logger.error.assert_not_called()
+
+
+class TestAPIKeyLastUsedCoalescing(unittest.IsolatedAsyncioTestCase):
+    """Writes recording last_used_at are coalesced per key over an interval."""
+
+    @patch('ark_api.services.api_keys.get_context')
+    def setUp(self, mock_get_context):
+        mock_get_context.return_value = {"namespace": "test-namespace", "cluster": "test"}
+        APIKeyService._reset_last_used_cache()
+        self.service = APIKeyService()
+
+        client_patch = patch('ark_api.services.api_keys.create_api_client')
+        v1_patch = patch('ark_api.services.api_keys.client.CoreV1Api')
+        mock_api_client = client_patch.start()
+        mock_v1_api = v1_patch.start()
+        self.addCleanup(client_patch.stop)
+        self.addCleanup(v1_patch.stop)
+        mock_api_client.return_value.__aenter__.return_value = AsyncMock()
+        self.v1 = mock_v1_api.return_value
+        self.v1.read_namespaced_secret = AsyncMock(return_value=_api_key_secret("test"))
+        self.v1.patch_namespaced_secret = AsyncMock(return_value=_api_key_secret("test"))
+
+    def _cache_key(self):
+        return (self.service.namespace, "api-key-test")
+
+    async def test_timestamp_is_still_recorded(self):
+        await self.service._update_last_used("api-key-test")
+
+        self.v1.patch_namespaced_secret.assert_awaited_once()
+        patched = self.v1.patch_namespaced_secret.call_args.kwargs["body"]
+        annotation = json.loads(patched.metadata.annotations[API_KEY_ANNOTATION])
+        self.assertIsNotNone(parse_iso_timestamp(annotation["lastUsedAt"]))
+
+    async def test_repeated_updates_within_interval_collapse_to_single_write(self):
+        await self.service._update_last_used("api-key-test")
+        await self.service._update_last_used("api-key-test")
+        await self.service._update_last_used("api-key-test")
+
+        self.v1.patch_namespaced_secret.assert_awaited_once()
+
+    async def test_update_after_interval_writes_again(self):
+        await self.service._update_last_used("api-key-test")
+
+        APIKeyService._last_used_cache[self._cache_key()] = (
+            datetime.now(timezone.utc) - timedelta(seconds=DEFAULT_API_KEY_LAST_USED_INTERVAL_SECONDS + 1)
+        )
+        await self.service._update_last_used("api-key-test")
+
+        self.assertEqual(self.v1.patch_namespaced_secret.await_count, 2)
+
+    async def test_interval_zero_writes_every_time(self):
+        with patch.dict('os.environ', {"API_KEY_LAST_USED_INTERVAL_SECONDS": "0"}):
+            await self.service._update_last_used("api-key-test")
+            await self.service._update_last_used("api-key-test")
+
+        self.assertEqual(self.v1.patch_namespaced_secret.await_count, 2)
+
+    async def test_concurrent_updates_collapse_to_single_write(self):
+        await asyncio.gather(*(self.service._update_last_used("api-key-test") for _ in range(5)))
+
+        self.v1.patch_namespaced_secret.assert_awaited_once()
+
+    async def test_failed_write_rolls_back_reservation(self):
+        self.v1.patch_namespaced_secret = AsyncMock(side_effect=RuntimeError("boom"))
+        await self.service._update_last_used("api-key-test")
+        self.assertNotIn(self._cache_key(), APIKeyService._last_used_cache)
+
+        self.v1.patch_namespaced_secret = AsyncMock(return_value=_api_key_secret("test"))
+        await self.service._update_last_used("api-key-test")
+        self.v1.patch_namespaced_secret.assert_awaited_once()
+
+    async def test_cache_is_scoped_per_namespace(self):
+        with patch(
+            'ark_api.services.api_keys.get_context',
+            return_value={"namespace": "other-namespace", "cluster": "test"},
+        ):
+            other = APIKeyService()
+
+        await self.service._update_last_used("api-key-test")
+        await other._update_last_used("api-key-test")
+
+        self.assertEqual(self.v1.patch_namespaced_secret.await_count, 2)
+
+
+class TestVerifyApiKeyEventLoop(unittest.IsolatedAsyncioTestCase):
+    """verify_api_key must not block the event loop while checking the bcrypt hash."""
+
+    @patch('ark_api.services.api_keys.get_context')
+    def setUp(self, mock_get_context):
+        mock_get_context.return_value = {"namespace": "test-namespace", "cluster": "test"}
+        self.service = APIKeyService()
+
+    def _mock_secret(self, hashed):
+        secret = Mock()
+        secret.type = "ark.mckinsey.com/api-key"
+        secret.metadata.uid = "test-uid-123"
+        secret.metadata.annotations = {
+            API_KEY_ANNOTATION: json.dumps({"name": "Test Key", "createdAt": "2024-01-01T00:00:00+00:00"})
+        }
+        secret.data = {
+            "public_key": base64.b64encode(b"pk-ark-test").decode(),
+            "secret_key_hash": base64.b64encode(hashed.encode()).decode(),
+            "is_active": base64.b64encode(b"true").decode(),
+        }
+        return secret
+
+    @patch('ark_api.services.api_keys.create_api_client')
+    @patch('ark_api.services.api_keys.client.CoreV1Api')
+    async def test_verify_api_key_keeps_event_loop_responsive(self, mock_v1_api, mock_api_client):
+        mock_api_client.return_value.__aenter__.return_value = AsyncMock()
+        secret_key = "sk-ark-test-secret"
+        hashed = self.service._hash_secret_key(secret_key)
+        mock_secret = self._mock_secret(hashed)
+        mock_v1_api.return_value.read_namespaced_secret = AsyncMock(return_value=mock_secret)
+        mock_v1_api.return_value.patch_namespaced_secret = AsyncMock(return_value=mock_secret)
+
+        started = time.perf_counter()
+        self.service._verify_secret_key(secret_key, hashed)
+        single_check = time.perf_counter() - started
+
+        gaps = []
+        stop = asyncio.Event()
+
+        async def ticker():
+            while not stop.is_set():
+                tick = time.perf_counter()
+                await asyncio.sleep(0.005)
+                gaps.append(time.perf_counter() - tick)
+
+        ticker_task = asyncio.create_task(ticker())
+        await asyncio.sleep(0.02)
+        results = await asyncio.gather(
+            *(self.service.verify_api_key("pk-ark-test", secret_key) for _ in range(3))
+        )
+        stop.set()
+        await ticker_task
+
+        self.assertTrue(all(result is not None for result in results))
+        self.assertLess(max(gaps), single_check / 2)
+
+    @patch('ark_api.services.api_keys.create_api_client')
+    @patch('ark_api.services.api_keys.client.CoreV1Api')
+    async def test_verify_api_key_runs_one_secret_check_at_a_time(self, mock_v1_api, mock_api_client):
+        mock_api_client.return_value.__aenter__.return_value = AsyncMock()
+        mock_secret = self._mock_secret("unused-hash")
+        mock_v1_api.return_value.read_namespaced_secret = AsyncMock(return_value=mock_secret)
+        mock_v1_api.return_value.patch_namespaced_secret = AsyncMock(return_value=mock_secret)
+
+        lock = threading.Lock()
+        running = 0
+        peak = 0
+
+        def slow_check(secret_key, hashed):
+            nonlocal running, peak
+            with lock:
+                running += 1
+                peak = max(peak, running)
+            time.sleep(0.05)
+            with lock:
+                running -= 1
+            return True
+
+        with patch.object(self.service, "_verify_secret_key", side_effect=slow_check):
+            results = await asyncio.gather(
+                *(self.service.verify_api_key("pk-ark-test", "sk-ark-test-secret") for _ in range(5))
+            )
+
+        self.assertTrue(all(result is not None for result in results))
+        self.assertEqual(peak, 1)
 
 
 if __name__ == '__main__':

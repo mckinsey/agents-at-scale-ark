@@ -14,6 +14,11 @@ type ApprovalRequiredError struct {
 	ToolCalls []ToolCall
 	Config    *arkv1alpha1.ToolApprovalConfig
 	Context   *ExecutionContext
+	// InTurnMessages holds the assistant/tool messages this turn produced before
+	// the gated tool call (e.g. earlier tool iterations). It excludes the gated
+	// assistant message itself, which the resume path reconstructs from ToolCalls.
+	// The caller persists these so resume can rebuild the full turn history.
+	InTurnMessages []Message
 }
 
 func (e *ApprovalRequiredError) Error() string {

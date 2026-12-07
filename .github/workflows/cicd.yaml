@@ -67,6 +67,7 @@ jobs:
       - uses: actions/checkout@v6
 
       - name: Detect new vulnerabilities
+        if: github.event_name == 'pull_request'
         uses: AikidoSec/github-actions-workflow@v1.0.13
         with:
           secret-key: ${{ secrets.AIKIDO_SECRET_KEY }}
@@ -317,6 +318,9 @@ jobs:
           - path: ark
             image: ark-controller
           - path: ark
+            image: ark-controller-migrate
+            dockerfile: Dockerfile.migrate
+          - path: ark
             image: ark-completions
             dockerfile: Dockerfile.completions
           - path: services/ark-api
@@ -336,6 +340,8 @@ jobs:
             image: ark-mcp
             install-uv: true
             prebuild: "make ark-mcp-deps && mkdir -p services/ark-mcp/ark-mcp/out && cp out/ark-sdk/py-sdk/dist/ark_sdk-*.whl services/ark-mcp/ark-mcp/out/"
+          - path: services/argo-workflows/exporter
+            image: argo-workflows-exporter
           - path: tools/ark-cli
             image: ark-cli
             prebuild: "make ark-cli-build"
@@ -388,12 +394,14 @@ jobs:
       matrix:
         image:
           - ark-controller
+          - ark-controller-migrate
           - ark-completions
           - ark-api
           - ark-dashboard
           - ark-broker
           - ark-broker-migrate
           - ark-mcp
+          - argo-workflows-exporter
           - ark-cli
           - ark-tools
     steps:

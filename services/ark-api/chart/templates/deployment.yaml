@@ -8,7 +8,9 @@ metadata:
     {{- toYaml . | nindent 4 }}
     {{- end }}
 spec:
-  replicas: 1
+  {{- if not .Values.autoscaling.enabled }}
+  replicas: {{ .Values.replicaCount }}
+  {{- end }}
   selector:
     matchLabels:
       app: {{ .Values.app.name }}
@@ -22,6 +24,15 @@ spec:
         {{- end }}
     spec:
       serviceAccountName: {{ .Values.serviceAccount.name }}
+      {{- if .Values.topologySpread.enabled }}
+      topologySpreadConstraints:
+        - maxSkew: {{ .Values.topologySpread.maxSkew }}
+          topologyKey: {{ .Values.topologySpread.topologyKey }}
+          whenUnsatisfiable: {{ .Values.topologySpread.whenUnsatisfiable }}
+          labelSelector:
+            matchLabels:
+              app: {{ .Values.app.name }}
+      {{- end }}
       {{- if .Values.app.podSecurityContext }}
       securityContext:
         {{- toYaml .Values.app.podSecurityContext | nindent 8 }}
@@ -59,6 +70,10 @@ spec:
             - name: IMPERSONATION_PREFIX
               value: {{ .Values.impersonation.prefix | quote }}
             {{- end }}
+            {{- end }}
+            {{- with (dig "argoServer" "tokenFile" "" .Values.AsMap) }}
+            - name: ARGO_SERVER_TOKEN_FILE
+              value: {{ . | quote }}
             {{- end }}
           {{- if .Values.app.envFrom }}
           envFrom:
