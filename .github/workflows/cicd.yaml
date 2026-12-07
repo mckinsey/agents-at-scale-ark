@@ -61,23 +61,12 @@ jobs:
     secrets: inherit
 
   # Security scan with Aikido
-  aikido-scan:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-
-      - name: Detect new vulnerabilities
-        if: github.event_name == 'pull_request'
-        uses: AikidoSec/github-actions-workflow@v1.0.13
-        with:
-          secret-key: ${{ secrets.AIKIDO_SECRET_KEY }}
-          minimum-severity: 'CRITICAL'
-          fail-on-dependency-scan: true
-          fail-on-sast-scan: false
-          fail-on-iac-scan: false
-          fail-on-timeout: true
-          post-scan-status-comment: 'only_if_new_findings'
-          github-token: ${{ secrets.GITHUB_TOKEN }}
+  #
+  # Source and dependency PR gating is handled by Aikido's connected GitHub App
+  # (the "PR checks app"), which posts a status check directly on pull requests.
+  # Aikido's API rejects running the github-actions-workflow Action on a repo
+  # that is already protected by the PR checks app, so there is no CI job for it
+  # here. Container images are still scanned in CI via aikido-container-scan.
 
   # Build and test Ark itself.
   build-and-test-ark:
@@ -421,10 +410,35 @@ jobs:
           docker pull "$IMAGE"
           docker run --rm \
             -v /var/run/docker.sock:/var/run/docker.sock \
+            -v "$PWD":/scan -w /scan \
             aikidosecurity/local-scanner \
             image-scan "$IMAGE" \
             --apikey ${{ secrets.AIKIDO_API_KEY }} \
-            --fail-on critical
+            --fail-on critical \
+            --gating-result-output "aikido-findings-${{ matrix.image }}.json"
+
+      - name: Show findings
+        if: always()
+        run: |
+          f="aikido-findings-${{ matrix.image }}.json"
+          [ -f "$f" ] || { echo "No findings file produced."; exit 0; }
+          {
+            echo "### Aikido findings: ${{ matrix.image }}"
+            echo '```json'
+            cat "$f"
+            echo
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          cat "$f"
+
+      - name: Upload findings
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: aikido-findings-${{ matrix.image }}
+          path: "aikido-findings-${{ matrix.image }}.json"
+          if-no-files-found: ignore
+          retention-days: 30
 
       - name: Cleanup local image
         if: always()
@@ -1403,7 +1417,6 @@ jobs:
         e2e-ark-cli,
         e2e-tests-llm,
         e2e-tests-third-party-webhooks,
-        aikido-scan,
         aikido-container-scan,
         build-and-test-ark,
         build-and-test-services,
