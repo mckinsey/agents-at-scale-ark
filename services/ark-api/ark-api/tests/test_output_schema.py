@@ -31,6 +31,12 @@ class TestValidateOutputSchema(unittest.TestCase):
     def test_rejects_invalid_json(self):
         self.assertEqual(validate_output_schema("{not json"), INVALID_JSON_MESSAGE)
 
+    def test_rejects_non_standard_constants(self):
+        for constant in ("NaN", "Infinity", "-Infinity"):
+            with self.subTest(constant=constant):
+                value = '{"type": "object", "default": ' + constant + "}"
+                self.assertEqual(validate_output_schema(value), INVALID_JSON_MESSAGE)
+
     def test_rejects_non_object(self):
         for value in ("[]", '"text"', "1", "null"):
             with self.subTest(value=value):
