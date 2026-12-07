@@ -54,10 +54,15 @@ func (r *MemoryReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 	}
 
 	// State machine approach following MCPServer pattern
+	if memory.Status.Phase == statusReady {
+		if r.addressUnchanged(ctx, memory) {
+			return ctrl.Result{}, nil
+		}
+		log.Info("Memory address changed; re-resolving", "memory", memory.Name)
+	}
+
 	switch memory.Status.Phase {
-	case statusReady:
-		return ctrl.Result{}, nil
-	case statusRunning, statusError:
+	case statusReady, statusRunning, statusError:
 		// error is retryable, not terminal
 		return r.processMemory(ctx, memory)
 	default:
@@ -66,6 +71,11 @@ func (r *MemoryReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 		}
 		return ctrl.Result{}, nil
 	}
+}
+
+func (r *MemoryReconciler) addressUnchanged(ctx context.Context, memory arkv1alpha1.Memory) bool {
+	resolved, err := r.getResolver().ResolveValueSource(ctx, memory.Spec.Address, memory.Namespace)
+	return err == nil && memory.Status.LastResolvedAddress != nil && *memory.Status.LastResolvedAddress == resolved
 }
 
 func (r *MemoryReconciler) getResolver() *common.ValueSourceResolver {
