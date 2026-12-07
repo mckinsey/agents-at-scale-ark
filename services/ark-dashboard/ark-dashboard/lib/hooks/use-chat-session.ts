@@ -34,7 +34,7 @@ import {
 } from '@/lib/hooks/use-resume-pending-approval';
 import { useResumeRunningQuery } from '@/lib/hooks/use-resume-running-query';
 import { useStickyScroll } from '@/lib/hooks/use-sticky-scroll';
-import { chatService } from '@/lib/services';
+import { chatService, queryWatchService } from '@/lib/services';
 import {
   type BrokerUnavailableError,
   type ChatResponse,
@@ -557,6 +557,10 @@ export function useChatSession({
         { role: 'assistant', content: '' } as ExtendedChatMessage,
       ]);
 
+      const streamAbortController = chatStreamAbortControllerRef.current;
+      let forceClosePhase: string | undefined;
+      let forceCloseTimer: ReturnType<typeof setTimeout> | undefined;
+
       const { queryName: streamQueryName, chunks } =
         await chatService.startStreamChatResponse(
           namespace,
@@ -567,10 +571,24 @@ export function useChatSession({
             sessionId,
             conversationId,
             timeout: queryTimeout,
-            abortSignal: chatStreamAbortControllerRef.current.signal,
+            abortSignal: streamAbortController.signal,
             parameters: turnRequest.parameters,
             overrides: turnRequest.overrides,
             annotations: outputSchemaAnnotations,
+            onQueryPhase: phase => {
+              setProcessingPhase(phase);
+              if (
+                phase !== 'done' &&
+                phase !== 'error' &&
+                phase !== 'canceled'
+              ) {
+                return;
+              }
+              forceCloseTimer ??= setTimeout(() => {
+                forceClosePhase = phase;
+                streamAbortController.abort();
+              }, STREAM_TERMINAL_STOP_GRACE_MS);
+            },
           },
         );
 
@@ -593,36 +611,10 @@ export function useChatSession({
         },
       };
 
-      const streamAbortController = chatStreamAbortControllerRef.current;
-      let forceClosePhase: string | undefined;
-      let forceCloseTimer: ReturnType<typeof setTimeout> | undefined;
-
-      const stopPhasePolling = await chatService.streamQueryStatus(
-        namespace,
-        streamQueryName,
-        status => {
-          if (status && typeof status === 'object' && 'phase' in status) {
-            const phase = (status as { phase?: string }).phase;
-            setProcessingPhase(phase);
-          }
-        },
-        undefined,
-        phase => {
-          if (phase !== 'done' && phase !== 'error' && phase !== 'canceled') {
-            return;
-          }
-          forceCloseTimer ??= setTimeout(() => {
-            forceClosePhase = phase;
-            streamAbortController.abort();
-          }, STREAM_TERMINAL_STOP_GRACE_MS);
-        },
-      );
-
       for await (const chunk of streamUntilForceClose(
         chunks,
         () => forceClosePhase !== undefined,
         () => {
-          stopPhasePolling();
           if (forceCloseTimer) clearTimeout(forceCloseTimer);
         },
       )) {
@@ -704,48 +696,57 @@ export function useChatSession({
       setActiveQueryName(queryName);
 
       let pollingStopped = false;
+      const changes = queryWatchService.open(namespace, queryName);
       stopPollingRef.current = () => {
         pollingStopped = true;
+        changes.close();
       };
 
-      while (!pollingStopped) {
-        try {
-          const result = await chatService.getQueryResult(namespace, queryName);
-          if (leavingRef.current) return false;
+      try {
+        while (!pollingStopped) {
+          try {
+            const result = await chatService.getQueryResult(
+              namespace,
+              queryName,
+            );
+            if (leavingRef.current) return false;
 
-          setProcessingPhase(result.status);
+            setProcessingPhase(result.status);
 
-          if (result.terminal) {
-            applyMemoryLookup(result.memoryLookup, queryName);
-            await syncConversationId(queryName);
+            if (result.terminal) {
+              applyMemoryLookup(result.memoryLookup, queryName);
+              await syncConversationId(queryName);
 
-            const resultMessages = buildPollResultMessages(result, queryName);
-            if (resultMessages.length > 0) {
-              updateChatMessages(prev => [...prev, ...resultMessages]);
+              const resultMessages = buildPollResultMessages(result, queryName);
+              if (resultMessages.length > 0) {
+                updateChatMessages(prev => [...prev, ...resultMessages]);
+              }
+              return !result.transportError;
             }
-            return !result.transportError;
+          } catch (err) {
+            console.error('Error polling query status:', err);
+            if (!leavingRef.current) {
+              updateChatMessages(prev => [
+                ...prev,
+                {
+                  role: 'assistant',
+                  content: 'Error while processing query',
+                  metadata: {
+                    status: 'failed',
+                    queryName,
+                  },
+                } as ExtendedChatMessage,
+              ]);
+            }
+            return false;
           }
-        } catch (err) {
-          console.error('Error polling query status:', err);
-          if (!leavingRef.current) {
-            updateChatMessages(prev => [
-              ...prev,
-              {
-                role: 'assistant',
-                content: 'Error while processing query',
-                metadata: {
-                  status: 'failed',
-                  queryName,
-                },
-              } as ExtendedChatMessage,
-            ]);
-          }
-          return false;
-        }
 
-        await new Promise(resolve => setTimeout(resolve, 1000));
+          await changes.wait(1000);
+        }
+        return false;
+      } finally {
+        changes.close();
       }
-      return false;
     },
     [
       applyMemoryLookup,
@@ -1032,8 +1033,10 @@ export function useChatSession({
     setIsWaitingForApprovalResponse(true);
 
     let pollingStopped = false;
+    const changes = queryWatchService.open(namespace, queryName);
     stopPollingRef.current = () => {
       pollingStopped = true;
+      changes.close();
     };
 
     const startTime = Date.now();
@@ -1052,7 +1055,7 @@ export function useChatSession({
         break;
       }
 
-      await new Promise(resolve => setTimeout(resolve, 2000));
+      await changes.wait(2000);
 
       try {
         const result = await chatService.getQueryResult(namespace, queryName);
@@ -1073,6 +1076,7 @@ export function useChatSession({
       }
     }
 
+    changes.close();
     setIsWaitingForApprovalResponse(false);
   }, [
     namespace,

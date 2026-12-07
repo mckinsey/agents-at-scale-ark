@@ -41,6 +41,7 @@ export {
 export { mcpServersService, type MCPServer } from './mcp-servers';
 export { toolsService, type Tool } from './tools';
 export { queriesService } from './queries';
+export { queryWatchService } from './query-watch';
 export { secretsService, type Secret } from './secrets';
 export {
   configurationsService,

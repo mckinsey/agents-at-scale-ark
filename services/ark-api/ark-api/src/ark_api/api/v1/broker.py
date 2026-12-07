@@ -9,7 +9,6 @@ from urllib.parse import urlencode
 import httpx
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import StreamingResponse, JSONResponse
-from kubernetes_asyncio import client as k8s_client, watch as k8s_watch
 from kubernetes_asyncio.client.rest import ApiException
 from ark_sdk.impersonation import ImpersonationConfig
 from ark_sdk.k8s import get_context
@@ -19,13 +18,11 @@ from ark_sdk.client import with_ark_client
 from ...auth.dependencies import get_impersonation_config
 from ...constants.query_param_descriptions import NAMESPACE_DESCRIPTION
 from ...constants.query_phases import QUERY_PHASE_ERROR, TERMINAL_QUERY_PHASES
-from ...core.constants import GROUP
 
 from ...utils.memory_client import get_memory_service_address, get_all_memory_resources
-from ...utils.query_watch import query_error_message
+from ...utils.query_watch import QueryDeletedError, query_error_message, watch_query
 from ...utils.streaming import StreamingErrorResponse
 from ...utils.url_validation import validate_path_segment, build_safe_url, validate_and_build_url
-from .client_utils import get_impersonating_api_client
 
 logger = logging.getLogger(__name__)
 
@@ -35,7 +32,6 @@ VERSION = "v1alpha1"
 BROKER_CONNECT_TIMEOUT = float(os.getenv('BROKER_CONNECT_TIMEOUT', '10.0'))
 BROKER_CHUNK_IDLE_TIMEOUT_SECONDS = float(os.getenv('BROKER_CHUNK_IDLE_TIMEOUT_SECONDS', '330'))
 CHUNK_TERMINAL_GRACE_SECONDS = 3.0
-QUERY_WATCH_TIMEOUT_SECONDS = 300
 
 SSE_DONE_LINE = "data: [DONE]"
 SSE_DONE_EVENT = f"{SSE_DONE_LINE}\n\n"
@@ -124,6 +120,11 @@ def sse_error_event(message: str, error_type: str, code: str) -> str:
     return f"data: {json.dumps(error)}\n\n"
 
 
+def query_phase_event(phase: str) -> str:
+    """Format a Query phase change as a named SSE event, ignored by data-only clients."""
+    return f"event: query_phase\ndata: {json.dumps({'phase': phase})}\n\n"
+
+
 def terminal_sse_events(status: dict) -> list[str]:
     """Build the closing SSE events for a Query that reached a terminal phase."""
     if status.get("phase") != QUERY_PHASE_ERROR:
@@ -147,11 +148,17 @@ class QueryPhaseTracker:
         self.impersonation = impersonation
         self.closing_events: list[str] = []
         self.terminal = asyncio.Event()
+        self.phase: Optional[str] = None
+        self.phase_changed = asyncio.Event()
 
     def observe(self, query: dict) -> bool:
         """Record the Query's state and return True once it is terminal."""
         status = query.get("status") or {}
-        if status.get("phase") in TERMINAL_QUERY_PHASES:
+        phase = status.get("phase")
+        if phase and phase != self.phase:
+            self.phase = phase
+            self.phase_changed.set()
+        if phase in TERMINAL_QUERY_PHASES:
             self.finish(terminal_sse_events(status))
             return True
         return False
@@ -162,46 +169,17 @@ class QueryPhaseTracker:
 
     async def run(self) -> None:
         """Track the phase until it is terminal. Raises when tracking cannot continue."""
-        async with get_impersonating_api_client(self.impersonation) as api:
-            custom_api = k8s_client.CustomObjectsApi(api)
-            while True:
-                try:
-                    query = await custom_api.get_namespaced_custom_object(
-                        GROUP, VERSION, self.namespace, "queries", self.query_name
-                    )
-                except ApiException as e:
-                    if e.status == 404 and self.namespace_given:
-                        self.finish([sse_error_event("Query not found", "server_error", "query_not_found"), SSE_DONE_EVENT])
-                        return
-                    raise
+        try:
+            async for query in watch_query(self.query_name, self.namespace, self.impersonation):
                 if self.observe(query):
                     return
-                try:
-                    if await self.watch(custom_api, query["metadata"]["resourceVersion"]):
-                        return
-                except ApiException as e:
-                    if e.status != 410:
-                        raise
-
-    async def watch(self, custom_api, resource_version: str) -> bool:
-        """Watch until the Query is terminal (True) or the watch closes (False)."""
-        async with k8s_watch.Watch() as query_watch:
-            async for event in query_watch.stream(
-                custom_api.list_namespaced_custom_object,
-                group=GROUP,
-                version=VERSION,
-                namespace=self.namespace,
-                plural="queries",
-                field_selector=f"metadata.name={self.query_name}",
-                resource_version=resource_version,
-                timeout_seconds=QUERY_WATCH_TIMEOUT_SECONDS,
-            ):
-                if event["type"] == "DELETED":
-                    self.finish([sse_error_event("Query was deleted", "server_error", "query_deleted"), SSE_DONE_EVENT])
-                    return True
-                if event["type"] in ("ADDED", "MODIFIED") and self.observe(event["raw_object"]):
-                    return True
-        return False
+        except QueryDeletedError:
+            self.finish([sse_error_event("Query was deleted", "server_error", "query_deleted"), SSE_DONE_EVENT])
+        except ApiException as e:
+            if e.status == 404 and self.namespace_given:
+                self.finish([sse_error_event("Query not found", "server_error", "query_not_found"), SSE_DONE_EVENT])
+                return
+            raise
 
 
 def report_tracker_failure(task: asyncio.Task, query_name: str) -> None:
@@ -228,6 +206,7 @@ async def watch_chunks_until_terminal(
     tracker_task = asyncio.create_task(tracker.run())
     tracker_task.add_done_callback(lambda task: report_tracker_failure(task, query_name))
     terminal_wait = asyncio.ensure_future(tracker.terminal.wait())
+    phase_wait = asyncio.ensure_future(tracker.phase_changed.wait())
     stream = proxy_sse_stream(url)
     next_line = asyncio.ensure_future(anext(stream))
     loop = asyncio.get_running_loop()
@@ -235,7 +214,7 @@ async def watch_chunks_until_terminal(
     grace_deadline = None
     try:
         while True:
-            waiters = {next_line}
+            waiters = {next_line, phase_wait}
             if grace_deadline is None:
                 waiters.add(terminal_wait)
                 deadline = last_line_at + BROKER_CHUNK_IDLE_TIMEOUT_SECONDS
@@ -259,6 +238,12 @@ async def watch_chunks_until_terminal(
                 next_line = asyncio.ensure_future(anext(stream))
                 continue
 
+            if phase_wait in done:
+                tracker.phase_changed.clear()
+                yield query_phase_event(tracker.phase)
+                phase_wait = asyncio.ensure_future(tracker.phase_changed.wait())
+                continue
+
             if grace_deadline is None and terminal_wait in done:
                 grace_deadline = loop.time() + CHUNK_TERMINAL_GRACE_SECONDS
                 continue
@@ -279,7 +264,7 @@ async def watch_chunks_until_terminal(
             yield SSE_DONE_EVENT
             return
     finally:
-        tasks = (next_line, terminal_wait, tracker_task)
+        tasks = (next_line, terminal_wait, phase_wait, tracker_task)
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)

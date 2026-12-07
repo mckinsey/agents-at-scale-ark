@@ -474,106 +474,6 @@ describe('chatService', () => {
     });
   });
 
-  describe('streamQueryStatus', () => {
-    it('should poll until terminal status', async () => {
-      vi.mocked(apiClient.get)
-        .mockResolvedValueOnce({
-          name: 'query-123',
-          status: { phase: 'pending' },
-        })
-        .mockResolvedValueOnce({
-          name: 'query-123',
-          status: { phase: 'running' },
-        })
-        .mockResolvedValueOnce({
-          name: 'query-123',
-          status: { phase: 'done', response: { content: 'Complete' } },
-        });
-
-      const onUpdate = vi.fn();
-      await chatService.streamQueryStatus('default', 'query-123', onUpdate, 10);
-
-      await vi.waitFor(
-        () => {
-          expect(onUpdate).toHaveBeenCalledTimes(3);
-        },
-        { timeout: 1000 },
-      );
-
-      expect(onUpdate).toHaveBeenNthCalledWith(1, { phase: 'pending' });
-      expect(onUpdate).toHaveBeenNthCalledWith(2, { phase: 'running' });
-      expect(onUpdate).toHaveBeenNthCalledWith(3, {
-        phase: 'done',
-        response: { content: 'Complete' },
-      });
-    });
-
-    it('should stop polling on terminal status', async () => {
-      vi.mocked(apiClient.get).mockResolvedValue({
-        name: 'query-123',
-        status: { phase: 'done' },
-      });
-
-      const onUpdate = vi.fn();
-      await chatService.streamQueryStatus('default', 'query-123', onUpdate, 10);
-
-      await vi.waitFor(
-        () => {
-          expect(onUpdate).toHaveBeenCalledTimes(1);
-        },
-        { timeout: 1000 },
-      );
-    });
-
-    it('should return stop function', async () => {
-      vi.mocked(apiClient.get).mockResolvedValue({
-        name: 'query-123',
-        status: { phase: 'running' },
-      });
-
-      const onUpdate = vi.fn();
-      const stop = await chatService.streamQueryStatus('default', 'query-123', onUpdate, 50);
-
-      await vi.waitFor(
-        () => {
-          expect(onUpdate).toHaveBeenCalledTimes(1);
-        },
-        { timeout: 200 },
-      );
-
-      stop();
-
-      const callCountBeforeStop = onUpdate.mock.calls.length;
-      await new Promise(resolve => setTimeout(resolve, 150));
-      expect(onUpdate).toHaveBeenCalledTimes(callCountBeforeStop);
-    });
-
-    it('should handle polling errors gracefully', async () => {
-      vi.mocked(apiClient.get)
-        .mockRejectedValueOnce(new Error('Network error'))
-        .mockResolvedValueOnce({
-          name: 'query-123',
-          status: { phase: 'done' },
-        });
-
-      const consoleErrorSpy = vi
-        .spyOn(console, 'error')
-        .mockImplementation(() => {});
-      const onUpdate = vi.fn();
-
-      await chatService.streamQueryStatus('default', 'query-123', onUpdate, 10);
-
-      await vi.waitFor(
-        () => {
-          expect(consoleErrorSpy).toHaveBeenCalled();
-        },
-        { timeout: 1000 },
-      );
-
-      consoleErrorSpy.mockRestore();
-    });
-  });
-
   describe('parseSSEChunk', () => {
     it('should parse valid SSE data line', () => {
       const line = 'data: {"id":"1","content":"hello"}';
@@ -622,6 +522,80 @@ describe('chatService', () => {
       const result = chatService.parseSSEChunk(line);
 
       expect(result).toEqual({ id: '1' });
+    });
+  });
+
+  describe('parseQueryPhaseEvent', () => {
+    it('reads the phase from a query_phase event', () => {
+      expect(
+        chatService.parseQueryPhaseEvent(
+          'event: query_phase\ndata: {"phase":"provisioning"}',
+        ),
+      ).toBe('provisioning');
+    });
+
+    it('ignores data-only chunks and other events', () => {
+      expect(chatService.parseQueryPhaseEvent('data: {"content":"x"}')).toBeNull();
+      expect(
+        chatService.parseQueryPhaseEvent('event: other\ndata: {"phase":"done"}'),
+      ).toBeNull();
+      expect(
+        chatService.parseQueryPhaseEvent('event: query_phase\ndata: not-json'),
+      ).toBeNull();
+    });
+  });
+
+  describe('startStreamChatResponse query phases', () => {
+    const mockFetch = vi.fn();
+
+    beforeEach(() => {
+      globalThis.fetch = mockFetch;
+      vi.clearAllMocks();
+    });
+
+    it('reports phase events to onQueryPhase without yielding them as chunks', async () => {
+      const mockReader = {
+        read: vi
+          .fn()
+          .mockResolvedValueOnce({
+            done: false,
+            value: new TextEncoder().encode(
+              'event: query_phase\ndata: {"phase":"provisioning"}\n\ndata: {"content":"Hello"}\n\n',
+            ),
+          })
+          .mockResolvedValueOnce({
+            done: false,
+            value: new TextEncoder().encode(
+              'event: query_phase\ndata: {"phase":"done"}\n\ndata: [DONE]\n\n',
+            ),
+          })
+          .mockResolvedValueOnce({ done: true, value: undefined }),
+        cancel: vi.fn().mockResolvedValue(undefined),
+      };
+      mockFetch.mockResolvedValue({
+        ok: true,
+        body: { getReader: () => mockReader },
+      });
+      vi.mocked(apiClient.post).mockResolvedValue({ name: 'q-phase' });
+      const onQueryPhase = vi.fn();
+
+      const { chunks } = await chatService.startStreamChatResponse(
+        'default',
+        'test input',
+        'agent',
+        'TestAgent',
+        { onQueryPhase },
+      );
+      const received: Record<string, unknown>[] = [];
+      for await (const chunk of chunks) {
+        received.push(chunk);
+      }
+
+      expect(received).toEqual([{ content: 'Hello' }]);
+      expect(onQueryPhase.mock.calls).toEqual([['provisioning'], ['done']]);
+      expect(vi.mocked(apiClient.post).mock.calls[0][1]).not.toHaveProperty(
+        'onQueryPhase',
+      );
     });
   });
 

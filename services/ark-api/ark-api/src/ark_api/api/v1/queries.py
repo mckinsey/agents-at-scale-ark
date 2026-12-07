@@ -1,8 +1,13 @@
 """API routes for Query resources."""
 
+import asyncio
+import json
+import logging
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, Query, Request
-from typing import Optional
+from fastapi.responses import StreamingResponse
+from kubernetes_asyncio.client.rest import ApiException
+from typing import AsyncIterator, Optional
 from ark_sdk.models.query_v1alpha1 import QueryV1alpha1
 from ark_sdk.models.query_v1alpha1_spec import QueryV1alpha1Spec
 from ark_sdk.impersonation import ImpersonationConfig
@@ -14,6 +19,7 @@ from ...auth.dependencies import get_impersonation_config
 from ...auth.secret_scope import get_secret_scope
 from ...services.personal_secret_refs import enforce_personal_secret_refs, query_override_header_allows
 from ...utils.helpers import parse_iso_timestamp
+from ...utils.query_watch import QueryDeletedError, is_terminal, watch_query
 
 from ...models.queries import (
     QueryResponse,
@@ -29,8 +35,17 @@ router = APIRouter(
     tags=["queries"]
 )
 
+logger = logging.getLogger(__name__)
+
 # CRD configuration
 VERSION = "v1alpha1"
+
+WATCH_KEEPALIVE_SECONDS = 15
+WATCH_SSE_HEADERS = {
+    "Cache-Control": "no-cache",
+    "Connection": "keep-alive",
+    "X-Accel-Buffering": "no",
+}
 
 NAMESPACE_QUERY_DESCRIPTION = "Namespace for this request (defaults to current context)"
 
@@ -262,6 +277,78 @@ async def get_query(request: Request, query_name: str, namespace: Optional[str] 
         result = await ark_client.queries.a_get(query_name)
         
         return query_to_detail_response(result.to_dict())
+
+
+def _sse_event(event: str, data: dict) -> str:
+    return f"event: {event}\ndata: {json.dumps(data)}\n\n"
+
+
+async def _query_status_events(
+    query_name: str,
+    namespace: str,
+    impersonation: Optional[ImpersonationConfig],
+) -> AsyncIterator[str]:
+    """Relay Query changes as SSE events, with a comment while nothing changes."""
+    updates = watch_query(query_name, namespace, impersonation)
+    next_update = asyncio.ensure_future(anext(updates))
+    last_version = None
+    try:
+        while True:
+            done, _ = await asyncio.wait({next_update}, timeout=WATCH_KEEPALIVE_SECONDS)
+            if not done:
+                yield ": keepalive\n\n"
+                continue
+            try:
+                query = next_update.result()
+            except StopAsyncIteration:
+                return
+            except QueryDeletedError:
+                yield _sse_event("error", {"code": "query_deleted", "message": "Query was deleted"})
+                return
+            except ApiException as e:
+                logger.warning(f"Stopped watching Query {query_name}: {e.status} {e.reason}")
+                yield _sse_event("error", {"code": "watch_failed", "status": e.status, "message": e.reason})
+                return
+            terminal = is_terminal(query)
+            version = query["metadata"].get("resourceVersion")
+            if terminal or version != last_version:
+                last_version = version
+                body = query_to_detail_response(query).model_dump(mode="json")
+                yield _sse_event("final" if terminal else "status", body)
+            if terminal:
+                return
+            next_update = asyncio.ensure_future(anext(updates))
+    finally:
+        next_update.cancel()
+        await asyncio.gather(next_update, return_exceptions=True)
+        await updates.aclose()
+
+
+@router.get("/{query_name}/watch", response_class=StreamingResponse)
+@handle_k8s_errors(operation="get", resource_type="query")
+async def watch_query_status(
+    request: Request,
+    query_name: str,
+    namespace: Optional[str] = Query(None, description=NAMESPACE_QUERY_DESCRIPTION),
+    impersonation: Optional[ImpersonationConfig] = Depends(get_impersonation_config),
+) -> StreamingResponse:
+    """Stream a query's status as Server-Sent Events until it reaches a terminal phase.
+
+    Sends a `status` event with the query on connect and on every change, then
+    a `final` event with the terminal query, and closes the stream. An `error`
+    event ends the stream early; clients should then fall back to polling
+    `GET /v1/queries/{query_name}`. A comment line is sent every 15 seconds so
+    proxies keep an idle stream open.
+    """
+    async with with_ark_client(namespace, VERSION, impersonation=impersonation) as ark_client:
+        await ark_client.queries.a_get(query_name)
+        resolved_namespace = ark_client.namespace
+
+    return StreamingResponse(
+        _query_status_events(query_name, resolved_namespace, impersonation),
+        media_type="text/event-stream",
+        headers=WATCH_SSE_HEADERS,
+    )
 
 
 @router.put("/{query_name}", response_model=QueryDetailResponse)

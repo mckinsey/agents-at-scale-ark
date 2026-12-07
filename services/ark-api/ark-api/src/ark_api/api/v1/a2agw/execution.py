@@ -128,9 +128,9 @@ class ARKAgentExecutor(AgentExecutor):
 
             try:
                 # Process the query with timeout
-                result_co = self._process_query(user_message)
+                result_co = asyncio.create_task(self._process_query(user_message))
 
-                # Store the coroutine for potential cancellation
+                # Store the task for potential cancellation
                 async with self.tasks_lock:
                     self.active_coroutines[task_id] = result_co
 
@@ -168,6 +168,11 @@ class ARKAgentExecutor(AgentExecutor):
                         error_msg=f"Query timeout after {self.timeout}s"
                     )
                     await event_queue.enqueue_event(failure_event)
+
+                except asyncio.CancelledError:
+                    if asyncio.current_task().cancelling():
+                        raise
+                    logger.info(f"Task {task_id} - Query canceled")
 
             finally:
                 # Remove task and coroutine with lock
