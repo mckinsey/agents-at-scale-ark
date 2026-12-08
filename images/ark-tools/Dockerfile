@@ -14,7 +14,7 @@ RUN cd tools/fark && GOTOOLCHAIN=auto go mod download
 COPY tools/fark/cmd ./tools/fark/cmd
 RUN cd tools/fark && CGO_ENABLED=0 GOOS=linux GOTOOLCHAIN=auto go build -o /build/fark ./cmd/fark
 
-FROM node:24.22.1-alpine AS ark-builder
+FROM node:26.14.0-alpine AS ark-builder
 
 WORKDIR /build
 
@@ -27,7 +27,7 @@ COPY tools/ark-cli/templates ./templates
 
 RUN npx tsc && chmod +x dist/index.js
 
-FROM alpine:3.20
+FROM alpine:3.22
 
 WORKDIR /tools
 
