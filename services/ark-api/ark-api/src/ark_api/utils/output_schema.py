@@ -16,6 +16,10 @@ NOT_OBJECT_MESSAGE = "The schema must be a JSON object."
 ROOT_TYPE_MESSAGE = 'The root schema must have "type": "object".'
 
 
+def _reject_constant(name: str) -> Any:
+    raise ValueError(f"Invalid JSON constant: {name}")
+
+
 def _find_type_error(schema_type: Any, path: str) -> str | None:
     types = schema_type if isinstance(schema_type, list) else [schema_type]
     for entry in types:
@@ -78,7 +82,7 @@ def validate_output_schema(value: str) -> str | None:
     if not value.strip():
         return EMPTY_MESSAGE
     try:
-        parsed = json.loads(value)
+        parsed = json.loads(value, parse_constant=_reject_constant)
     except ValueError:
         return INVALID_JSON_MESSAGE
     if not isinstance(parsed, dict):
