@@ -1697,7 +1697,9 @@ class TestAgentsEndpoint(unittest.TestCase):
         schema_key = "executor-openai-responses.ark.mckinsey.com/output-schema"
         mock_client = self._mock_agent_update(mock_ark_client, {"prompt": "prompt"})
 
-        for value in ("", "{not json", '{"type": "string"}'):
+        deep_schema = '{"type":"object","properties":{"a":' * 1500 + '{"type":"string"}' + "}}" * 1500
+
+        for value in ("", "{not json", '{"type": "string"}', deep_schema):
             with self.subTest(value=value):
                 response = self.client.put(
                     "/v1/agents/test-agent?namespace=default",

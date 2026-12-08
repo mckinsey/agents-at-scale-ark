@@ -3,8 +3,10 @@ import { describe, expect, it } from 'vitest';
 import {
   OUTPUT_SCHEMA_ANNOTATION,
   OUTPUT_SCHEMA_INVALID_JSON_MESSAGE,
+  OUTPUT_SCHEMA_MAX_NESTING_DEPTH,
   OUTPUT_SCHEMA_NOT_OBJECT_MESSAGE,
   OUTPUT_SCHEMA_ROOT_TYPE_MESSAGE,
+  OUTPUT_SCHEMA_TOO_DEEP_MESSAGE,
   buildOutputSchemaAnnotationUpdate,
   formatOutputSchema,
   hasOutputSchemaAnnotation,
@@ -116,6 +118,34 @@ describe('validateOutputSchema', () => {
       OUTPUT_SCHEMA_NOT_OBJECT_MESSAGE,
     );
     expect(validateOutputSchema('null')).toBe(OUTPUT_SCHEMA_NOT_OBJECT_MESSAGE);
+  });
+});
+
+function nestedSchema(levels: number, leaf: string): string {
+  return (
+    '{"type":"object","properties":{"a":'.repeat(levels) +
+    leaf +
+    '}}'.repeat(levels)
+  );
+}
+
+describe('validateOutputSchema nesting depth', () => {
+  it('rejects deeply nested schemas without throwing', () => {
+    expect(validateOutputSchema(nestedSchema(1500, '{"type":"string"}'))).toBe(
+      OUTPUT_SCHEMA_TOO_DEEP_MESSAGE,
+    );
+  });
+
+  it('accepts schemas within the depth limit', () => {
+    const levels = OUTPUT_SCHEMA_MAX_NESTING_DEPTH / 2 - 1;
+    expect(
+      validateOutputSchema(nestedSchema(levels, '{"type":"object"}')),
+    ).toBeNull();
+  });
+
+  it('ignores brackets inside strings', () => {
+    const value = `{"type":"object","description":"${'{['.repeat(200)}\\""}`;
+    expect(validateOutputSchema(value)).toBeNull();
   });
 });
 

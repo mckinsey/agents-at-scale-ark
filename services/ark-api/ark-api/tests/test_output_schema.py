@@ -3,8 +3,10 @@ import unittest
 from ark_api.utils.output_schema import (
     EMPTY_MESSAGE,
     INVALID_JSON_MESSAGE,
+    MAX_NESTING_DEPTH,
     NOT_OBJECT_MESSAGE,
     ROOT_TYPE_MESSAGE,
+    TOO_DEEP_MESSAGE,
     validate_output_schema,
 )
 
@@ -65,6 +67,28 @@ class TestValidateOutputSchema(unittest.TestCase):
         for value, expected in cases.items():
             with self.subTest(value=value):
                 self.assertEqual(validate_output_schema(value), expected)
+
+    def test_rejects_deeply_nested_schema(self):
+        depth = 1500
+        value = (
+            '{"type":"object","properties":{"a":' * depth
+            + '{"type":"string"}'
+            + "}}" * depth
+        )
+        self.assertEqual(validate_output_schema(value), TOO_DEEP_MESSAGE)
+
+    def test_accepts_schema_at_depth_limit(self):
+        depth = MAX_NESTING_DEPTH // 2
+        value = (
+            '{"type":"object","properties":{"a":' * (depth - 1)
+            + '{"type":"object"}'
+            + "}}" * (depth - 1)
+        )
+        self.assertIsNone(validate_output_schema(value))
+
+    def test_ignores_brackets_inside_strings(self):
+        value = '{"type": "object", "description": "' + "{[" * 200 + '\\"' + '"}'
+        self.assertIsNone(validate_output_schema(value))
 
 
 if __name__ == "__main__":
