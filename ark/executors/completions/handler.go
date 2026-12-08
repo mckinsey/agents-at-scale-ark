@@ -214,6 +214,7 @@ func (h *Handler) ProcessMessage(
 				return nil, subTargetApprovalError(state.target.Name, approvalErr)
 			}
 			h.saveInputMessagesToMemory(ctx, state)
+			h.saveInTurnMessagesToMemory(ctx, state, approvalErr.InTurnMessages)
 			return h.handleApprovalRequired(ctx, state, approvalErr), nil
 		}
 
@@ -1103,6 +1104,22 @@ func (h *Handler) saveInputMessagesToMemory(ctx context.Context, state *executio
 		log.Error(err, "failed to save input messages to memory before approval")
 	} else {
 		log.Info("Successfully saved input messages to memory before first approval")
+	}
+}
+
+// saveInTurnMessagesToMemory persists the assistant/tool messages produced this
+// turn before the gated tool call, so resume rebuilds the full turn history
+// instead of losing the work the agent already did (e.g. earlier tool calls).
+func (h *Handler) saveInTurnMessagesToMemory(ctx context.Context, state *executionState, inTurnMessages []Message) {
+	if state.memory == nil || len(inTurnMessages) == 0 {
+		return
+	}
+
+	log := logf.FromContext(ctx)
+	log.Info("Saving in-turn messages to memory before first approval", "messageCount", len(inTurnMessages), "queryName", state.query.Name)
+
+	if err := state.memory.AddMessages(ctx, state.query.Name, inTurnMessages); err != nil {
+		log.Error(err, "failed to save in-turn messages to memory before approval")
 	}
 }
 
