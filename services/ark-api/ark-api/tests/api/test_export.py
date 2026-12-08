@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 from fastapi.testclient import TestClient
+from kubernetes_asyncio.client.rest import ApiException
 
 os.environ["AUTH_MODE"] = "open"
 
@@ -321,13 +322,22 @@ class TestCollectResources(unittest.TestCase):
 
 
 
+def _fake_api_client():
+    """Patchable stand-in for create_api_client / get_impersonating_api_client."""
+    api_client = MagicMock()
+    api_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
+    api_client.return_value.__aexit__ = AsyncMock(return_value=False)
+    return api_client
+
+
 class TestExportHistoryNamespace(unittest.TestCase):
     """Tests that export history ConfigMap operations use the namespace from
     the service account token, not a hardcoded value."""
 
     @patch('ark_api.api.v1.export.EXPORT_CONFIGMAP_NAMESPACE', 'token-namespace')
+    @patch('ark_api.api.v1.export.create_api_client', new_callable=_fake_api_client)
     @patch('ark_api.api.v1.export.client')
-    def test_get_export_history_reads_from_token_namespace(self, mock_client):
+    def test_get_export_history_reads_from_token_namespace(self, mock_client, _mock_api_client):
         """get_export_history reads the ConfigMap from the token-file namespace."""
         mock_v1 = MagicMock()
         mock_client.CoreV1Api.return_value = mock_v1
@@ -336,48 +346,82 @@ class TestExportHistoryNamespace(unittest.TestCase):
             'last_export': '2024-01-01T00:00:00',
             'export_count': 3
         })}
-        mock_v1.read_namespaced_config_map.return_value = mock_cm
+        mock_v1.read_namespaced_config_map = AsyncMock(return_value=mock_cm)
 
         result = asyncio.run(get_export_history())
 
-        mock_v1.read_namespaced_config_map.assert_called_once_with(
+        mock_v1.read_namespaced_config_map.assert_awaited_once_with(
             name='ark-export-metadata',
             namespace='token-namespace'
         )
         self.assertEqual(result['export_count'], 3)
 
-    @patch('ark_api.api.v1.export.EXPORT_CONFIGMAP_NAMESPACE', 'token-namespace')
+    @patch('ark_api.api.v1.export.create_api_client', new_callable=_fake_api_client)
     @patch('ark_api.api.v1.export.client')
-    def test_update_export_history_patches_configmap_in_token_namespace(self, mock_client):
+    def test_get_export_history_returns_empty_when_configmap_missing(self, mock_client, _mock_api_client):
+        """get_export_history returns an empty history when the ConfigMap does not exist."""
+        mock_v1 = MagicMock()
+        mock_client.CoreV1Api.return_value = mock_v1
+        mock_v1.read_namespaced_config_map = AsyncMock(side_effect=ApiException(status=404))
+
+        self.assertEqual(asyncio.run(get_export_history()), {})
+
+    @patch('ark_api.api.v1.export.create_api_client', new_callable=_fake_api_client)
+    @patch('ark_api.api.v1.export.client')
+    def test_get_export_history_raises_other_api_errors(self, mock_client, _mock_api_client):
+        """get_export_history propagates Kubernetes errors other than 404."""
+        mock_v1 = MagicMock()
+        mock_client.CoreV1Api.return_value = mock_v1
+        mock_v1.read_namespaced_config_map = AsyncMock(side_effect=ApiException(status=403))
+
+        with self.assertRaises(ApiException):
+            asyncio.run(get_export_history())
+
+    @patch('ark_api.api.v1.export.EXPORT_CONFIGMAP_NAMESPACE', 'token-namespace')
+    @patch('ark_api.api.v1.export.create_api_client', new_callable=_fake_api_client)
+    @patch('ark_api.api.v1.export.client')
+    def test_update_export_history_patches_configmap_in_token_namespace(self, mock_client, _mock_api_client):
         """update_export_history patches an existing ConfigMap in the token-file namespace."""
         mock_v1 = MagicMock()
         mock_client.CoreV1Api.return_value = mock_v1
         existing_cm = MagicMock()
-        existing_cm.data = {'history': '{}'}
-        mock_v1.read_namespaced_config_map.return_value = existing_cm
+        existing_cm.data = {'history': json.dumps({'export_count': 1})}
+        mock_v1.read_namespaced_config_map = AsyncMock(return_value=existing_cm)
+        mock_v1.patch_namespaced_config_map = AsyncMock()
 
         asyncio.run(update_export_history(
             datetime(2024, 1, 1, tzinfo=timezone.utc),
             {'agents': 2}
         ))
 
-        mock_v1.patch_namespaced_config_map.assert_called_once()
+        mock_v1.patch_namespaced_config_map.assert_awaited_once()
         call_kwargs = mock_v1.patch_namespaced_config_map.call_args.kwargs
         self.assertEqual(call_kwargs['namespace'], 'token-namespace')
+        history = json.loads(call_kwargs['body'].data['history'])
+        self.assertEqual(history['export_count'], 2)
+        self.assertEqual(history['last_resource_counts'], {'agents': 2})
 
 
 class TestCollectWorkflowsNamespace(unittest.TestCase):
     """Tests that _collect_workflows resolves namespace from the token file
     when no namespace is explicitly provided."""
 
-    @patch('ark_api.api.v1.export.get_current_context')
-    @patch('ark_api.api.v1.export.CustomObjectsApi')
-    def test_uses_token_namespace_when_none_provided(self, mock_api_cls, mock_get_ctx):
-        """When namespace is None, _collect_workflows reads from the current context."""
-        mock_get_ctx.return_value = {'namespace': 'token-namespace'}
+    def _mock_custom_api(self, mock_api_cls, result=None, side_effect=None):
         mock_api = MagicMock()
         mock_api_cls.return_value = mock_api
-        mock_api.list_namespaced_custom_object.return_value = {'items': []}
+        mock_api.list_namespaced_custom_object = AsyncMock(
+            return_value=result if result is not None else {'items': []},
+            side_effect=side_effect,
+        )
+        return mock_api
+
+    @patch('ark_api.api.v1.export.get_impersonating_api_client', new_callable=_fake_api_client)
+    @patch('ark_api.api.v1.export.get_current_context')
+    @patch('ark_api.api.v1.export.CustomObjectsApi')
+    def test_uses_token_namespace_when_none_provided(self, mock_api_cls, mock_get_ctx, _mock_api_client):
+        """When namespace is None, _collect_workflows reads from the current context."""
+        mock_get_ctx.return_value = {'namespace': 'token-namespace'}
+        mock_api = self._mock_custom_api(mock_api_cls)
 
         asyncio.run(_collect_workflows(namespace=None, resource_ids=None))
 
@@ -385,19 +429,43 @@ class TestCollectWorkflowsNamespace(unittest.TestCase):
         call_kwargs = mock_api.list_namespaced_custom_object.call_args.kwargs
         self.assertEqual(call_kwargs['namespace'], 'token-namespace')
 
+    @patch('ark_api.api.v1.export.get_impersonating_api_client', new_callable=_fake_api_client)
     @patch('ark_api.api.v1.export.get_current_context')
     @patch('ark_api.api.v1.export.CustomObjectsApi')
-    def test_uses_provided_namespace_without_calling_token_helper(self, mock_api_cls, mock_get_ctx):
+    def test_uses_provided_namespace_without_calling_token_helper(self, mock_api_cls, mock_get_ctx, _mock_api_client):
         """When namespace is supplied, _collect_workflows does not call get_current_context."""
-        mock_api = MagicMock()
-        mock_api_cls.return_value = mock_api
-        mock_api.list_namespaced_custom_object.return_value = {'items': []}
+        mock_api = self._mock_custom_api(mock_api_cls)
 
         asyncio.run(_collect_workflows(namespace='explicit-ns', resource_ids=None))
 
         mock_get_ctx.assert_not_called()
         call_kwargs = mock_api.list_namespaced_custom_object.call_args.kwargs
         self.assertEqual(call_kwargs['namespace'], 'explicit-ns')
+
+    @patch('ark_api.api.v1.export.get_impersonating_api_client', new_callable=_fake_api_client)
+    @patch('ark_api.api.v1.export.CustomObjectsApi')
+    def test_uses_impersonating_client_and_filters_by_name(self, mock_api_cls, mock_api_client):
+        """_collect_workflows lists through the impersonating client and keeps only requested names."""
+        self._mock_custom_api(mock_api_cls, result={'items': [
+            {'metadata': {'name': 'keep'}},
+            {'metadata': {'name': 'drop'}},
+        ]})
+        impersonation = MagicMock()
+
+        items = asyncio.run(_collect_workflows(
+            namespace='ns', resource_ids={'workflows': ['keep']}, impersonation=impersonation
+        ))
+
+        mock_api_client.assert_called_once_with(impersonation)
+        self.assertEqual([i['metadata']['name'] for i in items], ['keep'])
+
+    @patch('ark_api.api.v1.export.get_impersonating_api_client', new_callable=_fake_api_client)
+    @patch('ark_api.api.v1.export.CustomObjectsApi')
+    def test_returns_empty_when_argo_not_installed(self, mock_api_cls, _mock_api_client):
+        """_collect_workflows returns no items when the WorkflowTemplate CRD is missing."""
+        self._mock_custom_api(mock_api_cls, side_effect=ApiException(status=404))
+
+        self.assertEqual(asyncio.run(_collect_workflows(namespace='ns', resource_ids=None)), [])
 
 
 if __name__ == '__main__':
