@@ -17,12 +17,14 @@ const JSON_SCHEMA_TYPES = new Set([
 const SUBSCHEMA_KEYWORDS = ['items', 'additionalProperties', 'not'];
 const SUBSCHEMA_LIST_KEYWORDS = ['anyOf', 'allOf', 'oneOf', 'prefixItems'];
 const SUBSCHEMA_MAP_KEYWORDS = ['properties', '$defs', 'definitions'];
+export const OUTPUT_SCHEMA_MAX_NESTING_DEPTH = 100;
 
 export const OUTPUT_SCHEMA_INVALID_JSON_MESSAGE = 'Enter valid JSON.';
 export const OUTPUT_SCHEMA_NOT_OBJECT_MESSAGE =
   'The schema must be a JSON object.';
 export const OUTPUT_SCHEMA_ROOT_TYPE_MESSAGE =
   'The root schema must have "type": "object".';
+export const OUTPUT_SCHEMA_TOO_DEEP_MESSAGE = `The schema must not be nested more than ${OUTPUT_SCHEMA_MAX_NESTING_DEPTH} levels deep.`;
 
 export function supportsOutputSchema(
   executionEngineName: string | null | undefined,
@@ -56,6 +58,33 @@ function parseJson(
   } catch {
     return { ok: false };
   }
+}
+
+function exceedsNestingDepth(value: string): boolean {
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (const char of value) {
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (char === '\\') {
+        escaped = true;
+      } else if (char === '"') {
+        inString = false;
+      }
+    } else if (char === '"') {
+      inString = true;
+    } else if (char === '{' || char === '[') {
+      depth += 1;
+      if (depth > OUTPUT_SCHEMA_MAX_NESTING_DEPTH) {
+        return true;
+      }
+    } else if (char === '}' || char === ']') {
+      depth -= 1;
+    }
+  }
+  return false;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -153,6 +182,9 @@ function findSubschemaError(schema: unknown, path: string): string | null {
 export function validateOutputSchema(value: string): string | null {
   if (!value.trim()) {
     return null;
+  }
+  if (exceedsNestingDepth(value)) {
+    return OUTPUT_SCHEMA_TOO_DEEP_MESSAGE;
   }
   const parsed = parseJson(value);
   if (!parsed.ok) {

@@ -9,11 +9,38 @@ JSON_SCHEMA_TYPES = frozenset(
 SUBSCHEMA_KEYWORDS = ("items", "additionalProperties", "not")
 SUBSCHEMA_LIST_KEYWORDS = ("anyOf", "allOf", "oneOf", "prefixItems")
 SUBSCHEMA_MAP_KEYWORDS = ("properties", "$defs", "definitions")
+MAX_NESTING_DEPTH = 100
 
 EMPTY_MESSAGE = "The schema must not be empty."
 INVALID_JSON_MESSAGE = "Enter valid JSON."
 NOT_OBJECT_MESSAGE = "The schema must be a JSON object."
 ROOT_TYPE_MESSAGE = 'The root schema must have "type": "object".'
+TOO_DEEP_MESSAGE = (
+    f"The schema must not be nested more than {MAX_NESTING_DEPTH} levels deep."
+)
+
+
+def _exceeds_nesting_depth(value: str) -> bool:
+    depth = 0
+    in_string = False
+    escaped = False
+    for char in value:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+        elif char == '"':
+            in_string = True
+        elif char in "{[":
+            depth += 1
+            if depth > MAX_NESTING_DEPTH:
+                return True
+        elif char in "}]":
+            depth -= 1
+    return False
 
 
 def _find_type_error(schema_type: Any, path: str) -> str | None:
@@ -73,10 +100,13 @@ def validate_output_schema(value: str) -> str | None:
     """Return an error message when value is not a usable output schema, else None.
 
     Mirrors the dashboard check: valid JSON, an object root with "type": "object",
-    and known "type" values at every depth. Not a full JSON Schema validation.
+    no more than MAX_NESTING_DEPTH levels of nesting, and known "type" values
+    at every depth. Not a full JSON Schema validation.
     """
     if not value.strip():
         return EMPTY_MESSAGE
+    if _exceeds_nesting_depth(value):
+        return TOO_DEEP_MESSAGE
     try:
         parsed = json.loads(value)
     except ValueError:
