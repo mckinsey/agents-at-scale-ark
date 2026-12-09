@@ -143,10 +143,14 @@ var _ = Describe("ExecutionEngine Controller", func() {
 			}
 			Expect(k8sClient.Create(ctx, engine)).To(Succeed())
 			engine.Status.Phase = statusReady
+			engine.Status.LastResolvedAddress = "http://ready:8080"
 			Expect(k8sClient.Status().Update(ctx, engine)).To(Succeed())
 
 			r := newReconciler()
 			nn := types.NamespacedName{Name: name, Namespace: testNamespace}
+			before := &arkv1prealpha1.ExecutionEngine{}
+			Expect(k8sClient.Get(ctx, nn, before)).To(Succeed())
+
 			result, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: nn})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(result.RequeueAfter).To(BeZero())
@@ -154,6 +158,35 @@ var _ = Describe("ExecutionEngine Controller", func() {
 			after := &arkv1prealpha1.ExecutionEngine{}
 			Expect(k8sClient.Get(ctx, nn, after)).To(Succeed())
 			Expect(after.Status.Phase).To(Equal(statusReady))
+			Expect(after.ResourceVersion).To(Equal(before.ResourceVersion), "an unchanged ready ExecutionEngine must not be written")
+		})
+
+		It("re-resolves a ready ExecutionEngine when spec.address changes", func() {
+			name := "ee-ready-spec-change"
+			engine := &arkv1prealpha1.ExecutionEngine{
+				ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: testNamespace},
+				Spec: arkv1prealpha1.ExecutionEngineSpec{
+					Address: arkv1prealpha1.ValueSource{Value: "http://old-engine:8080"},
+				},
+			}
+			Expect(k8sClient.Create(ctx, engine)).To(Succeed())
+			engine.Status.Phase = statusReady
+			engine.Status.LastResolvedAddress = "http://old-engine:8080"
+			Expect(k8sClient.Status().Update(ctx, engine)).To(Succeed())
+
+			nn := types.NamespacedName{Name: name, Namespace: testNamespace}
+			edited := &arkv1prealpha1.ExecutionEngine{}
+			Expect(k8sClient.Get(ctx, nn, edited)).To(Succeed())
+			edited.Spec.Address = arkv1prealpha1.ValueSource{Value: "http://new-engine:8080"}
+			Expect(k8sClient.Update(ctx, edited)).To(Succeed())
+
+			_, err := newReconciler().Reconcile(ctx, reconcile.Request{NamespacedName: nn})
+			Expect(err).NotTo(HaveOccurred())
+
+			after := &arkv1prealpha1.ExecutionEngine{}
+			Expect(k8sClient.Get(ctx, nn, after)).To(Succeed())
+			Expect(after.Status.Phase).To(Equal(statusReady))
+			Expect(after.Status.LastResolvedAddress).To(Equal("http://new-engine:8080"))
 		})
 
 		It("registers the controller with the manager", func() {

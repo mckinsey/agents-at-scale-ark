@@ -11,6 +11,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
@@ -604,10 +605,14 @@ var _ = Describe("Memory Controller", func() {
 			}
 			Expect(k8sClient.Create(ctx, memory)).To(Succeed())
 			memory.Status.Phase = statusReady
+			memory.Status.LastResolvedAddress = ptr.To("http://ready:8080")
 			Expect(k8sClient.Status().Update(ctx, memory)).To(Succeed())
 
 			controllerReconciler := &MemoryReconciler{Client: k8sClient, Scheme: k8sClient.Scheme()}
 			nn := types.NamespacedName{Name: memoryName, Namespace: testNamespace}
+
+			before := &arkv1alpha1.Memory{}
+			Expect(k8sClient.Get(ctx, nn, before)).To(Succeed())
 
 			result, err := controllerReconciler.Reconcile(ctx, reconcile.Request{NamespacedName: nn})
 			Expect(err).NotTo(HaveOccurred())
@@ -616,6 +621,111 @@ var _ = Describe("Memory Controller", func() {
 			after := &arkv1alpha1.Memory{}
 			Expect(k8sClient.Get(ctx, nn, after)).To(Succeed())
 			Expect(after.Status.Phase).To(Equal(statusReady))
+			Expect(after.ResourceVersion).To(Equal(before.ResourceVersion), "an unchanged ready Memory must not be written")
+		})
+
+		It("re-resolves a ready Memory when spec.address changes", func() {
+			memoryName := "memory-ready-spec-change"
+			memory := &arkv1alpha1.Memory{
+				ObjectMeta: metav1.ObjectMeta{Name: memoryName, Namespace: testNamespace},
+				Spec: arkv1alpha1.MemorySpec{
+					Address: arkv1alpha1.ValueSource{Value: "http://old-memory:8080"},
+				},
+			}
+			Expect(k8sClient.Create(ctx, memory)).To(Succeed())
+			memory.Status.Phase = statusReady
+			memory.Status.LastResolvedAddress = ptr.To("http://old-memory:8080")
+			Expect(k8sClient.Status().Update(ctx, memory)).To(Succeed())
+
+			controllerReconciler := &MemoryReconciler{Client: k8sClient, Scheme: k8sClient.Scheme()}
+			nn := types.NamespacedName{Name: memoryName, Namespace: testNamespace}
+
+			By("Editing the address of the ready Memory")
+			edited := &arkv1alpha1.Memory{}
+			Expect(k8sClient.Get(ctx, nn, edited)).To(Succeed())
+			edited.Spec.Address = arkv1alpha1.ValueSource{Value: "http://new-memory:8080"}
+			Expect(k8sClient.Update(ctx, edited)).To(Succeed())
+
+			_, err := controllerReconciler.Reconcile(ctx, reconcile.Request{NamespacedName: nn})
+			Expect(err).NotTo(HaveOccurred())
+
+			after := &arkv1alpha1.Memory{}
+			Expect(k8sClient.Get(ctx, nn, after)).To(Succeed())
+			Expect(after.Status.Phase).To(Equal(statusReady))
+			Expect(*after.Status.LastResolvedAddress).To(Equal("http://new-memory:8080"))
+		})
+
+		It("re-resolves a ready Memory when its ConfigMap changes", func() {
+			memoryName := "memory-ready-configmap-change"
+			configMapName := "memory-addr-cm"
+			configMap := &corev1.ConfigMap{
+				ObjectMeta: metav1.ObjectMeta{Name: configMapName, Namespace: testNamespace},
+				Data:       map[string]string{"addr": "http://old-memory:8080"},
+			}
+			Expect(k8sClient.Create(ctx, configMap)).To(Succeed())
+
+			memory := &arkv1alpha1.Memory{
+				ObjectMeta: metav1.ObjectMeta{Name: memoryName, Namespace: testNamespace},
+				Spec: arkv1alpha1.MemorySpec{
+					Address: arkv1alpha1.ValueSource{
+						ValueFrom: &arkv1alpha1.ValueFromSource{
+							ConfigMapKeyRef: &corev1.ConfigMapKeySelector{
+								LocalObjectReference: corev1.LocalObjectReference{Name: configMapName},
+								Key:                  "addr",
+							},
+						},
+					},
+				},
+			}
+			Expect(k8sClient.Create(ctx, memory)).To(Succeed())
+			memory.Status.Phase = statusReady
+			memory.Status.LastResolvedAddress = ptr.To("http://old-memory:8080")
+			Expect(k8sClient.Status().Update(ctx, memory)).To(Succeed())
+
+			By("Changing the address in the ConfigMap")
+			configMap.Data["addr"] = "http://new-memory:8080"
+			Expect(k8sClient.Update(ctx, configMap)).To(Succeed())
+
+			controllerReconciler := &MemoryReconciler{Client: k8sClient, Scheme: k8sClient.Scheme()}
+			nn := types.NamespacedName{Name: memoryName, Namespace: testNamespace}
+			_, err := controllerReconciler.Reconcile(ctx, reconcile.Request{NamespacedName: nn})
+			Expect(err).NotTo(HaveOccurred())
+
+			after := &arkv1alpha1.Memory{}
+			Expect(k8sClient.Get(ctx, nn, after)).To(Succeed())
+			Expect(after.Status.Phase).To(Equal(statusReady))
+			Expect(*after.Status.LastResolvedAddress).To(Equal("http://new-memory:8080"))
+		})
+
+		It("reports an error when a ready Memory's Secret is deleted", func() {
+			memoryName := "memory-ready-secret-deleted"
+			memory := &arkv1alpha1.Memory{
+				ObjectMeta: metav1.ObjectMeta{Name: memoryName, Namespace: testNamespace},
+				Spec: arkv1alpha1.MemorySpec{
+					Address: arkv1alpha1.ValueSource{
+						ValueFrom: &arkv1alpha1.ValueFromSource{
+							SecretKeyRef: &corev1.SecretKeySelector{
+								LocalObjectReference: corev1.LocalObjectReference{Name: "deleted-memory-secret"},
+								Key:                  "addr",
+							},
+						},
+					},
+				},
+			}
+			Expect(k8sClient.Create(ctx, memory)).To(Succeed())
+			memory.Status.Phase = statusReady
+			memory.Status.LastResolvedAddress = ptr.To("http://old-memory:8080")
+			Expect(k8sClient.Status().Update(ctx, memory)).To(Succeed())
+
+			controllerReconciler := &MemoryReconciler{Client: k8sClient, Scheme: k8sClient.Scheme()}
+			nn := types.NamespacedName{Name: memoryName, Namespace: testNamespace}
+			result, err := controllerReconciler.Reconcile(ctx, reconcile.Request{NamespacedName: nn})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.RequeueAfter).To(BeNumerically(">", 0))
+
+			after := &arkv1alpha1.Memory{}
+			Expect(k8sClient.Get(ctx, nn, after)).To(Succeed())
+			Expect(after.Status.Phase).To(Equal(statusError))
 		})
 
 		It("errors and schedules a retry when the resolved address is empty", func() {

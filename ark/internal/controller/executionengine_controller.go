@@ -52,7 +52,11 @@ func (r *ExecutionEngineReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 
 	switch executionEngine.Status.Phase {
 	case statusReady:
-		return ctrl.Result{}, nil
+		if r.addressUnchanged(ctx, executionEngine) {
+			return ctrl.Result{}, nil
+		}
+		log.Info("ExecutionEngine address changed; re-resolving", "executionEngine", executionEngine.Name)
+		return r.processExecutionEngine(ctx, executionEngine)
 	case statusRunning, statusError:
 		return r.processExecutionEngine(ctx, executionEngine)
 	default:
@@ -61,6 +65,11 @@ func (r *ExecutionEngineReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		}
 		return ctrl.Result{}, nil
 	}
+}
+
+func (r *ExecutionEngineReconciler) addressUnchanged(ctx context.Context, executionEngine arkv1prealpha1.ExecutionEngine) bool {
+	resolved, err := r.getResolver().ResolveValueSource(ctx, executionEngine.Spec.Address, executionEngine.Namespace)
+	return err == nil && executionEngine.Status.LastResolvedAddress == resolved
 }
 
 func (r *ExecutionEngineReconciler) getResolver() *common.ValueSourceResolverV1PreAlpha1 {
