@@ -79,19 +79,3 @@ export function useDeleteMarketplaceSource() {
     },
   });
 }
-
-export function useInstallMarketplaceItem() {
-  const { namespace } = useNamespace();
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (id: string) => marketplaceService.installMarketplaceItem(id, namespace),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['marketplace'] });
-    },
-    onError: error => {
-      toast.error('Installation failed', {
-        description: error instanceof Error ? error.message : 'An unexpected error occurred',
-      });
-    },
-  });
-}

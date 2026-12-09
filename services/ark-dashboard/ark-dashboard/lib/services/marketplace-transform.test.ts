@@ -128,6 +128,44 @@ describe('buildItemsFromGroups', () => {
     expect(items[0].uis).toEqual([{ url: 'http://ui', label: 'Open Phoenix' }]);
   });
 
+  it('carries the catalogue install fields of the first source that lists the item', async () => {
+    vi.mocked(apiClient.get).mockResolvedValue({ items: [] });
+    const ark = {
+      chartPath: 'oci://ghcr.io/x/charts/phoenix',
+      helmReleaseName: 'phoenix-release',
+      namespace: 'telemetry',
+      installArgs: ['--create-namespace'],
+    };
+    const items = await buildItemsFromGroups(
+      [
+        {
+          source: 'ark-official',
+          displayName: 'Ark',
+          url: 'https://example.org/marketplace.json',
+          items: [ghItem({ name: 'Phoenix', displayName: 'Phoenix UI', type: 'agent', ark })],
+        },
+        {
+          source: 'other',
+          displayName: 'Other',
+          items: [ghItem({ name: 'Phoenix', type: 'service' })],
+        },
+      ],
+      'team-a',
+    );
+    expect(items).toHaveLength(1);
+    expect(items[0].catalog).toEqual({
+      source: 'ark-official',
+      sourceUrl: 'https://example.org/marketplace.json',
+      name: 'Phoenix',
+      type: 'agent',
+      ...ark,
+    });
+  });
+
+  it('leaves the catalogue fields out when the item has no origin', () => {
+    expect(transformGitHubItemToMarketplaceItem(ghItem()).catalog).toBeUndefined();
+  });
+
   it('degrades to available when install detection fails', async () => {
     vi.mocked(apiClient.get).mockRejectedValue(new Error('api down'));
     const items = await buildItemsFromGroups(
