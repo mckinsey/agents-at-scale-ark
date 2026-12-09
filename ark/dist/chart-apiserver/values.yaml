@@ -104,6 +104,20 @@ terminationGracePeriodSeconds: 10
 extraEnv:
   AUTOMEMLIMIT: "0.9"
 
+# Opt-in model URL allowlists for admission, read from the same ConfigMap as the
+# ark-controller chart's modelUrlSecurity values. Enable the same keys in the
+# ark-controller, ark-completions and ark-apiserver charts. This chart does not
+# create the ConfigMap; it must exist in the release namespace, and a change to
+# it needs a restart of the deployment.
+modelUrlSecurity:
+  configMapName: "model-url-security"
+  domainWhitelist:
+    enabled: false
+    key: "whitelisted-domains"
+  privateIPAllowlist:
+    enabled: false
+    key: "allowed-private-ips"
+
 certManager:
   enabled: true
 

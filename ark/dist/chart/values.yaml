@@ -167,6 +167,7 @@ customCACert:
 # [MODEL-URL-SECURITY]: Model URL security configuration
 # Opt-in domain whitelist: When enabled, restricts to specific domains
 # Opt-in private IP allowlist: When enabled, allows specific internal IP ranges
+# Enable the same keys in ark-completions and, on the PostgreSQL backend, in ark-apiserver
 modelUrlSecurity:
   configMapName: "model-url-security"
   domainWhitelist:
