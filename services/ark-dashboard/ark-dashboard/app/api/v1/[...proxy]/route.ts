@@ -108,6 +108,12 @@ function backendBaseUrl(): string {
   return `${protocol}://${host}:${port}`;
 }
 
+function isEventStream(response: Response): boolean {
+  return (response.headers.get('content-type') ?? '').startsWith(
+    'text/event-stream',
+  );
+}
+
 function proxyTimeoutMs(): number {
   const parsed = Number(process.env.ARK_API_PROXY_TIMEOUT_MS);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : 30_000;
@@ -143,12 +149,19 @@ async function proxyToArkApi(
 
   // Bound the backend call so a hung ark-api can't pile requests up in Node's
   // queue and exhaust the dashboard process. Abort on either a client
-  // disconnect (request.signal) or the timeout, whichever fires first.
-  const timeoutSignal = AbortSignal.timeout(proxyTimeoutMs());
+  // disconnect (request.signal) or the timeout, whichever fires first. An
+  // event stream is meant to stay open, so its timeout stops once the headers
+  // arrive; aborting later would cut the stream mid-body.
+  const timeout = new AbortController();
+  const timer = setTimeout(
+    () =>
+      timeout.abort(new DOMException('ark-api proxy timeout', 'TimeoutError')),
+    proxyTimeoutMs(),
+  );
   const fetchOptions: BackendFetchOptions = {
     method: request.method,
     headers,
-    signal: AbortSignal.any([request.signal, timeoutSignal]),
+    signal: AbortSignal.any([request.signal, timeout.signal]),
   };
 
   if (request.body && request.method !== 'GET' && request.method !== 'HEAD') {
@@ -160,13 +173,14 @@ async function proxyToArkApi(
   try {
     backendResponse = await fetch(targetUrl, fetchOptions);
   } catch (error) {
+    clearTimeout(timer);
     // The client went away; nothing to return to.
     if (request.signal.aborted) {
       throw error;
     }
     // Surface the real cause here so it isn't buried under auth.js's blanket
     // JWTSessionError wrapper, which has nothing to do with the failure.
-    const timedOut = timeoutSignal.aborted;
+    const timedOut = timeout.signal.aborted;
     console.error('[proxy] ark-api request failed', {
       target: targetUrl,
       method: request.method,
@@ -180,6 +194,10 @@ async function proxyToArkApi(
       },
       { status: timedOut ? 504 : 502 },
     );
+  }
+
+  if (isEventStream(backendResponse)) {
+    clearTimeout(timer);
   }
 
   const responseHeaders = new Headers(backendResponse.headers);

@@ -282,6 +282,7 @@ class TestBrokerAPI(unittest.TestCase):
         tracker = mock_tracker_class.return_value
         tracker.run = AsyncMock()
         tracker.terminal = asyncio.Event()
+        tracker.phase_changed = asyncio.Event()
 
         async def mock_stream():
             yield "data: chunk\n\n"
@@ -308,6 +309,7 @@ class TestBrokerAPI(unittest.TestCase):
         tracker = mock_tracker_class.return_value
         tracker.run = AsyncMock()
         tracker.terminal = asyncio.Event()
+        tracker.phase_changed = asyncio.Event()
 
         async def mock_stream():
             yield "data: [DONE]\n\n"
@@ -707,11 +709,11 @@ class TestWatchChunksUntilTerminal(unittest.IsolatedAsyncioTestCase):
                 CHUNK_TERMINAL_GRACE_SECONDS=0.05,
                 BROKER_CHUNK_IDLE_TIMEOUT_SECONDS=0.3,
             ),
-            patch('ark_api.api.v1.broker.k8s_watch.Watch', FakeWatch),
-            patch('ark_api.api.v1.broker.k8s_client.CustomObjectsApi', return_value=self.custom_api),
+            patch('ark_api.utils.query_watch.watch.Watch', FakeWatch),
+            patch('ark_api.utils.query_watch.client.CustomObjectsApi', return_value=self.custom_api),
             patch('ark_api.api.v1.broker.get_context', return_value={"namespace": "default"}),
         ]
-        api_client = patch('ark_api.api.v1.broker.get_impersonating_api_client')
+        api_client = patch('ark_api.utils.query_watch.get_impersonating_api_client')
         mock_api_client = api_client.start()
         self.addCleanup(api_client.stop)
         mock_api_client.return_value.__aenter__.return_value = MagicMock()
@@ -738,13 +740,46 @@ class TestWatchChunksUntilTerminal(unittest.IsolatedAsyncioTestCase):
         proxy_patch.start()
         self.addCleanup(proxy_patch.stop)
 
-    async def collect(self, namespace=None, timeout=5):
+    async def collect(self, namespace=None, timeout=5, include_phases=False):
         from ark_api.api.v1.broker import watch_chunks_until_terminal
 
         async def run():
-            return [e async for e in watch_chunks_until_terminal("http://broker/stream/q", "q", namespace, None)]
+            return [
+                e async for e in watch_chunks_until_terminal("http://broker/stream/q", "q", namespace, None)
+                if include_phases or not e.startswith("event: query_phase")
+            ]
 
         return await asyncio.wait_for(run(), timeout=timeout)
+
+    def phases(self, events):
+        return [
+            json.loads(e.split("data: ", 1)[1])["phase"]
+            for e in events
+            if e.startswith("event: query_phase")
+        ]
+
+    async def test_relays_the_latest_phase_as_a_named_event(self):
+        self.broker("data: chunk-1\n\n", "data: [DONE]\n\n", delay=0.05)
+        self.custom_api.get_namespaced_custom_object.side_effect = [
+            query_object("provisioning", resource_version="1"),
+            query_object("running", resource_version="4"),
+        ]
+        FakeWatch.scripts = [[]]
+
+        events = await self.collect(include_phases=True)
+
+        phases = self.phases(events)
+        self.assertEqual(phases[-1], "running")
+        self.assertTrue(set(phases) <= {"provisioning", "running"})
+        self.assertEqual([e for e in events if e.startswith("data:")], ["data: chunk-1\n\n", "data: [DONE]\n\n"])
+
+    async def test_relays_the_terminal_phase_before_closing(self):
+        self.broker()
+        self.custom_api.get_namespaced_custom_object.return_value = query_object("done")
+
+        events = await self.collect(include_phases=True)
+
+        self.assertEqual(events, ['event: query_phase\ndata: {"phase": "done"}\n\n', "data: [DONE]\n\n"])
 
     def error_payload(self, event):
         return json.loads(event.removeprefix("data: ").strip())["error"]

@@ -59,10 +59,19 @@ vi.mock('@/lib/services/agents', async () => ({
 }));
 
 vi.mock('@/lib/services', () => ({
+  queryWatchService: {
+    open: () => ({
+      wait: (fallbackMs: number) =>
+        new Promise<boolean>(resolve =>
+          setTimeout(() => resolve(false), fallbackMs),
+        ),
+      isLive: () => false,
+      close: vi.fn(),
+    }),
+  },
   chatService: {
     streamChatResponse: vi.fn(),
     startStreamChatResponse: vi.fn(),
-    streamQueryStatus: vi.fn().mockResolvedValue(() => {}),
     submitChatQuery: vi.fn(),
     getQueryResult: vi.fn(),
     getQuery: vi.fn().mockResolvedValue({ status: { conversationId: '' } }),
@@ -114,6 +123,19 @@ function renderFloatingChat(
   );
 }
 
+
+function emitPhaseFromStream(phase: string) {
+  const start = vi.mocked(chatService.startStreamChatResponse);
+  const streamImplementation = start.getMockImplementation();
+  if (!streamImplementation) {
+    throw new Error('Mock startStreamChatResponse before emitting a phase');
+  }
+  start.mockImplementation(async (...args) => {
+    args[4]?.onQueryPhase?.(phase);
+    return streamImplementation(...args);
+  });
+}
+
 describe('FloatingChat', () => {
   const defaultProps = {
     id: 'test-chat',
@@ -141,7 +163,6 @@ describe('FloatingChat', () => {
         )(...args),
       }),
     );
-    vi.mocked(chatService.streamQueryStatus).mockResolvedValue(() => {});
   });
 
   describe('streaming enabled', () => {
@@ -399,19 +420,8 @@ describe('FloatingChat', () => {
       );
 
       // Query reaches a terminal phase with no [DONE] on the chunk stream: fire
-      // the onTerminal callback the hook passes to bind the stream to the poll.
-      vi.mocked(chatService.streamQueryStatus).mockImplementation(
-        async (
-          _namespace,
-          _queryName,
-          _onUpdate,
-          _pollInterval,
-          onTerminal,
-        ) => {
-          onTerminal?.('done');
-          return () => {};
-        },
-      );
+      // the onQueryPhase callback the hook passes to the chunk stream.
+      emitPhaseFromStream('done');
 
       renderFloatingChat(defaultProps);
 
@@ -472,18 +482,7 @@ describe('FloatingChat', () => {
         },
       );
 
-      vi.mocked(chatService.streamQueryStatus).mockImplementation(
-        async (
-          _namespace,
-          _queryName,
-          _onUpdate,
-          _pollInterval,
-          onTerminal,
-        ) => {
-          onTerminal?.('done');
-          return () => {};
-        },
-      );
+      emitPhaseFromStream('done');
 
       renderFloatingChat(defaultProps);
 
@@ -527,18 +526,7 @@ describe('FloatingChat', () => {
           });
         },
       );
-      vi.mocked(chatService.streamQueryStatus).mockImplementation(
-        async (
-          _namespace,
-          _queryName,
-          _onUpdate,
-          _pollInterval,
-          onTerminal,
-        ) => {
-          onTerminal?.('error');
-          return () => {};
-        },
-      );
+      emitPhaseFromStream('error');
 
       renderFloatingChat(defaultProps);
       const input = screen.getByPlaceholderText(MESSAGE_PLACEHOLDER);
@@ -576,18 +564,7 @@ describe('FloatingChat', () => {
           });
         },
       );
-      vi.mocked(chatService.streamQueryStatus).mockImplementation(
-        async (
-          _namespace,
-          _queryName,
-          _onUpdate,
-          _pollInterval,
-          onTerminal,
-        ) => {
-          onTerminal?.('canceled');
-          return () => {};
-        },
-      );
+      emitPhaseFromStream('canceled');
 
       renderFloatingChat(defaultProps);
       const input = screen.getByPlaceholderText(MESSAGE_PLACEHOLDER);
@@ -633,18 +610,7 @@ describe('FloatingChat', () => {
           };
         },
       );
-      vi.mocked(chatService.streamQueryStatus).mockImplementation(
-        async (
-          _namespace,
-          _queryName,
-          _onUpdate,
-          _pollInterval,
-          onTerminal,
-        ) => {
-          onTerminal?.('unknown');
-          return () => {};
-        },
-      );
+      emitPhaseFromStream('unknown');
 
       renderFloatingChat(defaultProps);
       const input = screen.getByPlaceholderText(MESSAGE_PLACEHOLDER);

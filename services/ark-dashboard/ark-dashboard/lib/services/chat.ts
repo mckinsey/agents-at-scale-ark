@@ -5,6 +5,7 @@ import { apiUrl } from '@/lib/api/config';
 import { isNotFoundError } from '@/lib/api/errors';
 import type { components } from '@/lib/api/generated/types';
 import { a2aTasksService } from '@/lib/services/a2a-tasks';
+import { queryWatchService } from '@/lib/services/query-watch';
 import { generateUUID } from '@/lib/utils/uuid';
 
 export type QueryParameter = components['schemas']['QueryParameter'];
@@ -28,6 +29,7 @@ export type ChatQueryOptions = {
 
 export type ChatStreamOptions = ChatQueryOptions & {
   abortSignal?: AbortSignal;
+  onQueryPhase?: (phase: string) => void;
 };
 
 // Define terminal status phases
@@ -175,21 +177,6 @@ function isTerminalPhase(
 // Type guard for checking if a string is a valid query status phase
 function isValidQueryStatusPhase(phase: string): phase is QueryStatusPhase {
   return (QUERY_STATUS_PHASES as readonly string[]).includes(phase);
-}
-
-// Returns the query's terminal phase if it has reached one, else null. Keeps
-// streamQueryStatus's poll loop flat.
-function detectTerminalPhase(
-  status: QueryDetailResponse['status'],
-): QueryStatusPhase | null {
-  if (!status || typeof status !== 'object' || !('phase' in status)) {
-    return null;
-  }
-  const phase = (status as QueryStatusWithPhase).phase;
-  const validatedPhase: QueryStatusPhase = isValidQueryStatusPhase(phase)
-    ? phase
-    : 'unknown';
-  return isTerminalPhase(validatedPhase) ? validatedPhase : null;
 }
 
 export type ChatResponse = {
@@ -510,63 +497,30 @@ export const chatService = {
     attempts: number = MEMORY_NOTICE_POLL_ATTEMPTS,
     delayMs: number = MEMORY_NOTICE_POLL_INTERVAL_MS,
   ): Promise<MemoryNoticeLookup> {
-    for (let attempt = 0; attempt < attempts; attempt++) {
-      if (attempt > 0) {
-        await new Promise(resolve => setTimeout(resolve, delayMs));
-      }
-      let status: QueryDetailResponse['status'];
-      try {
-        status = (await this.getQuery(namespace, queryName))?.status;
-      } catch {
-        continue;
-      }
-      if (hasMemoryCondition(status)) {
-        return { settled: true, notice: extractMemoryNotice(status) };
-      }
-    }
-    return MEMORY_LOOKUP_UNSETTLED;
-  },
-
-  async streamQueryStatus(
-    namespace: string,
-    queryName: string,
-    onUpdate: (status: QueryDetailResponse['status']) => void,
-    pollInterval: number = 1000,
-    onTerminal?: (phase: QueryStatusPhase) => void,
-  ): Promise<() => void> {
-    let stopped = false;
-
-    const poll = async () => {
-      while (!stopped) {
+    const changes = queryWatchService.open(namespace, queryName);
+    try {
+      for (let attempt = 0; attempt < attempts; attempt++) {
+        if (
+          attempt > 0 &&
+          !(await changes.wait(delayMs, delayMs)) &&
+          changes.isLive()
+        ) {
+          continue;
+        }
+        let status: QueryDetailResponse['status'];
         try {
-          const query = await this.getQuery(namespace, queryName);
-          // stop() may have fired while this poll was in flight; don't emit a
-          // straggler update/terminal callback after the caller tore down.
-          if (stopped) return;
-          if (query?.status) {
-            onUpdate(query.status);
-            const terminalPhase = detectTerminalPhase(query.status);
-            if (terminalPhase) {
-              stopped = true;
-              onTerminal?.(terminalPhase);
-              break;
-            }
-          }
-        } catch (error) {
-          console.error('Error polling query status:', error);
+          status = (await this.getQuery(namespace, queryName))?.status;
+        } catch {
+          continue;
         }
-
-        if (!stopped) {
-          await new Promise(resolve => setTimeout(resolve, pollInterval));
+        if (hasMemoryCondition(status)) {
+          return { settled: true, notice: extractMemoryNotice(status) };
         }
       }
-    };
-
-    poll();
-
-    return () => {
-      stopped = true;
-    };
+      return MEMORY_LOOKUP_UNSETTLED;
+    } finally {
+      changes.close();
+    }
   },
 
   /**
@@ -597,6 +551,29 @@ export const chatService = {
     }
   },
 
+  /**
+   * Read the phase from a `query_phase` SSE event, which ark-api adds to the
+   * chunk stream whenever the query's phase changes.
+   * @returns The phase, or null when the block is not a phase event
+   */
+  parseQueryPhaseEvent(block: string): string | null {
+    const lines = block.trim().split('\n');
+    if (lines[0]?.trim() !== 'event: query_phase') {
+      return null;
+    }
+    const dataLine = lines.find(line => line.startsWith('data:'));
+    if (!dataLine) {
+      return null;
+    }
+    try {
+      const data: unknown = JSON.parse(dataLine.substring(5).trim());
+      if (data && typeof data === 'object' && 'phase' in data) {
+        return typeof data.phase === 'string' ? data.phase : null;
+      }
+    } catch {}
+    return null;
+  },
+
   async startStreamChatResponse(
     namespace: string,
     input: string,
@@ -607,7 +584,7 @@ export const chatService = {
     queryName: string;
     chunks: AsyncGenerator<Record<string, unknown>, void, unknown>;
   }> {
-    const { abortSignal, ...queryOptions } = options;
+    const { abortSignal, onQueryPhase, ...queryOptions } = options;
     const query = await this.submitChatQuery(
       namespace,
       input,
@@ -679,6 +656,11 @@ export const chatService = {
           buffer = lines.pop() || '';
 
           for (const line of lines) {
+            const phase = self.parseQueryPhaseEvent(line);
+            if (phase !== null) {
+              onQueryPhase?.(phase);
+              continue;
+            }
             const chunk = self.parseSSEChunk(line);
             if (chunk) {
               yield chunk;

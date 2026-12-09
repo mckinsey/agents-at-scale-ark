@@ -33,7 +33,6 @@ vi.mock('@/lib/services/chat', () => ({
   chatService: {
     streamChatResponse: vi.fn(),
     startStreamChatResponse: vi.fn(),
-    streamQueryStatus: vi.fn().mockResolvedValue(() => {}),
     submitChatQuery: vi.fn(),
     getQueryResult: vi.fn(),
     getQuery: vi.fn().mockResolvedValue({ status: { conversationId: '' } }),
@@ -120,7 +119,6 @@ beforeEach(() => {
       )(...args),
     }),
   );
-  vi.mocked(chatService.streamQueryStatus).mockResolvedValue(() => {});
 });
 
 function renderEmbeddedChatPanel(props: {

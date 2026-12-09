@@ -2,8 +2,9 @@
 
 import { useEffect, useRef } from 'react';
 
-import { chatService } from '@/lib/services';
+import { chatService, queryWatchService } from '@/lib/services';
 import type { ChatResponse } from '@/lib/services/chat';
+import type { QueryChangeSignal } from '@/lib/services/query-watch';
 import type { ExtendedChatMessage } from '@/lib/types/chat-message';
 import {
   buildPollResultMessages,
@@ -102,29 +103,46 @@ async function resumeActiveQuery(
     activeQueryName: queryName,
     isProcessing,
     setIsProcessing,
-    setProcessingPhase,
     updateChatMessages,
     onResume,
-    restorePendingApproval,
   } = params;
   if (!queryName || (isProcessing && !takeOverReleasedProcessing)) return;
 
+  const changes = queryWatchService.open(namespace, queryName);
   onResume(queryName, () => {
     run.stopped = true;
     run.owner = false;
+    changes.close();
   });
   setIsProcessing(true);
   run.owner = true;
   updateChatMessages(withoutFailedMessages);
 
+  try {
+    await followResumedQuery(params, run, queryName, changes);
+  } finally {
+    changes.close();
+  }
+}
+
+async function followResumedQuery(
+  params: UseResumeRunningQueryParams,
+  run: ResumeRun,
+  queryName: string,
+  changes: QueryChangeSignal,
+): Promise<void> {
+  const {
+    namespace,
+    setIsProcessing,
+    setProcessingPhase,
+    restorePendingApproval,
+  } = params;
   while (!run.stopped) {
     const result = await chatService.getQueryResult(namespace, queryName);
     if (run.stopped) return;
 
     if (result.transportError) {
-      await new Promise(resolve =>
-        setTimeout(resolve, RESUME_POLL_INTERVAL_MS),
-      );
+      await changes.wait(RESUME_POLL_INTERVAL_MS);
       continue;
     }
 
@@ -145,7 +163,7 @@ async function resumeActiveQuery(
     }
 
     setProcessingPhase(result.status);
-    await new Promise(resolve => setTimeout(resolve, RESUME_POLL_INTERVAL_MS));
+    await changes.wait(RESUME_POLL_INTERVAL_MS);
   }
 }
 

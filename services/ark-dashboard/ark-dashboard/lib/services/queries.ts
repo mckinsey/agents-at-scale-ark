@@ -120,41 +120,4 @@ export const queriesService = {
       return 'unknown';
     }
   },
-
-  async streamQueryStatus(
-    namespace: string,
-    queryName: string,
-    onUpdate: (status: string, query?: QueryDetailResponse) => void,
-  ): Promise<{ terminal: boolean; finalStatus: string }> {
-    return new Promise(resolve => {
-      const pollStatus = async () => {
-        try {
-          const query = await this.get(namespace, queryName);
-          const status =
-            (query.status as { phase?: string })?.phase || 'unknown';
-
-          onUpdate(status, query);
-
-          if (
-            status === 'done' ||
-            status === 'error' ||
-            status === 'canceled'
-          ) {
-            resolve({ terminal: true, finalStatus: status });
-          } else {
-            setTimeout(pollStatus, 1000);
-          }
-        } catch (error) {
-          console.error(
-            `Error streaming status for query ${queryName}:`,
-            error,
-          );
-          onUpdate('error');
-          resolve({ terminal: true, finalStatus: 'error' });
-        }
-      };
-
-      pollStatus();
-    });
-  },
 };
