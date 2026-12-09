@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/openai/openai-go"
 	"github.com/openai/openai-go/packages/param"
@@ -229,6 +230,27 @@ func withoutOwnAgentName(messages []Message, agentName string) []Message {
 	return result
 }
 
+const finishReasonLength = "length"
+
+type TruncatedToolCallsError struct {
+	ToolNames []string
+}
+
+func (e *TruncatedToolCallsError) Error() string {
+	return fmt.Sprintf("model output hit the max_tokens limit while generating tool call arguments for %s; the call was not dispatched because its arguments are incomplete. Increase the model's max_tokens property", strings.Join(e.ToolNames, ", "))
+}
+
+func truncatedToolCallsError(choice openai.ChatCompletionChoice) error {
+	if choice.FinishReason != finishReasonLength || len(choice.Message.ToolCalls) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(choice.Message.ToolCalls))
+	for _, tc := range choice.Message.ToolCalls {
+		names = append(names, tc.Function.Name)
+	}
+	return &TruncatedToolCallsError{ToolNames: names}
+}
+
 func (a *Agent) executeToolCall(ctx context.Context, toolCall openai.ChatCompletionMessageToolCall) (Message, error) {
 	result, err := a.Tools.ExecuteTool(ctx, ToolCall(toolCall))
 
@@ -345,6 +367,11 @@ func (a *Agent) executeLocally(ctx context.Context, userInput Message, history [
 		}
 
 		choice := response.Choices[0]
+		if err := truncatedToolCallsError(choice); err != nil {
+			logf.FromContext(ctx).Error(err, "Refusing to dispatch truncated tool calls", "agent", a.FullName())
+			return newMessages, err
+		}
+
 		assistantMessage := a.processAssistantMessage(choice)
 
 		agentMessages = append(agentMessages, assistantMessage)
@@ -641,6 +668,11 @@ func (a *Agent) runAgenticLoopFromResumption(
 		}
 
 		choice := response.Choices[0]
+		if err := truncatedToolCallsError(choice); err != nil {
+			logf.FromContext(ctx).Error(err, "Refusing to dispatch truncated tool calls during approval resumption", "agent", a.FullName())
+			return &ExecutionResult{Messages: newMessages}, err
+		}
+
 		assistantMessage := a.processAssistantMessage(choice)
 
 		agentMessages = append(agentMessages, assistantMessage)
