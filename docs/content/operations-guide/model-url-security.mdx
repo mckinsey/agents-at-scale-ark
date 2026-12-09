@@ -6,7 +6,7 @@ Ark validates all model base URLs to protect against Server-Side Request Forgery
 
 The same rules run in three places, each time on the resolved value of `baseUrl` (a literal value, or the current content of the referenced ConfigMap or Secret):
 
-- **Admission:** when a Model is created or updated, the webhook rejects it.
+- **Admission:** when a Model is created or updated, the controller webhook (etcd backend) or `ark-apiserver` (PostgreSQL backend) rejects it.
 - **Controller probe:** before each availability probe, the controller checks the base URL. If it fails, the Model gets `ModelAvailable=False` with reason `BaseURLNotAllowed` and no probe is sent.
 - **Executor:** each time the completions executor loads a Model for a query, it checks the base URL before it reads the credentials or sends a request. If it fails, the query ends in `error`.
 
@@ -168,7 +168,7 @@ data:
 
 See [Common Configurations](#common-configurations) below for more specific examples (AWS, Azure, GCP, etc.).
 
-#### Step 3: Enable the whitelist in the executor
+#### Step 3: Enable the whitelist in the executor and the apiserver
 
 The completions executor reads the same ConfigMap. Enable the matching value on its chart, so queries apply the same whitelist:
 
@@ -181,10 +181,25 @@ helm upgrade ark-completions oci://ghcr.io/mckinsey/agents-at-scale-ark/charts/a
 
 The executor reads the ConfigMap from the namespace it runs in. A per-tenant `ark-completions` install needs a copy of `model-url-security` in the tenant namespace; keep it writable only by platform administrators. If the ConfigMap or the key is missing, the executor runs without the allowlist. It logs the number of allowlist entries it loaded at startup (`model URL policy`).
 
-#### Step 4: Restart the controller and the executor
+On the PostgreSQL backend, admission runs in `ark-apiserver`. Enable the same value on its chart too:
+
+```bash
+helm upgrade ark-apiserver oci://ghcr.io/mckinsey/agents-at-scale-ark/charts/ark-apiserver \
+  --namespace ark-system \
+  --set modelUrlSecurity.domainWhitelist.enabled=true \
+  --reuse-values
+```
+
+`ark-apiserver` reads the same ConfigMap and does not create it, and it logs the same `model URL policy` line at startup.
+
+#### Step 4: Restart the controller, the executor and the apiserver
+
+The ConfigMap is read at startup, so restart after every change to it:
 
 ```bash
 kubectl rollout restart deployment ark-controller ark-completions -n ark-system
+# PostgreSQL backend only
+kubectl rollout restart deployment ark-apiserver -n ark-system
 ```
 
 #### Step 5: Verify the configuration
@@ -315,7 +330,7 @@ helm upgrade ark-controller oci://ghcr.io/mckinsey/agents-at-scale-ark/charts/ar
   --reuse-values
 ```
 
-The ConfigMap will be removed automatically, and the controller will allow any HTTPS domain. Set `modelUrlSecurity.domainWhitelist.enabled=false` on `ark-completions` as well.
+The ConfigMap will be removed automatically, and the controller will allow any HTTPS domain. Set `modelUrlSecurity.domainWhitelist.enabled=false` on `ark-completions` as well, and on `ark-apiserver` on the PostgreSQL backend.
 
 ## Allowing Internal Endpoints (Private IP Allowlist)
 
@@ -367,7 +382,7 @@ data:
 
 **Important:** Use CIDR notation (e.g., `10.0.0.0/24` for subnets, `192.168.1.1/32` for single IPs). See [CIDR Notation Examples](#cidr-notation-examples) below for more details.
 
-#### Step 3: Enable the allowlist in the executor
+#### Step 3: Enable the allowlist in the executor and the apiserver
 
 ```bash
 helm upgrade ark-completions oci://ghcr.io/mckinsey/agents-at-scale-ark/charts/ark-completions \
@@ -376,10 +391,23 @@ helm upgrade ark-completions oci://ghcr.io/mckinsey/agents-at-scale-ark/charts/a
   --reuse-values
 ```
 
-#### Step 4: Restart the controller and the executor
+On the PostgreSQL backend, also enable it on `ark-apiserver`, which runs admission there:
+
+```bash
+helm upgrade ark-apiserver oci://ghcr.io/mckinsey/agents-at-scale-ark/charts/ark-apiserver \
+  --namespace ark-system \
+  --set modelUrlSecurity.privateIPAllowlist.enabled=true \
+  --reuse-values
+```
+
+#### Step 4: Restart the controller, the executor and the apiserver
+
+The ConfigMap is read at startup, so restart after every change to it:
 
 ```bash
 kubectl rollout restart deployment ark-controller ark-completions -n ark-system
+# PostgreSQL backend only
+kubectl rollout restart deployment ark-apiserver -n ark-system
 ```
 
 #### Step 5: Verify the configuration
@@ -451,6 +479,7 @@ Error: private IP addresses are not allowed: 192.168.1.1
 
 - **Loopback addresses (127.0.0.0/8) are always blocked** - even if added to the allowlist
 - **Metadata service IPs (169.254.0.0/16) are always blocked** - even if added to the allowlist
+- **With the domain whitelist also enabled, an IP host must be in both lists.** The whitelist applies to every host, IP literals included, and does not take CIDR ranges. Add the IP itself (for example `10.100.50.10`) to `whitelisted-domains`, or use a DNS name.
 - Only add IP ranges you trust and control
 - Use the smallest CIDR range necessary (prefer `/32` for single hosts, `/24` for small subnets)
 - Regularly audit and review allowed ranges
@@ -466,4 +495,4 @@ helm upgrade ark-controller oci://ghcr.io/mckinsey/agents-at-scale-ark/charts/ar
   --reuse-values
 ```
 
-The ConfigMap will be removed automatically, and the controller will block all private IP addresses. Set `modelUrlSecurity.privateIPAllowlist.enabled=false` on `ark-completions` as well.
+The ConfigMap will be removed automatically, and the controller will block all private IP addresses. Set `modelUrlSecurity.privateIPAllowlist.enabled=false` on `ark-completions` as well, and on `ark-apiserver` on the PostgreSQL backend.
