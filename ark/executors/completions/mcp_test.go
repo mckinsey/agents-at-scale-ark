@@ -115,6 +115,37 @@ func TestMCPExecutorSucceedsWithinToolCallTimeout(t *testing.T) {
 	require.Empty(t, result.Error)
 }
 
+func TestMCPExecutorRejectsMalformedArguments(t *testing.T) {
+	executor := &MCPExecutor{
+		MCPClient: newTestMCPClient(t, testConnectTimeout),
+		ToolName:  testToolGreet,
+	}
+
+	call := greetCall()
+	call.Function.Arguments = `{"name":"ar`
+
+	result, err := executor.Execute(t.Context(), call)
+
+	require.ErrorContains(t, err, "failed to parse arguments for tool greet")
+	require.Empty(t, result.Content)
+	require.Contains(t, result.Error, "failed to parse tool arguments")
+}
+
+func TestMCPExecutorAcceptsEmptyArguments(t *testing.T) {
+	executor := &MCPExecutor{
+		MCPClient: newTestMCPClient(t, testConnectTimeout),
+		ToolName:  testToolGreet,
+	}
+
+	call := greetCall()
+	call.Function.Arguments = ""
+
+	result, err := executor.Execute(t.Context(), call)
+
+	require.NoError(t, err)
+	require.Empty(t, result.Error)
+}
+
 func TestMCPExecutorBoundsToolCallByToolCallTimeout(t *testing.T) {
 	executor := &MCPExecutor{
 		MCPClient: newTestMCPClient(t, testToolCallTimeout),
