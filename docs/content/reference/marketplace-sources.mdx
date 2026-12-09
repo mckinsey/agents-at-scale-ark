@@ -83,6 +83,10 @@ name (the Secret does not exist yet), so per-Secret write isolation is not
 expressible. A namespaced Role bounds the blast radius to the marketplace
 namespace — a `ClusterRole` would be unacceptable over-privilege.
 
+Any Role with `update` on ConfigMaps in the namespace also allows editing the
+sources. The `ark-tenant` Role grants it, so in tenant namespaces every user
+bound to that Role can edit the sources and their credential Secrets.
+
 Read access to the catalogue is already granted to dashboard users by their
 tenant role, so every user sees the sources regardless of edit permission. The
 dashboard's Manage Marketplace page renders add/edit/delete controls only when

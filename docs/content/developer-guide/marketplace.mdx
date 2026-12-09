@@ -46,7 +46,7 @@ Run whichever you prefer in a shell with `kubectl` configured against the target
 Installing from the dashboard needs two things:
 
 - **Settings → Experimental Features → Marketplace install** turned on in the dashboard. The setting is stored per browser and is off by default. It only shows the install controls, it does not grant anything.
-- Installs enabled on the cluster. The platform team turns them on per namespace in the `ark-tenant` chart and lists who can install, see [Marketplace installs (opt-in)](/operations-guide/tenant-namespace-management#marketplace-installs-opt-in). ark-api checks every request against this, and only installs charts from the registries in its allowlist.
+- Installs enabled on the cluster. The platform team turns them on per namespace in the `ark-tenant` chart and lists who can install, see [Enable dashboard installs](/operations-guide/marketplace#enable-dashboard-installs). ark-api checks every request against this, and only installs charts from the registries in its allowlist.
 
 With only the dashboard setting on, nothing installs: **Get** falls back to the command dialog.
 
@@ -56,7 +56,9 @@ With the setting on, each card works out what it can do:
 - If the item does not set `ark.installable: true` in its manifest, **Get** opens the command dialog with "This item can't be installed from the dashboard".
 - Otherwise the card shows **Install**. It opens a preview with the source, chart, version and digest, and lists every resource the chart would create. Rows that ark-api flags are marked, for example a resource that already exists, a permission escalation or a pod that breaks the namespace's pod security level. When ark-api blocks the install, the **Install** button stays disabled. If the preview cannot be prepared, for example because the chart's registry is not in ark-api's allowlist, the dialog shows the reason and offers the install command instead.
 
-Installs run in the namespace one at a time. The card, the install dialog and the sidebar show the progress that ark-api reports, so a refresh, another tab or another user see the same state. The list of created resources, with links to them, appears only in the browser that started the install. When an install fails or times out, the result shows the warning events and, if you can read pod logs in the namespace, the install log. That text comes from the cluster and anyone with access to the namespace can write it. A failed install stays as it is until the platform team cleans it up; ask them before trying again.
+Installs run in the namespace one at a time. The card, the install dialog and the sidebar show the progress that ark-api reports, so a refresh, another tab or another user see the same state. The list of created resources, with links to them, appears only in the browser that started the install. When an install fails or times out, the result shows the warning events and, if you can read pod logs in the namespace, the install log. That text comes from the cluster and anyone with access to the namespace can write it. A failed install stays as it is until the platform team cleans it up; ask them before trying again. A release that the platform team upgraded or rolled back from the CLI shows as **Platform managed**, with no install or retry.
+
+When an install request times out, the dialog does not send it again: it keeps checking the state until the install shows up, because the install may have started. The notification at the end of an install appears only in tabs that saw it running. Repository and service UI links from the catalogue open only when they use `http` or `https`.
 
 ## Add a new marketplace source
 
@@ -174,7 +176,7 @@ A minimal valid manifest looks like this:
 }
 ```
 
-The chart this points at should bundle the `Agent` CRD (and any `Model`, `Tool`, or `MCPServer` resources the agent depends on) so that one `helm install` produces a working, queryable agent.
+The chart this points at should include the `Agent` resource (and any `Model`, `Tool`, or `MCPServer` resources the agent depends on) so that one `helm install` produces a working, queryable agent. The Ark CRDs are installed with Ark, not by the chart.
 
 A well-formed manifest follows three rules:
 
@@ -194,9 +196,10 @@ Beyond that, populate the optional fields for a good catalog entry:
 | `version` | Free-form string shown in the card footer. Track your chart version here. |
 | `documentation`, `homepage`, `repository`, `support.url` | Outbound links from the detail card. |
 | `ark.chartPath` | **Required for install to work.** The OCI URL the install command will pass to Helm. |
-| `ark.namespace` | Helm `--namespace` value. |
-| `ark.helmReleaseName` | Release name used in the generated install command. |
-| `ark.installArgs` | Extra flags appended verbatim to the install command. Typical: `["--create-namespace"]`. |
+| `ark.namespace` | Helm `--namespace` value. Ignored by dashboard installs, which use the current namespace. |
+| `ark.helmReleaseName` | Release name used in the generated install command, which needs it. Dashboard installs use it too, or `name` when it is missing. |
+| `ark.installArgs` | Extra flags appended verbatim to the install command. Typical: `["--create-namespace"]`. Ignored by dashboard installs. |
+| `ark.installable` | `true` lets users install the item from the dashboard. Any other value, or no value, keeps the command dialog. See [Make an item installable from the dashboard](#make-an-item-installable-from-the-dashboard). |
 | `ark.k8sServiceName`, `k8sServicePort`, `k8sDeploymentName` | Optional metadata used by the Ark CLI to wire port-forwards after install. |
 
 ## What needs to be reachable by the dashboard?
@@ -207,6 +210,7 @@ Only the manifest itself sits on a critical path.
 | --- | --- | --- |
 | The manifest URL | **ark-api**, server-side | Must be reachable from the cluster. Anonymous by default; a source can carry a credential for authenticated fetch (see [Authenticated sources](#authenticated-sources)). |
 | `ark.chartPath` (OCI) | **The user's local `helm` CLI** | Doesn't have to be public. If the registry is private, users run `helm registry login` first. Public OCI registries just remove that step. |
+| `ark.chartPath` (OCI), dashboard install | **ark-api** and the install Job, server-side | Must be pullable without credentials from a registry in ark-api's allowlist. |
 
 "Reachable" doesn't mean internet-public — it just means **ark-api can `GET` the URL from the cluster**, either anonymously or with a configured credential (see [Authenticated sources](#authenticated-sources)). Common anonymous patterns:
 
@@ -221,13 +225,40 @@ Practical implication: for a fully-internal marketplace, you need exactly one UR
 
 ## Publish your own marketplace items
 
-To make a new item installable from the dashboard:
+To publish a new item in the dashboard:
 
 1. **Build and publish a Helm chart** to an OCI registry your users can pull from. The official marketplace pushes to `ghcr.io/mckinsey/agents-at-scale-marketplace/charts/<name>`; any OCI-compatible registry (Harbor, ECR, Artifactory) works. Add the `ark.mckinsey.com/marketplace-item-name: <type>/<name>` annotation to `Chart.yaml` so the dashboard can show the item as **Installed**.
 2. **Add an entry** to a hosted `marketplace.json` with the fields above. Point `ark.chartPath` at the OCI URL from step 1.
 3. **Share the manifest URL** with users — they paste it into **Settings → Manage marketplace** and your items appear in their dashboard.
 
 The official marketplace publishes via [GitHub Actions on push to `main`](https://github.com/mckinsey/agents-at-scale-marketplace) — use that repo's workflows as a starting point for your own pipeline.
+
+## Make an item installable from the dashboard
+
+With dashboard installs, ark-api installs the chart as an admin of the user's namespace, with the chart's default values. Only items with `"installable": true` in their `ark` block can be installed this way, and a chart should get the flag only when it meets every requirement below. The preview blocks the install when it finds a problem it can check; the others show up as a failed or timed-out install.
+
+| Requirement | Checked by |
+| --- | --- |
+| Only namespaced objects, all in the release namespace. Do not write `namespace:` in templates. | Preview: `cluster-scoped`, `namespace-mismatch` |
+| No CRDs, neither in `crds/` nor in templates. The platform team installs CRDs. | Preview: `crd` |
+| Installs with the default values. No `required` values. | Preview: `render-failed` |
+| A restricted security context on every container and init container: `runAsNonRoot: true`, a numeric `runAsUser` when the image names its user, `allowPrivilegeEscalation: false`, `capabilities.drop: [ALL]`, `seccompProfile.type: RuntimeDefault`. No host paths, host networking or privileged pods. `readOnlyRootFilesystem` is not required. | Preview, in namespaces with a Pod Security level: `psa-violation` |
+| No RBAC beyond what tenant users have. RoleBindings only to Roles of the same chart, never to ClusterRoles, Groups, ServiceAccounts of other namespaces or `system:` users. No Role rules on RBAC, on Secrets (read access too), with wildcards, or on `pods/exec`, `pods/attach`, `pods/ephemeralcontainers`, `serviceaccounts/token`, `impersonate`, `escalate` or `bind`. | Preview: `rbac-escalation`. At install time the admission policy refuses the same Role rules and bindings to ClusterRoles, Groups, other namespaces, `system:` users and the tenant chart's Roles |
+| Never use or reference the `ark-marketplace-installer` ServiceAccount. | Preview: `rbac-escalation`; admission policy |
+| No Secrets named `u-<16 hex>-…` or labelled with an `ark.mckinsey.com/scope` other than `shared`, and no references to a user's personal secret. | Preview: `reserved-secret`, `personal-secret-ref`. The admission policy refuses the reserved Secrets only |
+| Never set the `ark.mckinsey.com/skip-webhook-validation` label. | Preview: `skip-webhook-label` |
+| Only resources the installer can write: those of the Kubernetes `admin` ClusterRole, the `ark.mckinsey.com` group, and `httproutes` in `gateway.networking.k8s.io`. Other kinds need the platform team to add them to `marketplaceInstall.extraRules`. | Install fails with a permission error |
+| The set of objects does not depend on `lookup` or `.Capabilities`. The preview renders offline, so it would show different objects from the install. | Not checked; the admission policy refuses the dangerous cases |
+| Object names derive from `.Release.Name`. Hook names start with it too, because `before-hook-creation` deletes an existing object of the same name. | Preview shows conflicts with existing objects |
+| Ready within 10 minutes, with readiness probes that reflect the workload. | Install ends as `timed-out` |
+| Published to an OCI registry with an immutable version, dependencies packaged in the chart, pullable without credentials. | Preview: `chart-unavailable` |
+| Credentials come from a Secret with a documented name that the user creates. Secrets the user should pick in the dashboard carry `ark.mckinsey.com/resource-type: secret` and `ark.mckinsey.com/scope: shared`, with the value under `token`; the chart's internal Secrets carry no labels. | Not checked |
+| Applications write only to `emptyDir` volumes, PersistentVolumeClaims (with `fsGroup`) or `/tmp`. | Not checked |
+| `Chart.yaml` carries the `ark.mckinsey.com/marketplace-item-name` annotation. | Not checked; used for the **Installed** badge |
+
+Images that start as root, such as the official nginx image, and init containers that run `chown` or `sysctl` do not meet the restricted profile.
+
+To try a chart before setting the flag, install it with `helm install` in a test namespace labelled `pod-security.kubernetes.io/enforce: restricted`.
 
 ## Authenticated sources
 
