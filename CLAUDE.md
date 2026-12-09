@@ -237,11 +237,7 @@ CRITICAL: All commit messages and PR titles MUST follow conventional commit form
 
 ## Pull Request Format
 
-When creating pull requests, use this simple format:
-```
-## Summary
-- Brief description of changes
-```
+When creating pull requests, use the structure of `.github/pull_request_template.md`: a `## Summary` section with a brief description of changes, the checklist, and the AI assistance section. Tick the checklist items that apply.
 
 DO NOT include "Test plan" sections in PR descriptions.
 
