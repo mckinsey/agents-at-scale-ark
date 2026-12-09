@@ -253,6 +253,9 @@ func (s *GenericStorage) Create(ctx context.Context, obj runtime.Object, createV
 			metrics.RecordStorageOperation("create", s.config.Kind, "already_exists")
 			return nil, apierrors.NewAlreadyExists(gr, accessor.GetName())
 		}
+		if retryErr := lockTimeoutError(gr, s.config.Kind, "create", err); retryErr != nil {
+			return nil, retryErr
+		}
 		metrics.RecordStorageOperation("create", s.config.Kind, "error")
 		return nil, fmt.Errorf("failed to create %s: %w", s.config.SingularName, err)
 	}
@@ -294,6 +297,10 @@ func (s *GenericStorage) createWithGeneratedName(ctx context.Context, obj runtim
 			return s.Get(ctx, accessor.GetName(), &metav1.GetOptions{})
 		case !errors.Is(err, storage.ErrAlreadyExists):
 			metrics.RecordStorageLatency("create", s.config.Kind, start)
+			gr := schema.GroupResource{Group: arkv1alpha1.GroupVersion.Group, Resource: s.config.Resource}
+			if retryErr := lockTimeoutError(gr, s.config.Kind, "create", err); retryErr != nil {
+				return nil, retryErr
+			}
 			metrics.RecordStorageOperation("create", s.config.Kind, "error")
 			return nil, fmt.Errorf("failed to create %s: %w", s.config.SingularName, err)
 		}
@@ -781,8 +788,22 @@ func handleUpdateError(err error, cfg ResourceConfig, operation, name string, st
 		metrics.RecordStorageOperation(operation, cfg.Kind, "not_found")
 		return apierrors.NewNotFound(gr, name)
 	}
+	if retryErr := lockTimeoutError(gr, cfg.Kind, operation, err); retryErr != nil {
+		return retryErr
+	}
 	metrics.RecordStorageOperation(operation, cfg.Kind, "error")
 	return fmt.Errorf("failed to %s %s: %w", operation, cfg.SingularName, err)
+}
+
+// lockTimeoutError turns a write that gave up waiting for a row lock into a
+// ServerTimeout with a retry delay. The write changed nothing, and the delay
+// becomes a Retry-After header, so client-go retries it on its own.
+func lockTimeoutError(gr schema.GroupResource, kind, operation string, err error) error {
+	if !errors.Is(err, storage.ErrWriteLockTimeout) {
+		return nil
+	}
+	metrics.RecordStorageOperation(operation, kind, "lock_timeout")
+	return apierrors.NewServerTimeout(gr, operation, 1)
 }
 
 func setListItems(list runtime.Object, objects []runtime.Object, continueToken string, listRV int64) error {
