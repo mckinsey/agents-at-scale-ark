@@ -1,6 +1,7 @@
 """Tests for /v1/queries pagination and search."""
 import os
 import unittest
+from types import SimpleNamespace
 from datetime import datetime, timezone, timedelta
 from unittest.mock import AsyncMock, patch
 from fastapi.testclient import TestClient
@@ -25,17 +26,31 @@ def _query_item(name: str, input_text, offset_seconds: int = 0):
     return item
 
 
+def _batches(items, batch_size=None):
+    """Serve items like Kubernetes list pagination: limit-sized batches linked by continue tokens."""
+    def list_page(limit, continue_token=None):
+        size = batch_size or limit
+        start = int(continue_token or 0)
+        end = start + size
+        return SimpleNamespace(
+            items=items[start:end],
+            continue_token=str(end) if end < len(items) else None,
+            remaining_item_count=None,
+        )
+    return list_page
+
+
 class TestQueriesPagination(unittest.TestCase):
     def setUp(self):
         from ark_api.main import app
         self.client = TestClient(app)
 
-    def _patch_ark_client(self, items):
-        """Patch with_ark_client so queries.a_list returns the given items."""
-        ark = AsyncMock()
-        ark.queries.a_list = AsyncMock(return_value=items)
+    def _patch_ark_client(self, items, batch_size=None):
+        """Patch with_ark_client so queries.a_list_page serves the given items in batches."""
+        self.ark = AsyncMock()
+        self.ark.queries.a_list_page = AsyncMock(side_effect=_batches(items, batch_size))
         ctx = AsyncMock()
-        ctx.__aenter__.return_value = ark
+        ctx.__aenter__.return_value = self.ark
         ctx.__aexit__.return_value = None
         return patch("ark_api.api.v1.queries.with_ark_client", return_value=ctx)
 
@@ -170,3 +185,41 @@ class TestQueriesPagination(unittest.TestCase):
         body = r.json()
         self.assertEqual(body["total"], 1)
         self.assertEqual(body["items"][0]["name"], "q1")
+
+    def test_walks_every_batch_for_order_total_and_search(self):
+        items = [_query_item(f"q-{i:03d}", "match" if i % 2 else "other", i) for i in range(250)]
+        with self._patch_ark_client(items, batch_size=40):
+            r = self.client.get("/v1/queries?page=2&page_size=10&search=match")
+        body = r.json()
+        self.assertEqual(body["total"], 125)
+        self.assertEqual(
+            [i["name"] for i in body["items"]],
+            [f"q-{i:03d}" for i in range(229, 209, -2)],
+        )
+        self.assertEqual(self.ark.queries.a_list_page.await_count, 7)
+
+    def test_reads_kubernetes_in_bounded_batches(self):
+        items = [_query_item(f"q-{i}", "x", i) for i in range(5)]
+        with self._patch_ark_client(items):
+            self.client.get("/v1/queries")
+        call = self.ark.queries.a_list_page.await_args
+        self.assertEqual(call.kwargs["limit"], 100)
+        self.assertIsNone(call.kwargs["continue_token"])
+
+    def test_passes_continue_token_to_next_batch(self):
+        items = [_query_item(f"q-{i}", "x", i) for i in range(150)]
+        with self._patch_ark_client(items):
+            r = self.client.get("/v1/queries")
+        tokens = [c.kwargs["continue_token"] for c in self.ark.queries.a_list_page.await_args_list]
+        self.assertEqual(tokens, [None, "100"])
+        self.assertEqual(r.json()["total"], 150)
+
+    def test_newest_first_across_batches_when_kubernetes_returns_name_order(self):
+        names_by_age = ["zeta", "alpha", "mike", "bravo"]
+        items = sorted(
+            (_query_item(name, "x", age) for age, name in enumerate(names_by_age)),
+            key=lambda item: item.to_dict()["metadata"]["name"],
+        )
+        with self._patch_ark_client(items, batch_size=1):
+            r = self.client.get("/v1/queries?page_size=3")
+        self.assertEqual([i["name"] for i in r.json()["items"]], ["bravo", "mike", "alpha"])
