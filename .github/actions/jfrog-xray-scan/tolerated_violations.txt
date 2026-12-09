@@ -113,3 +113,22 @@ XRAY-1187223 - CVE-2026-142183 (fflate unzip/unzipSync ZIP64 DoS)
 - ark-dashboard: fflate is dev-only, pulled in transitively via @vitest/ui / @vitest/coverage-v8 / vitest (devDependencies, used by `npm run test` and `npm run test:ui`). The Dockerfile runner stage copies only .next/standalone and .next/static, so test tooling never ships in the deployed container.
 - Distinct from XRAY-1156947 (CVE-2026-122146): same package and dev-only reachability, different CVE and Xray violation ID.
 - Remove this entry once fflate publishes a patched release.
+
+XRAY-1191315 / XRAY-1192374 - GHSA-42h4-gpjh-8xhf / CVE-2026-145165 (domutils <= 4.0.2, removeSubsets DoS)
+- domutils' removeSubsets() is O(n^2) on deeply nested or very wide DOM trees: many nodes force repeated ancestor walks, driving excessive CPU use and a denial of service (High). Xray reports the same advisory twice — XRAY-1191315 before a CVE was assigned and XRAY-1192374 after CVE-2026-145165 was issued.
+- No compatible fix available: the fix only exists in domutils 4.1.0, and there is no patch on the 3.x line (3.2.2 is the latest 3.x). cheerio 1.2.0 depends on domutils ^3 and does not work with domutils 4.x, so a 4.1.0 override breaks the docs build.
+- Transitive and build-time-only: domutils appears solely in docs/package-lock.json, pulled by cheerio / htmlparser2 / css-select / cheerio-select (all requiring ^3). docs is a static site (next.config.mjs sets `output: 'export'`), so cheerio runs only during `next build`.
+- NOT runtime-reachable: the only cheerio call site is docs/components/ContributorsGrid.tsx, which does cheerio.load() on a local, repo-controlled file (public/contributors.html) at build time. It never parses external or attacker-controlled input, and no Node.js server runs at request time.
+- Remove this entry once cheerio ships a release that adopts domutils 4.1.0.
+
+XRAY-1191320 / XRAY-1192373 - GHSA-67qx-9g9r-35qr / CVE-2026-145164 (domutils <= 4.0.2, getFeed DoS)
+- domutils' getFeed() multiplies media objects when a feed contains nested feed items, allowing a crafted feed document to amplify memory/CPU and cause a denial of service (High). Xray reports the same advisory twice — XRAY-1191320 before a CVE was assigned and XRAY-1192373 after CVE-2026-145164 was issued.
+- Same package, same fix constraints and same build-time-only reachability as XRAY-1191315 / XRAY-1192374 above: fixed only in domutils 4.1.0 (no 3.x patch), cheerio 1.2.0 pins domutils ^3, docs is a static export that parses only a trusted local file. getFeed() is never called by Ark.
+- Remove this entry once cheerio ships a release that adopts domutils 4.1.0.
+
+XRAY-1192327 - CVE-2026-142184 (formidable <= 3.5.4, multipart filename ReDoS)
+- Formidable's multipart filename parsing contains a regular expression vulnerable to ReDoS; a crafted Content-Disposition filename can drive catastrophic backtracking and block the event loop (High). OSV marks formidable "through 3.5.4" affected.
+- No fix available: 3.5.4 is the latest published release and is itself affected; the fix exists only as an unreleased upstream commit.
+- Transitive and test-only: formidable appears solely in services/ark-broker/ark-broker, pulled by supertest (a devDependency, ^7.0.0) via superagent. It is never used by ark-broker's runtime code.
+- NOT in the deployed container: ark-broker's Dockerfile runtime stage runs `npm ci --only=production`, which excludes supertest/superagent/formidable entirely.
+- Remove this entry once formidable publishes a patched release (or supertest/superagent drop the formidable dependency).
