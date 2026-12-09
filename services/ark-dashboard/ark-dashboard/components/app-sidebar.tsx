@@ -39,6 +39,7 @@ import {
   UnfoldMore,
   VpnKey,
 } from '@/components/icons';
+import { MarketplaceInstallIndicator } from '@/components/marketplace/marketplace-install-indicator';
 import {
   Collapsible,
   CollapsibleContent,
@@ -456,6 +457,7 @@ export function AppSidebar() {
           <div className="px-2">
             <Separator className="my-2" />
             <SidebarMenu>
+              <MarketplaceInstallIndicator />
               {renderNavItem(SETTINGS_ITEM)}
 
               <SidebarMenuItem>

@@ -153,7 +153,7 @@ describe('MarketplaceItemCard', () => {
 
     fireEvent.click(viewButton);
 
-    expect(spy).toHaveBeenCalledWith(demoUrl, '_blank');
+    expect(spy).toHaveBeenCalledWith(demoUrl, '_blank', 'noopener,noreferrer');
 
     spy.mockRestore();
   });
@@ -603,6 +603,34 @@ describe('MarketplaceItemCard', () => {
     });
   });
 
+  it('does not open catalogue links that are not http(s)', () => {
+    renderWithProviders(
+      <MarketplaceItemCard
+        item={makeItem({
+          type: 'demo',
+          repository: 'javascript:alert(document.cookie)',
+        })}
+      />,
+    );
+    expect(screen.getByRole('button', { name: /view/i })).toBeDisabled();
+  });
+
+  it('hides service links that are not http(s)', () => {
+    renderWithProviders(
+      <MarketplaceItemCard
+        item={makeItem({
+          status: 'installed',
+          uis: [
+            { url: 'javascript:alert(1)', label: 'Evil' },
+            { url: 'https://ui.example.org', label: 'Good' },
+          ],
+        })}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: /evil/i })).toBeNull();
+    expect(screen.getByRole('button', { name: /good/i })).toBeInTheDocument();
+  });
+
   describe('UI buttons for installed items', () => {
     it('renders UI buttons when item is installed and has uis array', () => {
       const spy = vi.spyOn(window, 'open').mockImplementation(() => null);
@@ -622,7 +650,11 @@ describe('MarketplaceItemCard', () => {
       expect(uiButton).toBeInTheDocument();
 
       fireEvent.click(uiButton);
-      expect(spy).toHaveBeenCalledWith('https://phoenix.example.com', '_blank');
+      expect(spy).toHaveBeenCalledWith(
+        'https://phoenix.example.com',
+        '_blank',
+        'noopener,noreferrer',
+      );
 
       spy.mockRestore();
     });
@@ -701,7 +733,11 @@ describe('MarketplaceItemCard', () => {
       const uiButton = screen.getByRole('button', { name: /test ui/i });
       fireEvent.click(uiButton);
 
-      expect(spy).toHaveBeenCalledWith('https://test.example.com', '_blank');
+      expect(spy).toHaveBeenCalledWith(
+        'https://test.example.com',
+        '_blank',
+        'noopener,noreferrer',
+      );
       spy.mockRestore();
     });
   });
