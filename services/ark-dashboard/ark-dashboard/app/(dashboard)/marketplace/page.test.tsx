@@ -9,11 +9,15 @@ import type {
   MarketplaceResponse,
 } from '@/lib/api/generated/marketplace-types';
 import { useGetMarketplaceItems } from '@/lib/services/marketplace-hooks';
+import { useMarketplaceInstallRecords } from '@/lib/services/marketplace-installs-hooks';
 
 import MarketplacePage from './page';
 
 // Mock the hooks and services
 vi.mock('@/lib/services/marketplace-hooks');
+vi.mock('@/lib/services/marketplace-installs-hooks', () => ({
+  useMarketplaceInstallRecords: vi.fn(),
+}));
 vi.mock('next/navigation', async () => {
   const { createAppRouterMock } =
     await import('@/__tests__/setup/mock-app-router');
@@ -35,6 +39,7 @@ vi.mock('@/components/cards/marketplace-item-card', () => ({
 }));
 
 const mockUseGetMarketplaceItems = vi.mocked(useGetMarketplaceItems);
+const mockUseMarketplaceInstallRecords = vi.mocked(useMarketplaceInstallRecords);
 
 const mockMarketplaceData: MarketplaceResponse = {
   items: [
@@ -107,6 +112,76 @@ function renderWithProviders(ui: React.ReactElement) {
 describe('MarketplacePage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockUseMarketplaceInstallRecords.mockReturnValue(undefined);
+  });
+
+  describe('Installed tab', () => {
+    const catalogOf = (name: string) => ({
+      source: 'fixtures',
+      name,
+      installable: true,
+    });
+    const items = [
+      { ...mockMarketplaceData.items[0], catalog: catalogOf('agent-1') },
+      { ...mockMarketplaceData.items[3], catalog: catalogOf('service-1') },
+    ] as MarketplaceItem[];
+
+    function mockItems() {
+      mockUseGetMarketplaceItems.mockReturnValue({
+        data: { ...mockMarketplaceData, items },
+        isPending: false,
+        isError: false,
+        error: null,
+        refetch: vi.fn(),
+      } as any);
+    }
+
+    it('keeps today\'s status filter without server state', () => {
+      mockItems();
+      resetAppRouterMock('category=installed');
+      renderWithProviders(<MarketplacePage />);
+      expect(mockUseGetMarketplaceItems).toHaveBeenLastCalledWith(
+        expect.objectContaining({ status: 'installed' }),
+      );
+    });
+
+    it('filters on the state reported by the server', () => {
+      mockItems();
+      mockUseMarketplaceInstallRecords.mockReturnValue([
+        { release: 'agent-1', state: 'platform-managed', events: [] },
+        { release: 'service-1', state: 'failed', events: [] },
+      ]);
+      resetAppRouterMock('category=installed');
+      renderWithProviders(<MarketplacePage />);
+      expect(mockUseGetMarketplaceItems).toHaveBeenLastCalledWith(
+        expect.objectContaining({ status: undefined }),
+      );
+      expect(screen.getByTestId('marketplace-item-agent-1')).toBeInTheDocument();
+      expect(
+        screen.queryByTestId('marketplace-item-service-1'),
+      ).not.toBeInTheDocument();
+    });
+
+    it('keeps other tabs unfiltered with server state', () => {
+      mockItems();
+      mockUseMarketplaceInstallRecords.mockReturnValue([
+        { release: 'service-1', state: 'failed', events: [] },
+      ]);
+      resetAppRouterMock('');
+      renderWithProviders(<MarketplacePage />);
+      expect(screen.getByTestId('marketplace-item-agent-1')).toBeInTheDocument();
+      expect(
+        screen.getByTestId('marketplace-item-service-1'),
+      ).toBeInTheDocument();
+    });
+
+    it('reads the install state again on page entry', () => {
+      mockItems();
+      renderWithProviders(<MarketplacePage />);
+      expect(mockUseMarketplaceInstallRecords).toHaveBeenCalledWith({
+        refetchOnEntry: true,
+      });
+    });
   });
 
   it('silently discards the legacy localStorage marketplace-sources key on mount', () => {
