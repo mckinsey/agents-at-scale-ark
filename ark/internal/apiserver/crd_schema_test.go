@@ -13,6 +13,30 @@ import (
 	arkv1prealpha1 "mckinsey.com/ark/api/v1prealpha1"
 )
 
+func mustCRDSchema(kind string) *crdSchema {
+	schemas, err := embeddedCRDSchemas()
+	if err != nil {
+		panic(err)
+	}
+	s, ok := schemas[arkv1alpha1.GroupVersion.WithKind(kind)]
+	if !ok {
+		panic("no embedded CRD schema for " + kind)
+	}
+	return s
+}
+
+func mustResourceSchemas(resources []ResourceDef) map[string]*crdSchema {
+	schemas, err := embeddedCRDSchemas()
+	if err != nil {
+		panic(err)
+	}
+	out, err := schemas.forResources(arkv1alpha1.GroupVersion.Group, resources)
+	if err != nil {
+		panic(err)
+	}
+	return out
+}
+
 func crdManifest(kind, version, versionSchema string) string {
 	return `apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition

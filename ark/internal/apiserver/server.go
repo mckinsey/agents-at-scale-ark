@@ -433,10 +433,12 @@ func (s *Server) installAPIGroups(server *genericapiserver.GenericAPIServer, con
 	if err != nil {
 		return fmt.Errorf("failed to load CRD schemas: %w", err)
 	}
-	if _, err := schemas.forResources(arkv1alpha1.GroupVersion.Group, V1Alpha1Resources); err != nil {
+	v1alpha1Schemas, err := schemas.forResources(arkv1alpha1.GroupVersion.Group, V1Alpha1Resources)
+	if err != nil {
 		return err
 	}
-	if _, err := schemas.forResources(arkv1prealpha1.GroupVersion.Group, V1PreAlpha1Resources); err != nil {
+	v1prealpha1Schemas, err := schemas.forResources(arkv1prealpha1.GroupVersion.Group, V1PreAlpha1Resources)
+	if err != nil {
 		return err
 	}
 
@@ -453,8 +455,8 @@ func (s *Server) installAPIGroups(server *genericapiserver.GenericAPIServer, con
 		klog.Info("Watch cache enabled for all Ark resources")
 	}
 
-	apiGroupInfo.VersionedResourcesStorageMap[arkv1alpha1.GroupVersion.Version] = resourceStorageWithCaches(s.backend, converter, V1Alpha1Resources, v, lookup, alphaCaches)
-	apiGroupInfo.VersionedResourcesStorageMap[arkv1prealpha1.GroupVersion.Version] = resourceStorageWithCaches(s.backend, converter, V1PreAlpha1Resources, v, lookup, prealphaCaches)
+	apiGroupInfo.VersionedResourcesStorageMap[arkv1alpha1.GroupVersion.Version] = resourceStorageWithCaches(s.backend, converter, V1Alpha1Resources, v1alpha1Schemas, v, lookup, alphaCaches)
+	apiGroupInfo.VersionedResourcesStorageMap[arkv1prealpha1.GroupVersion.Version] = resourceStorageWithCaches(s.backend, converter, V1PreAlpha1Resources, v1prealpha1Schemas, v, lookup, prealphaCaches)
 
 	if err := server.InstallAPIGroup(&apiGroupInfo); err != nil {
 		return fmt.Errorf("failed to install API group: %w", err)
@@ -463,11 +465,11 @@ func (s *Server) installAPIGroups(server *genericapiserver.GenericAPIServer, con
 	return nil
 }
 
-func resourceStorage(backend storage.Backend, converter storage.TypeConverter, resources []ResourceDef, v *validation.Validator, lookup validation.DefaultsLookup) map[string]rest.Storage {
-	return resourceStorageWithCaches(backend, converter, resources, v, lookup, nil)
+func resourceStorage(backend storage.Backend, converter storage.TypeConverter, resources []ResourceDef, schemas map[string]*crdSchema, v *validation.Validator, lookup validation.DefaultsLookup) map[string]rest.Storage {
+	return resourceStorageWithCaches(backend, converter, resources, schemas, v, lookup, nil)
 }
 
-func resourceStorageWithCaches(backend storage.Backend, converter storage.TypeConverter, resources []ResourceDef, v *validation.Validator, lookup validation.DefaultsLookup, caches map[string]*cacheradapter.CachedStore) map[string]rest.Storage {
+func resourceStorageWithCaches(backend storage.Backend, converter storage.TypeConverter, resources []ResourceDef, schemas map[string]*crdSchema, v *validation.Validator, lookup validation.DefaultsLookup, caches map[string]*cacheradapter.CachedStore) map[string]rest.Storage {
 	printerColumns := GetPrinterColumnRegistry()
 	out := make(map[string]rest.Storage, 2*len(resources))
 	for _, res := range resources {
@@ -483,7 +485,7 @@ func resourceStorageWithCaches(backend storage.Backend, converter storage.TypeCo
 		if cache, ok := caches[res.Resource]; ok {
 			inner.WithCache(cache)
 		}
-		out[res.Resource] = NewAdmissionStorage(inner, v, lookup)
+		out[res.Resource] = NewAdmissionStorage(inner, v, lookup, schemas[res.Resource])
 		out[res.Resource+"/status"] = registry.NewStatusStorage(backend, converter, cfg)
 	}
 	return out
