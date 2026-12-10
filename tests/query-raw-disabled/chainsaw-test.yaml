@@ -1,0 +1,89 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: query-raw-disabled
+  labels:
+    query-raw-disabled: "true"
+spec:
+  description: >
+    With the controller running with ARK_QUERY_STORE_RAW=false, a completed
+    Query keeps its content, phase and target but carries no status.response.raw.
+  steps:
+    - name: controller-flag-is-off
+      try:
+        - assert:
+            resource:
+              apiVersion: apps/v1
+              kind: Deployment
+              metadata:
+                name: ark-controller
+                namespace: ark-system
+              spec:
+                template:
+                  spec:
+                    (containers[0].env[?name == 'ARK_QUERY_STORE_RAW'].value): ['false']
+    - name: run-query
+      try:
+        - script:
+            timeout: 180s
+            content: |
+              bash ../shared/install-mock-llm.sh
+            env:
+              - name: NAMESPACE
+                value: ($namespace)
+        - wait:
+            apiVersion: ark.mckinsey.com/v1alpha1
+            kind: Model
+            name: mock-gpt-4.1
+            timeout: 3m
+            for:
+              condition:
+                name: ModelAvailable
+                value: 'True'
+        - apply:
+            file: manifests/a04-agent.yaml
+        - assert:
+            resource:
+              apiVersion: ark.mckinsey.com/v1alpha1
+              kind: Agent
+              metadata:
+                name: raw-disabled-agent
+        - apply:
+            file: manifests/a05-query.yaml
+        - wait:
+            apiVersion: ark.mckinsey.com/v1alpha1
+            kind: Query
+            name: raw-disabled-query
+            timeout: 2m
+            for:
+              condition:
+                name: Completed
+                value: 'True'
+      catch:
+        - events: {}
+        - describe:
+            apiVersion: ark.mckinsey.com/v1alpha1
+            kind: Query
+            name: raw-disabled-query
+      cleanup:
+        - script:
+            content: |
+              helm uninstall mock-llm --namespace $NAMESPACE --wait --timeout=180s || true
+            env:
+              - name: NAMESPACE
+                value: ($namespace)
+    - name: response-has-no-raw
+      try:
+        - assert:
+            timeout: 1s
+            resource:
+              apiVersion: ark.mckinsey.com/v1alpha1
+              kind: Query
+              metadata:
+                name: raw-disabled-query
+              status:
+                phase: done
+                (response != null): true
+                (response.target.name): raw-disabled-agent
+                (contains(response.content, 'raw disabled response')): true
+                (response.raw == null): true

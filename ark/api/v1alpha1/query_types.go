@@ -140,8 +140,10 @@ type A2AMetadata struct {
 type Response struct {
 	Target  QueryTarget `json:"target,omitempty"`
 	Content string      `json:"content,omitempty"`
-	Raw     string      `json:"raw,omitempty"`
-	Phase   string      `json:"phase,omitempty"`
+	// This field is deprecated. Read the conversation from GET /v1/queries/{name}/messages.
+	// It is empty when the controller runs with ARK_QUERY_STORE_RAW=false.
+	Raw   string `json:"raw,omitempty"`
+	Phase string `json:"phase,omitempty"`
 	// +kubebuilder:validation:Optional
 	// A2A contains optional A2A protocol metadata (contextId, taskId)
 	A2A *A2AMetadata `json:"a2a,omitempty"`

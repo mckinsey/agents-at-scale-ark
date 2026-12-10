@@ -22,6 +22,11 @@ controllerManager:
   # not validated or reconciled. Include the release namespace so the controller can manage
   # its own resources.
   watchNamespaces: []
+  # Writes the conversation to status.response.raw on each Query. Deprecated: read it from
+  # GET /v1/queries/{name}/messages instead. Turn off only when the ark-broker message
+  # backend is persistent (backends.message=postgres), since the default in-memory backend
+  # loses the conversation when the broker restarts.
+  storeQueryRaw: true
   container:
     image:
       repository: ghcr.io/mckinsey/agents-at-scale-ark/ark-controller
