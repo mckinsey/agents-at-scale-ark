@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -20,14 +21,20 @@ import (
 	"mckinsey.com/ark/internal/storage"
 )
 
-func (s *GenericStorage) prepareUpdate(ctx context.Context, objInfo rest.UpdatedObjectInfo, updateValidation rest.ValidateObjectUpdateFunc, existing runtime.Object, name string, retried bool, start time.Time) (runtime.Object, metav1.Object, error) {
+const (
+	retryBackoffBase     = 2 * time.Millisecond
+	retryBackoffCap      = 200 * time.Millisecond
+	retryBackoffMaxShift = 10
+)
+
+func (s *GenericStorage) prepareUpdate(ctx context.Context, objInfo rest.UpdatedObjectInfo, updateValidation rest.ValidateObjectUpdateFunc, existing runtime.Object, name string, start time.Time) (runtime.Object, metav1.Object, error) {
 	updated, err := objInfo.UpdatedObject(ctx, existing)
 	if err != nil {
 		metrics.RecordStorageOperation("update", s.config.Kind, "error")
 		return nil, nil, fmt.Errorf("failed to get updated object: %w", err)
 	}
 
-	if retried && pinsOtherResourceVersion(existing, updated) {
+	if pinsOtherResourceVersion(existing, updated) {
 		return nil, nil, handleUpdateError(storage.ErrConflict, s.config, "update", name, start)
 	}
 
@@ -77,6 +84,29 @@ func refreshForUpdate(sctx context.Context, backend storage.Backend, cfg Resourc
 
 func retriesExhausted(sctx context.Context, err error) bool {
 	return !errors.Is(err, storage.ErrConflict) || sctx.Err() != nil
+}
+
+func terminalUpdateError(err error, attempt int) error {
+	if attempt > 0 && (errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)) {
+		return storage.ErrConflict
+	}
+	return err
+}
+
+func waitBeforeRetry(sctx context.Context, attempt int) bool {
+	delay := retryBackoffBase << min(attempt, retryBackoffMaxShift)
+	if delay > retryBackoffCap {
+		delay = retryBackoffCap
+	}
+	delay = delay/2 + rand.N(delay/2+1)
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return true
+	case <-sctx.Done():
+		return false
+	}
 }
 
 func (s *StatusStorage) applyStatusUpdate(ctx context.Context, objInfo rest.UpdatedObjectInfo, existing runtime.Object, name string) error {

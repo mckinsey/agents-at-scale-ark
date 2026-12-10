@@ -40,19 +40,24 @@ const (
 	deleteCollectionPageSize  = int64(10000)
 )
 
-var storageTimeout = 30 * time.Second
+const defaultStorageTimeout = 30 * time.Second
 
-func storageContext(ctx context.Context) (context.Context, context.CancelFunc) {
-	return context.WithTimeout(context.WithoutCancel(ctx), storageTimeout)
+func (c ResourceConfig) storageContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	timeout := c.StorageTimeout
+	if timeout <= 0 {
+		timeout = defaultStorageTimeout
+	}
+	return context.WithTimeout(context.WithoutCancel(ctx), timeout)
 }
 
 type ResourceConfig struct {
-	Kind          string
-	Resource      string
-	SingularName  string
-	ClusterScoped bool
-	NewFunc       func() runtime.Object
-	NewListFunc   func() runtime.Object
+	Kind           string
+	Resource       string
+	SingularName   string
+	ClusterScoped  bool
+	StorageTimeout time.Duration
+	NewFunc        func() runtime.Object
+	NewListFunc    func() runtime.Object
 }
 
 func (c ResourceConfig) namespace(ctx context.Context) string {
@@ -115,7 +120,7 @@ func (s *GenericStorage) Get(ctx context.Context, name string, options *metav1.G
 func getResource(ctx context.Context, backend storage.Backend, config ResourceConfig, name string, options *metav1.GetOptions, operation string) (runtime.Object, error) {
 	start := time.Now()
 	namespace := config.namespace(ctx)
-	sctx, cancel := storageContext(ctx)
+	sctx, cancel := config.storageContext(ctx)
 	defer cancel()
 	if err := requireResourceVersion(sctx, backend, options); err != nil {
 		outcome, apiErr := classifyStorageError(err, err)
@@ -151,7 +156,7 @@ func (s *GenericStorage) List(ctx context.Context, options *metainternalversion.
 		opts.ResourceVersionMatch = options.ResourceVersionMatch
 	}
 
-	sctx, cancel := storageContext(ctx)
+	sctx, cancel := s.config.storageContext(ctx)
 	defer cancel()
 	objects, continueToken, listRV, err := s.backend.List(sctx, s.config.Kind, namespace, opts)
 	if err != nil {
@@ -246,7 +251,7 @@ func (s *GenericStorage) Create(ctx context.Context, obj runtime.Object, createV
 		return obj, nil
 	}
 
-	sctx, cancel := storageContext(ctx)
+	sctx, cancel := s.config.storageContext(ctx)
 	defer cancel()
 	if err := s.backend.Create(sctx, s.config.Kind, accessor.GetNamespace(), accessor.GetName(), obj); err != nil {
 		metrics.RecordStorageLatency("create", s.config.Kind, start)
@@ -288,7 +293,7 @@ func (s *GenericStorage) createWithGeneratedName(ctx context.Context, obj runtim
 			return obj, nil
 		}
 
-		sctx, cancel := storageContext(ctx)
+		sctx, cancel := s.config.storageContext(ctx)
 		err := s.backend.Create(sctx, s.config.Kind, accessor.GetNamespace(), accessor.GetName(), obj)
 		cancel()
 
@@ -324,7 +329,7 @@ func (s *GenericStorage) Update(ctx context.Context, name string, objInfo rest.U
 	}
 	dryRun := dryrun.IsDryRun(dryRunStrategy)
 
-	sctx, cancel := storageContext(ctx)
+	sctx, cancel := s.config.storageContext(ctx)
 	defer cancel()
 	existing, err := s.backend.Get(sctx, s.config.Kind, namespace, name)
 	if err != nil {
@@ -338,7 +343,7 @@ func (s *GenericStorage) Update(ctx context.Context, name string, objInfo rest.U
 	var updated runtime.Object
 	var updatedAccessor metav1.Object
 	for attempt := 0; ; attempt++ {
-		updated, updatedAccessor, err = s.prepareUpdate(ctx, objInfo, updateValidation, existing, name, attempt > 0, start)
+		updated, updatedAccessor, err = s.prepareUpdate(ctx, objInfo, updateValidation, existing, name, start)
 		if err != nil {
 			return nil, false, err
 		}
@@ -354,9 +359,12 @@ func (s *GenericStorage) Update(ctx context.Context, name string, objInfo rest.U
 			break
 		}
 		if retriesExhausted(sctx, err) {
-			return nil, false, handleUpdateError(err, s.config, "update", name, start)
+			return nil, false, handleUpdateError(terminalUpdateError(err, attempt), s.config, "update", name, start)
 		}
 		metrics.RecordStorageOperation("update", s.config.Kind, "conflict_retry")
+		if !waitBeforeRetry(sctx, attempt) {
+			return nil, false, handleUpdateError(storage.ErrConflict, s.config, "update", name, start)
+		}
 		if existing, err = refreshForUpdate(sctx, s.backend, s.config, namespace, name, "update"); err != nil {
 			return nil, false, err
 		}
@@ -425,7 +433,7 @@ func (s *GenericStorage) Delete(ctx context.Context, name string, deleteValidati
 	namespace := s.config.namespace(ctx)
 	dryRun := options != nil && dryrun.IsDryRun(options.DryRun)
 
-	sctx, cancel := storageContext(ctx)
+	sctx, cancel := s.config.storageContext(ctx)
 	defer cancel()
 	existing, err := s.readForDelete(sctx, namespace, name, start)
 	if err != nil {

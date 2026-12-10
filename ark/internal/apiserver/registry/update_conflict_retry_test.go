@@ -120,15 +120,29 @@ func agentConfig() ResourceConfig {
 }
 
 func newRacingStorage(races int) (*GenericStorage, *racingBackend) {
+	return newRacingStorageWithConfig(races, agentConfig())
+}
+
+func newRacingStorageWithConfig(races int, cfg ResourceConfig) (*GenericStorage, *racingBackend) {
 	backend := &racingBackend{mockBackend: newMockBackend(), races: races}
 	seedRacingAgent(backend)
-	return NewGenericStorage(backend, &mockConverter{}, agentConfig(), nil), backend
+	return NewGenericStorage(backend, &mockConverter{}, cfg, nil), backend
 }
 
 func newRacingStatusStorage(races int) (*StatusStorage, *racingBackend) {
+	return newRacingStatusStorageWithConfig(races, agentConfig())
+}
+
+func newRacingStatusStorageWithConfig(races int, cfg ResourceConfig) (*StatusStorage, *racingBackend) {
 	backend := &racingBackend{mockBackend: newMockBackend(), races: races}
 	seedRacingAgent(backend)
-	return NewStatusStorage(backend, &mockConverter{}, agentConfig()), backend
+	return NewStatusStorage(backend, &mockConverter{}, cfg), backend
+}
+
+func shortTimeoutConfig() ResourceConfig {
+	cfg := agentConfig()
+	cfg.StorageTimeout = shortStorageTimeout
+	return cfg
 }
 
 func TestGenericStorage_Update_RetriesPatchOnConflict(t *testing.T) {
@@ -159,24 +173,19 @@ func TestGenericStorage_Update_RetriesPatchOnConflict(t *testing.T) {
 	}
 }
 
-func shortenStorageTimeout(t *testing.T) {
-	t.Helper()
-	previous := storageTimeout
-	storageTimeout = 50 * time.Millisecond
-	t.Cleanup(func() { storageTimeout = previous })
-}
+const shortStorageTimeout = 50 * time.Millisecond
 
 func TestGenericStorage_Update_RetriesUntilTheDeadline(t *testing.T) {
-	shortenStorageTimeout(t)
-	gs, backend := newRacingStorage(1 << 30)
+	t.Parallel()
+	gs, backend := newRacingStorageWithConfig(1<<30, shortTimeoutConfig())
 	ctx := contextWithNamespace(testNS())
 
 	_, _, err := gs.Update(ctx, testAgentName, annotationPatch(), nil, nil, false, &metav1.UpdateOptions{})
 	if !apierrors.IsConflict(err) {
 		t.Fatalf("expected Conflict once the deadline passes, got %v", err)
 	}
-	if backend.updates < 10 {
-		t.Errorf("backend updates = %d, want many attempts before the deadline", backend.updates)
+	if backend.updates < 3 {
+		t.Errorf("backend updates = %d, want several attempts before the deadline", backend.updates)
 	}
 }
 
@@ -290,16 +299,16 @@ func TestStatusStorage_Update_RetriesPatchOnConflict(t *testing.T) {
 }
 
 func TestStatusStorage_Update_RetriesUntilTheDeadline(t *testing.T) {
-	shortenStorageTimeout(t)
-	ss, backend := newRacingStatusStorage(1 << 30)
+	t.Parallel()
+	ss, backend := newRacingStatusStorageWithConfig(1<<30, shortTimeoutConfig())
 	ctx := contextWithNamespace(testNS())
 
 	_, _, err := ss.Update(ctx, testAgentName, statusPatch(), nil, nil, false, &metav1.UpdateOptions{})
 	if !apierrors.IsConflict(err) {
 		t.Fatalf("expected Conflict once the deadline passes, got %v", err)
 	}
-	if backend.updates < 10 {
-		t.Errorf("backend updates = %d, want many attempts before the deadline", backend.updates)
+	if backend.updates < 3 {
+		t.Errorf("backend updates = %d, want several attempts before the deadline", backend.updates)
 	}
 }
 
@@ -329,5 +338,59 @@ func TestStatusStorage_Update_ReportsNotFoundWhenDeletedDuringRetry(t *testing.T
 	_, _, err := ss.Update(ctx, testAgentName, statusPatch(), nil, nil, false, &metav1.UpdateOptions{})
 	if !apierrors.IsNotFound(err) {
 		t.Fatalf("expected NotFound when the winner deleted the object, got %v", err)
+	}
+}
+
+func TestGenericStorage_Update_StalePinnedResourceVersionFailsWithoutWriting(t *testing.T) {
+	t.Parallel()
+	gs, backend := newRacingStorage(0)
+	ctx := contextWithNamespace(testNS())
+
+	pinned := backend.objects[retryAgentKey].(*arkv1alpha1.Agent).DeepCopy()
+	pinned.ResourceVersion = "1"
+
+	_, _, err := gs.Update(ctx, testAgentName, &simpleUpdatedObjectInfo{obj: pinned}, nil, nil, false, &metav1.UpdateOptions{})
+	if !apierrors.IsConflict(err) {
+		t.Fatalf("expected Conflict, got %v", err)
+	}
+	if backend.updates != 0 {
+		t.Errorf("backend updates = %d, want 0", backend.updates)
+	}
+}
+
+type deadlineBackend struct {
+	*racingBackend
+	timeout time.Duration
+}
+
+func (b *deadlineBackend) UpdateStatus(ctx context.Context, kind, namespace, name string, obj runtime.Object) error {
+	if err := b.racingBackend.UpdateStatus(ctx, kind, namespace, name, obj); err != nil {
+		return err
+	}
+	time.Sleep(b.timeout)
+	return nil
+}
+
+func (b *deadlineBackend) Get(ctx context.Context, kind, namespace, name string) (runtime.Object, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return b.racingBackend.Get(ctx, kind, namespace, name)
+}
+
+func TestStatusStorage_Update_ReadsBackOnAFreshContext(t *testing.T) {
+	t.Parallel()
+	cfg := shortTimeoutConfig()
+	inner := &racingBackend{mockBackend: newMockBackend()}
+	seedRacingAgent(inner)
+	ss := NewStatusStorage(&deadlineBackend{racingBackend: inner, timeout: 2 * shortStorageTimeout}, &mockConverter{}, cfg)
+	ctx := contextWithNamespace(testNS())
+
+	result, _, err := ss.Update(ctx, testAgentName, statusPatch(), nil, nil, false, &metav1.UpdateOptions{})
+	if err != nil {
+		t.Fatalf("a committed status write must not fail on the read-back, got %v", err)
+	}
+	if len(result.(*arkv1alpha1.Agent).Status.Conditions) != 1 {
+		t.Errorf("read-back missing the committed status: %v", result)
 	}
 }

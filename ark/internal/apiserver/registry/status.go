@@ -61,7 +61,7 @@ func (s *StatusStorage) Update(ctx context.Context, name string, objInfo rest.Up
 	start := time.Now()
 	namespace := s.config.namespace(ctx)
 
-	sctx, cancel := storageContext(ctx)
+	sctx, cancel := s.config.storageContext(ctx)
 	defer cancel()
 	existing, err := s.backend.Get(sctx, s.config.Kind, namespace, name)
 	if err != nil {
@@ -85,9 +85,12 @@ func (s *StatusStorage) Update(ctx context.Context, name string, objInfo rest.Up
 			break
 		}
 		if retriesExhausted(sctx, err) {
-			return nil, false, handleUpdateError(err, s.config, "update_status", name, start)
+			return nil, false, handleUpdateError(terminalUpdateError(err, attempt), s.config, "update_status", name, start)
 		}
 		metrics.RecordStorageOperation("update_status", s.config.Kind, "conflict_retry")
+		if !waitBeforeRetry(sctx, attempt) {
+			return nil, false, handleUpdateError(storage.ErrConflict, s.config, "update_status", name, start)
+		}
 		if existing, err = refreshForUpdate(sctx, s.backend, s.config, namespace, name, "update_status"); err != nil {
 			return nil, false, err
 		}
@@ -95,11 +98,8 @@ func (s *StatusStorage) Update(ctx context.Context, name string, objInfo rest.Up
 
 	metrics.RecordStorageOperation("update_status", s.config.Kind, "success")
 	metrics.RecordStorageLatency("update_status", s.config.Kind, start)
-	result, err := s.backend.Get(sctx, s.config.Kind, namespace, name)
-	if err != nil {
-		return nil, false, apierrors.NewNotFound(schema.GroupResource{Group: arkv1alpha1.GroupVersion.Group, Resource: s.config.Resource}, name)
-	}
-	return result, false, nil
+	result, err := s.Get(ctx, name, &metav1.GetOptions{})
+	return result, false, err
 }
 
 func checkStatusResourceVersion(existing, updated runtime.Object, resource, name string) error {
