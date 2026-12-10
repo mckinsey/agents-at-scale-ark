@@ -11,11 +11,7 @@ Validates that Team `strategy` and member `type` are enforced by the CRD OpenAPI
 
 ## Backend requirement
 
-Labelled `etcd-only` because OpenAPI schema enum enforcement is a kube-apiserver
-feature. On the postgresql backend the embedded apiserver serves the APIs via an
-APIService and does not enforce structural schema, so invalid values are caught
-by the validating webhook instead — with a different error message that lacks the
-`Unsupported value` signature this test asserts.
+Runs on both backends. kube-apiserver enforces the schema on etcd, and the Ark apiserver enforces the same schema on postgresql, with the same error text.
 
 ## Running
 ```bash

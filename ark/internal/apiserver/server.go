@@ -336,8 +336,17 @@ func (s *Server) installAPIGroups(server *genericapiserver.GenericAPIServer, con
 		v.SAAuthorizer = &validation.ServiceAccountAuthorizer{Client: authzClient}
 	}
 
-	apiGroupInfo.VersionedResourcesStorageMap[arkv1alpha1.GroupVersion.Version] = resourceStorage(s.backend, converter, V1Alpha1Resources, v, lookup)
-	apiGroupInfo.VersionedResourcesStorageMap[arkv1prealpha1.GroupVersion.Version] = resourceStorage(s.backend, converter, V1PreAlpha1Resources, v, lookup)
+	schemas, err := embeddedCRDSchemas()
+	if err != nil {
+		return fmt.Errorf("failed to load CRD schemas: %w", err)
+	}
+	served, err := servedResourceSchemas(schemas)
+	if err != nil {
+		return err
+	}
+
+	apiGroupInfo.VersionedResourcesStorageMap[arkv1alpha1.GroupVersion.Version] = resourceStorage(s.backend, converter, V1Alpha1Resources, served[arkv1alpha1.GroupVersion.Version], v, lookup)
+	apiGroupInfo.VersionedResourcesStorageMap[arkv1prealpha1.GroupVersion.Version] = resourceStorage(s.backend, converter, V1PreAlpha1Resources, served[arkv1prealpha1.GroupVersion.Version], v, lookup)
 
 	if err := server.InstallAPIGroup(&apiGroupInfo); err != nil {
 		return fmt.Errorf("failed to install API group: %w", err)
@@ -346,7 +355,22 @@ func (s *Server) installAPIGroups(server *genericapiserver.GenericAPIServer, con
 	return nil
 }
 
-func resourceStorage(backend storage.Backend, converter storage.TypeConverter, resources []ResourceDef, v *validation.Validator, lookup validation.DefaultsLookup) map[string]rest.Storage {
+func servedResourceSchemas(schemas crdSchemas) (map[string]map[string]*crdSchema, error) {
+	v1alpha1Schemas, err := schemas.forResources(arkv1alpha1.GroupVersion.Group, V1Alpha1Resources)
+	if err != nil {
+		return nil, err
+	}
+	v1prealpha1Schemas, err := schemas.forResources(arkv1prealpha1.GroupVersion.Group, V1PreAlpha1Resources)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]map[string]*crdSchema{
+		arkv1alpha1.GroupVersion.Version:    v1alpha1Schemas,
+		arkv1prealpha1.GroupVersion.Version: v1prealpha1Schemas,
+	}, nil
+}
+
+func resourceStorage(backend storage.Backend, converter storage.TypeConverter, resources []ResourceDef, schemas map[string]*crdSchema, v *validation.Validator, lookup validation.DefaultsLookup) map[string]rest.Storage {
 	printerColumns := GetPrinterColumnRegistry()
 	out := make(map[string]rest.Storage, 2*len(resources))
 	for _, res := range resources {
@@ -359,8 +383,8 @@ func resourceStorage(backend storage.Backend, converter storage.TypeConverter, r
 			NewListFunc:   res.NewListFunc,
 		}
 		inner := registry.NewGenericStorage(backend, converter, cfg, printerColumns)
-		out[res.Resource] = NewAdmissionStorage(inner, v, lookup)
-		out[res.Resource+"/status"] = registry.NewStatusStorage(backend, converter, cfg)
+		out[res.Resource] = NewAdmissionStorage(inner, v, lookup, schemas[res.Resource])
+		out[res.Resource+"/status"] = registry.NewStatusStorage(backend, converter, cfg).WithAdmission(schemas[res.Resource].admitStatusUpdate)
 	}
 	return out
 }
