@@ -1,6 +1,8 @@
 """API key management service."""
 
 import asyncio
+import hashlib
+import hmac
 import os
 import secrets
 import bcrypt
@@ -42,9 +44,21 @@ _SECRET_VERIFY_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="
 
 BCRYPT_MAX_INPUT_BYTES = 72
 
+SHA256_HASH_PREFIX = "sha256:"
+
 DEFAULT_API_KEY_RETENTION_SECONDS = 90 * 24 * 60 * 60
 DEFAULT_API_KEY_REAPER_INTERVAL_SECONDS = 60 * 60
 DEFAULT_API_KEY_LAST_USED_INTERVAL_SECONDS = 5 * 60
+DEFAULT_API_KEY_VERIFY_CACHE_TTL_SECONDS = 5 * 60
+API_KEY_VERIFY_CACHE_MAX_ENTRIES = 1024
+
+
+def _sha256_secret_hash(secret_key: str) -> str:
+    return SHA256_HASH_PREFIX + hashlib.sha256(secret_key.encode('utf-8')).hexdigest()
+
+
+def _is_sha256_hash(hashed_secret: str) -> bool:
+    return hashed_secret.startswith(SHA256_HASH_PREFIX)
 
 
 def _is_active(data: Dict[str, str]) -> bool:
@@ -72,10 +86,15 @@ class APIKeyService:
     """Service for managing API keys stored as Kubernetes secrets."""
 
     _last_used_cache: Dict[Tuple[str, str], datetime] = {}
+    _bcrypt_verify_cache: Dict[Tuple[str, str], datetime] = {}
 
     @classmethod
     def _reset_last_used_cache(cls) -> None:
         cls._last_used_cache.clear()
+
+    @classmethod
+    def _reset_bcrypt_verify_cache(cls) -> None:
+        cls._bcrypt_verify_cache.clear()
 
     def __init__(self):
         """Initialize API key service.
@@ -96,27 +115,28 @@ class APIKeyService:
     
     def _hash_secret_key(self, secret_key: str) -> str:
         """Hash the secret key for storage.
-        
+
         Args:
             secret_key: The secret key to hash
-            
+
         Returns:
-            Base64-encoded bcrypt hash
+            SHA-256 hash prefixed with "sha256:"
         """
-        salt = bcrypt.gensalt()
-        hashed = bcrypt.hashpw(secret_key.encode('utf-8'), salt)
-        return base64.b64encode(hashed).decode('utf-8')
-    
+        return _sha256_secret_hash(secret_key)
+
     def _verify_secret_key(self, secret_key: str, hashed_secret: str) -> bool:
         """Verify a secret key against its hash.
-        
+
         Args:
             secret_key: The secret key to verify
-            hashed_secret: The base64-encoded hash to verify against
-            
+            hashed_secret: The stored hash to verify against
+
         Returns:
             True if the secret key is valid
         """
+        if _is_sha256_hash(hashed_secret):
+            return hmac.compare_digest(_sha256_secret_hash(secret_key), hashed_secret)
+
         secret_bytes = secret_key.encode('utf-8')
         if len(secret_bytes) > BCRYPT_MAX_INPUT_BYTES:
             return False
@@ -464,22 +484,70 @@ class APIKeyService:
         api_key_data = await self.get_api_key_by_public_key(public_key)
         if not api_key_data:
             return None
-        
-        # Verify secret key
-        loop = asyncio.get_running_loop()
-        if not await loop.run_in_executor(
-            _SECRET_VERIFY_EXECUTOR, self._verify_secret_key, secret_key, api_key_data["secret_key_hash"]
-        ):
+
+        stored_hash = api_key_data["secret_key_hash"]
+        is_legacy_hash = not _is_sha256_hash(stored_hash)
+        if is_legacy_hash:
+            valid = await self._verify_bcrypt_secret_key(secret_key, stored_hash)
+        else:
+            valid = self._verify_secret_key(secret_key, stored_hash)
+        if not valid:
             return None
 
         if api_key_data["expires_at_without_timezone"]:
             logger.warning(f"Rejecting API key {public_key}: its expiry was stored without a timezone")
             return None
-        
-        # Update last used timestamp
+
+        if is_legacy_hash:
+            await self._migrate_secret_key_hash(api_key_data["secret_name"], secret_key)
+
         await self._update_last_used(api_key_data["secret_name"])
-        
+
         return api_key_data
+
+    async def _verify_bcrypt_secret_key(self, secret_key: str, stored_hash: str) -> bool:
+        ttl = _int_env("API_KEY_VERIFY_CACHE_TTL_SECONDS", DEFAULT_API_KEY_VERIFY_CACHE_TTL_SECONDS)
+        if ttl < 0:
+            raise ValueError("API_KEY_VERIFY_CACHE_TTL_SECONDS must be 0 or greater")
+
+        cache_key = (stored_hash, _sha256_secret_hash(secret_key))
+        now = datetime.now(timezone.utc)
+        if ttl > 0:
+            expires = self._bcrypt_verify_cache.get(cache_key)
+            if expires is not None and expires > now:
+                return True
+
+        loop = asyncio.get_running_loop()
+        valid = await loop.run_in_executor(
+            _SECRET_VERIFY_EXECUTOR, self._verify_secret_key, secret_key, stored_hash
+        )
+        if valid and ttl > 0:
+            self._remember_bcrypt_verification(cache_key, now + timedelta(seconds=ttl), now)
+        return valid
+
+    def _remember_bcrypt_verification(
+        self, cache_key: Tuple[str, str], expires: datetime, now: datetime
+    ) -> None:
+        cache = self._bcrypt_verify_cache
+        if len(cache) >= API_KEY_VERIFY_CACHE_MAX_ENTRIES:
+            for key in [k for k, v in cache.items() if v <= now]:
+                del cache[key]
+        if len(cache) >= API_KEY_VERIFY_CACHE_MAX_ENTRIES:
+            del cache[next(iter(cache))]
+        cache[cache_key] = expires
+
+    async def _migrate_secret_key_hash(self, secret_name: str, secret_key: str) -> None:
+        try:
+            async with create_api_client() as api:
+                v1 = client.CoreV1Api(api)
+                await v1.patch_namespaced_secret(
+                    name=secret_name,
+                    namespace=self.namespace,
+                    body={"stringData": {"secret_key_hash": self._hash_secret_key(secret_key)}}
+                )
+            logger.info(f"Migrated API key {secret_name} from bcrypt to SHA-256")
+        except Exception as e:
+            logger.error(f"Error migrating API key hash for {secret_name}: {e}")
     
     async def _update_last_used(self, secret_name: str) -> None:
         """Update the last used timestamp for an API key.
