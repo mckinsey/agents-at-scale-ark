@@ -28,76 +28,108 @@ CONFIG=".github/release-please-config.json"
 CURRENT="$(tr -d '[:space:]' < version.txt)"
 
 # Typed, field-scoped stamping driven by the release-please config's extra-files.
+# Each entry must match at least once; an entry that matches nothing (a drifted
+# or reformatted field) fails the run rather than leaving a partial stamp. The
+# sole exception is a pure-version file whose version is independent of CURRENT
+# (e.g. ark/version.txt), which legitimately has nothing to replace.
 CUR="$CURRENT" TGT="$TARGET" CFG="$CONFIG" MDX="$MDX" python3 <<'PY'
-import json, os, re
+import json, os, re, sys
 
 cur = os.environ["CUR"]
 tgt = os.environ["TGT"]
 cfg = os.environ["CFG"]
 mdx = os.environ["MDX"]
 cur_re = re.escape(cur)
+SEMVER = re.compile(r'^\d+\.\d+\.\d+[^\s]*$')
 
 extra = []
 if cur != tgt:
     with open(cfg, encoding="utf-8") as f:
         extra = json.load(f)["packages"]["."]["extra-files"]
 
-def edit(path, pattern, repl=None):
+def sub_file(path, pattern):
     with open(path, encoding="utf-8") as f:
         s = f.read()
-    repl = repl if repl is not None else (lambda m: m.group(1) + tgt + m.group(2))
-    s2, n = re.subn(pattern, repl, s)
+    s2, n = re.subn(pattern, lambda m: m.group(1) + tgt + m.group(2), s)
     if n:
         with open(path, "w", encoding="utf-8") as f:
             f.write(s2)
+    return n
 
 def stamp_json(path, jsonpath):
     key = re.escape(jsonpath.split(".")[-1])
-    edit(path, r'("%s"[ \t]*:[ \t]*")%s(")' % (key, cur_re))
+    return sub_file(path, r'("%s"[ \t]*:[ \t]*")%s(")' % (key, cur_re))
 
 def stamp_toml(path, _jsonpath):
-    edit(path, r'(?m)^(version[ \t]*=[ \t]*")%s(")' % cur_re)
+    return sub_file(path, r'(?m)^(version[ \t]*=[ \t]*")%s(")' % cur_re)
 
 def stamp_yaml(path, jsonpath):
     key = re.escape(jsonpath.lstrip("$."))
-    edit(path, r'(?m)^(%s:[ \t]*["\']?)%s(["\']?[ \t]*(?:#.*)?)$' % (key, cur_re))
+    return sub_file(path, r'(?m)^(%s:[ \t]*["\']?)%s(["\']?[ \t]*(?:#.*)?)$' % (key, cur_re))
 
 def stamp_generic(path):
+    # Returns (count, independent). independent=True marks a pure-version file
+    # whose version differs from CURRENT (no-op is expected, not an error).
     with open(path, encoding="utf-8") as f:
         s = f.read()
-    if s.strip() == cur:
-        with open(path, "w", encoding="utf-8") as f:
-            f.write(s.replace(cur, tgt, 1))
-        return
-    out, changed = [], False
+    stripped = s.strip()
+    if SEMVER.match(stripped):
+        if stripped == cur:
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(s.replace(cur, tgt, 1))
+            return 1, False
+        return 0, True
+    out, n = [], 0
     for line in s.splitlines(keepends=True):
         if "x-release-please-version" in line and cur in line:
             out.append(line.replace(cur, tgt))
-            changed = True
+            n += 1
         else:
             out.append(line)
-    if changed:
+    if n:
         with open(path, "w", encoding="utf-8") as f:
             f.write("".join(out))
+    return n, False
 
+missed = []
 for e in extra:
     t, p, jp = e.get("type"), e.get("path"), e.get("jsonpath", "")
-    if not p or not os.path.exists(p) or p == mdx:
+    if not p or p == mdx:
+        continue
+    if not os.path.exists(p):
+        missed.append("%s (file not found)" % p)
         continue
     if t == "json":
-        stamp_json(p, jp)
+        n = stamp_json(p, jp)
     elif t == "toml":
-        stamp_toml(p, jp)
+        n = stamp_toml(p, jp)
     elif t == "yaml":
-        stamp_yaml(p, jp)
+        n = stamp_yaml(p, jp)
     elif t == "generic":
-        stamp_generic(p)
+        n, independent = stamp_generic(p)
+        if independent:
+            continue
+    else:
+        continue
+    if n == 0:
+        missed.append(("%s (%s %s)" % (p, t, jp)).rstrip())
+
+if missed:
+    sys.stderr.write("stamp-version: expected to stamp %s but matched nothing in:\n" % cur)
+    for m in missed:
+        sys.stderr.write("  - %s\n" % m)
+    sys.exit(1)
 PY
 
 # Stable-config-only doc: stamp the version on its "current:" marker line,
-# regardless of which previous version it currently holds.
+# regardless of which previous version it currently holds. Fail if the marker
+# is missing so a drifted file does not silently skip the stamp.
 if [ -f "$MDX" ]; then
   TGT="$TARGET" perl -i -pe 's/(current: )\d+\.\d+\.\d+(-rc\.\d+)?/$1$ENV{TGT}/' "$MDX"
+  if ! grep -q "current: ${TARGET}" "$MDX"; then
+    echo "stamp-version: '${MDX}' has no 'current:' marker to stamp to ${TARGET}" >&2
+    exit 1
+  fi
 fi
 
 # Authoritative manifest.
