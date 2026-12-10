@@ -1012,6 +1012,7 @@ func (p *PostgreSQLBackend) Watch(ctx context.Context, kind, namespace string, o
 		seenRVs:    make(map[string]int64),
 		startRV:    startRV,
 
+		requestedRV:       requestedRV,
 		sendInitialEvents: opts.SendInitialEvents,
 		allowBookmarks:    opts.AllowWatchBookmarks,
 	}
@@ -1207,8 +1208,11 @@ type postgresWatcher struct {
 	// watchListCompleteHook and the stream dies (#3720). initialSynced flips once
 	// a relist succeeded, so the terminal bookmark follows the actual initial
 	// state; initialEventsBookmarkSent records that it went out. initialHeadRV is
-	// the store head read before the initial relist query, so everything at or
-	// below it was in that relist's snapshot or is covered by its lookback.
+	// the live store head read right before the initial relist query, after the
+	// Watch guard checked requestedRV, so everything committed at or below it was
+	// in that relist's snapshot; a row whose transaction was still open reaches
+	// the client later on this stream, or within a resume's replay window.
+	requestedRV               uint64
 	sendInitialEvents         bool
 	allowBookmarks            bool
 	initialSynced             bool
@@ -1351,9 +1355,10 @@ func (w *postgresWatcher) sendBookmark() {
 	initialEventsEnd := w.sendInitialEvents && !w.initialEventsBookmarkSent
 	// The terminal bookmark's RV becomes the reflector's Replace point and its
 	// next resume point, so it must not run ahead of rows still queued for this
-	// watcher. The cached global head can, after a long initial relist.
+	// watcher. The cached global head can, after a long initial relist, and a later
+	// periodic bookmark never goes below the terminal one.
 	rv := w.backend.liftHead(w.backend.cachedRV.Load())
-	if initialEventsEnd {
+	if initialEventsEnd || rv < w.initialHeadRV {
 		rv = w.initialHeadRV
 	}
 	if lastSeen := w.lastSeenRV.Load(); lastSeen > rv {
@@ -1553,8 +1558,13 @@ func (w *postgresWatcher) relist() error {
 	// resume seenRVs is empty, so rows within the lookback window that the client
 	// already holds are re-emitted once as Added — idempotent for a reflector, and
 	// far less than the whole-table replay this resume path exists to avoid.
-	if !w.initialSynced {
-		w.initialHeadRV = w.backend.liftHead(w.backend.cachedRV.Load())
+	if !w.initialSynced && w.sendInitialEvents {
+		head, err := w.backend.readHead(w.ctx, w.requestedRV)
+		if err != nil {
+			watcherRelistFailures.WithLabelValues(w.kind).Inc()
+			return err
+		}
+		w.initialHeadRV = head
 	}
 	query, args := w.buildRelistQuery()
 	rows, err := w.backend.db.QueryContext(w.ctx, query, args...)

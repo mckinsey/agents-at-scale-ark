@@ -146,6 +146,10 @@ kubectl get agents -A -o json | jq -r '
 - `GET /v1/mcp-servers` items include `header_names`: the names from `spec.headers`, without values.
 - `GET /v1/secrets` items include `type` and `keys`, the names of the keys in the Secret's data, sorted. Values are never returned.
 
+### Watch-List Bookmark Never Older Than the Request
+
+In PostgreSQL mode the `k8s.io/initial-events-end` bookmark of a watch-list carried a cached store head, refreshed every ten seconds, so under steady writes it was often lower than the `resourceVersion` the client asked for and an informer's resume point went backwards. The bookmark now carries the store head read when the watch-list starts. No action is needed.
+
 ## v0.2.0
 
 ### Secrets Created by Ark Carry Ownership Labels

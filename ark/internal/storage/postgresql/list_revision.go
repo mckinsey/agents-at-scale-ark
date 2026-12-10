@@ -54,15 +54,22 @@ func (p *PostgreSQLBackend) freshHead(ctx context.Context, maxRV int64, want uin
 	return p.liftHead(maxRV)
 }
 
+func (p *PostgreSQLBackend) readHead(ctx context.Context, want uint64) (int64, error) {
+	var maxRV sql.NullInt64
+	if err := p.db.QueryRowContext(ctx, maxResourceVersionQuery).Scan(&maxRV); err != nil {
+		return 0, fmt.Errorf("failed to read the store head: %w", err)
+	}
+	return p.freshHead(ctx, maxRV.Int64, want), nil
+}
+
 func (p *PostgreSQLBackend) RequireResourceVersion(ctx context.Context, minRV uint64) error {
 	if minRV == 0 {
 		return nil
 	}
-	var maxRV sql.NullInt64
-	if err := p.db.QueryRowContext(ctx, maxResourceVersionQuery).Scan(&maxRV); err != nil {
-		return fmt.Errorf("failed to read the store head: %w", err)
+	head, err := p.readHead(ctx, minRV)
+	if err != nil {
+		return err
 	}
-	head := p.freshHead(ctx, maxRV.Int64, minRV)
 	if uint64(head) < minRV {
 		return storage.NewTooLargeResourceVersionError(minRV, head)
 	}
