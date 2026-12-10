@@ -14,7 +14,7 @@ name: Hotfix Release
 #
 # This workflow:
 #   1. tags v<version> at source_ref and creates the GitHub Release
-#   2. builds wheels, charts, ark-cli and fark FROM source_ref (stamped as the
+#   2. builds wheels, charts and ark-cli FROM source_ref (stamped as the
 #      stable version) and attaches them to the release
 #   3. triggers deploy.yml to build/publish containers from source_ref and push
 #      charts/npm/PyPI/pages + run installation verification
@@ -34,6 +34,30 @@ on:
         required: false
         default: ''
         type: string
+      deploy_containers:
+        description: 'Build & publish containers'
+        type: boolean
+        default: true
+      deploy_containers_to_latest:
+        description: 'Also tag published containers as latest'
+        type: boolean
+        default: true
+      deploy_helm_chart:
+        description: 'Publish Helm charts'
+        type: boolean
+        default: true
+      deploy_to_npm:
+        description: 'Publish ark-cli to npm'
+        type: boolean
+        default: true
+      deploy_to_pypi:
+        description: 'Publish wheels to PyPI'
+        type: boolean
+        default: true
+      deploy_to_pages:
+        description: 'Publish docs to GitHub Pages'
+        type: boolean
+        default: true
 
 permissions: {}
 
@@ -192,43 +216,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "${{ needs.tag-and-release.outputs.tag }}" out/ark-cli.tgz --clobber
 
-  release-fark:
-    needs: [tag-and-release]
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          ref: ${{ needs.tag-and-release.outputs.rc_sha }}
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-go@v5
-        with:
-          go-version: "1.26.9"
-          cache-dependency-path: tools/fark/go.sum
-      - name: Stamp stable version
-        run: bash scripts/stamp-version.sh "${{ needs.tag-and-release.outputs.stable }}"
-      - name: Run GoReleaser
-        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
-        with:
-          distribution: goreleaser
-          version: latest
-          args: release --clean --skip=publish
-          workdir: ./tools/fark
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GORELEASER_CURRENT_TAG: ${{ needs.tag-and-release.outputs.tag }}
-      - name: Attach fark binaries to release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          find ./tools/fark/dist -name "*.tar.gz" -o -name "*.zip" | while read -r a; do
-            gh release upload "${{ needs.tag-and-release.outputs.tag }}" "$a" --clobber
-          done
-          [ -f ./tools/fark/dist/checksums.txt ] && gh release upload "${{ needs.tag-and-release.outputs.tag }}" ./tools/fark/dist/checksums.txt --clobber || true
-
   # ---- Publish via the existing deploy pipeline, building images from source_ref ----
 
   trigger-deploy:
@@ -253,12 +240,12 @@ jobs:
             --ref "${{ needs.tag-and-release.outputs.tag }}" \
             --field ark_version="${{ needs.tag-and-release.outputs.tag }}" \
             --field source_ref="${{ needs.tag-and-release.outputs.rc_sha }}" \
-            --field deploy_containers=true \
-            --field deploy_containers_to_latest=true \
-            --field deploy_helm_chart=true \
-            --field deploy_to_npm=true \
-            --field deploy_to_pypi=true \
-            --field deploy_to_pages=true
+            --field deploy_containers=${{ inputs.deploy_containers }} \
+            --field deploy_containers_to_latest=${{ inputs.deploy_containers_to_latest }} \
+            --field deploy_helm_chart=${{ inputs.deploy_helm_chart }} \
+            --field deploy_to_npm=${{ inputs.deploy_to_npm }} \
+            --field deploy_to_pypi=${{ inputs.deploy_to_pypi }} \
+            --field deploy_to_pages=${{ inputs.deploy_to_pages }}
 
   # ---- Keep main's version past the hotfix so release-please never reuses it ----
 
