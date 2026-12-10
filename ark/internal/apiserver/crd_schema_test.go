@@ -28,7 +28,7 @@ func mustCRDSchema(kind string) *crdSchema {
 	return s
 }
 
-func crdManifest(kind, version, versionSchema string) string {
+func crdManifest(versionSchema string) string {
 	return `apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
@@ -36,11 +36,11 @@ metadata:
 spec:
   group: ark.mckinsey.com
   names:
-    kind: ` + kind + `
+    kind: Thing
     plural: things
   scope: Namespaced
   versions:
-  - name: ` + version + `
+  - name: v1alpha1
     served: true
     storage: true
 ` + versionSchema
@@ -85,7 +85,7 @@ func TestEmbeddedCRDSchemas_CELValidatorOnlyWhereRulesExist(t *testing.T) {
 }
 
 func TestLoadCRDSchemas_NoStatusValidatorWithoutStatusSchema(t *testing.T) {
-	fsys := fstest.MapFS{"thing.yaml": {Data: []byte(crdManifest("Thing", "v1alpha1", `    schema:
+	fsys := fstest.MapFS{"thing.yaml": {Data: []byte(crdManifest(`    schema:
       openAPIV3Schema:
         type: object
 `))}}
@@ -126,7 +126,7 @@ func TestLoadCRDSchemas_RejectsBrokenManifests(t *testing.T) {
 `,
 	} {
 		t.Run(name, func(t *testing.T) {
-			fsys := fstest.MapFS{"thing.yaml": {Data: []byte(crdManifest("Thing", "v1alpha1", versionSchema))}}
+			fsys := fstest.MapFS{"thing.yaml": {Data: []byte(crdManifest(versionSchema))}}
 			if _, err := loadCRDSchemas(fsys); err == nil || !strings.Contains(err.Error(), "Thing") {
 				t.Fatalf("expected an error naming the kind, got %v", err)
 			}
@@ -137,7 +137,7 @@ func TestLoadCRDSchemas_RejectsBrokenManifests(t *testing.T) {
 func TestLoadCRDSchemas_IgnoresNonYAMLFiles(t *testing.T) {
 	fsys := fstest.MapFS{
 		"README.md": {Data: []byte("not a CRD")},
-		"thing.yaml": {Data: []byte(crdManifest("Thing", "v1alpha1", `    schema:
+		"thing.yaml": {Data: []byte(crdManifest(`    schema:
       openAPIV3Schema:
         type: object
 `))},
@@ -153,7 +153,7 @@ func TestLoadCRDSchemas_IgnoresNonYAMLFiles(t *testing.T) {
 
 func setListSchema(t *testing.T) *crdSchema {
 	t.Helper()
-	fsys := fstest.MapFS{"thing.yaml": {Data: []byte(crdManifest("Thing", "v1alpha1", `    schema:
+	fsys := fstest.MapFS{"thing.yaml": {Data: []byte(crdManifest(`    schema:
       openAPIV3Schema:
         type: object
         properties:

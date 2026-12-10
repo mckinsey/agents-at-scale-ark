@@ -340,23 +340,34 @@ func (s *Server) installAPIGroups(server *genericapiserver.GenericAPIServer, con
 	if err != nil {
 		return fmt.Errorf("failed to load CRD schemas: %w", err)
 	}
-	v1alpha1Schemas, err := schemas.forResources(arkv1alpha1.GroupVersion.Group, V1Alpha1Resources)
-	if err != nil {
-		return err
-	}
-	v1prealpha1Schemas, err := schemas.forResources(arkv1prealpha1.GroupVersion.Group, V1PreAlpha1Resources)
+	served, err := servedResourceSchemas(schemas)
 	if err != nil {
 		return err
 	}
 
-	apiGroupInfo.VersionedResourcesStorageMap[arkv1alpha1.GroupVersion.Version] = resourceStorage(s.backend, converter, V1Alpha1Resources, v1alpha1Schemas, v, lookup)
-	apiGroupInfo.VersionedResourcesStorageMap[arkv1prealpha1.GroupVersion.Version] = resourceStorage(s.backend, converter, V1PreAlpha1Resources, v1prealpha1Schemas, v, lookup)
+	apiGroupInfo.VersionedResourcesStorageMap[arkv1alpha1.GroupVersion.Version] = resourceStorage(s.backend, converter, V1Alpha1Resources, served[arkv1alpha1.GroupVersion.Version], v, lookup)
+	apiGroupInfo.VersionedResourcesStorageMap[arkv1prealpha1.GroupVersion.Version] = resourceStorage(s.backend, converter, V1PreAlpha1Resources, served[arkv1prealpha1.GroupVersion.Version], v, lookup)
 
 	if err := server.InstallAPIGroup(&apiGroupInfo); err != nil {
 		return fmt.Errorf("failed to install API group: %w", err)
 	}
 
 	return nil
+}
+
+func servedResourceSchemas(schemas crdSchemas) (map[string]map[string]*crdSchema, error) {
+	v1alpha1Schemas, err := schemas.forResources(arkv1alpha1.GroupVersion.Group, V1Alpha1Resources)
+	if err != nil {
+		return nil, err
+	}
+	v1prealpha1Schemas, err := schemas.forResources(arkv1prealpha1.GroupVersion.Group, V1PreAlpha1Resources)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]map[string]*crdSchema{
+		arkv1alpha1.GroupVersion.Version:    v1alpha1Schemas,
+		arkv1prealpha1.GroupVersion.Version: v1prealpha1Schemas,
+	}, nil
 }
 
 func resourceStorage(backend storage.Backend, converter storage.TypeConverter, resources []ResourceDef, schemas map[string]*crdSchema, v *validation.Validator, lookup validation.DefaultsLookup) map[string]rest.Storage {
