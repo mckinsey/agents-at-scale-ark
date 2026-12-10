@@ -251,7 +251,7 @@ func (s *Server) cachesReadiness() error {
 	for _, c := range s.caches {
 		checks = append(checks, c)
 	}
-	degraded, err := cachesReadyWithGrace(checks, time.Since(s.cachesBuiltAt), watchCacheReadyGrace)
+	degraded, err := cachesReadyWithGrace(checks, time.Since(s.cachesBuiltAt))
 	if !degraded {
 		return err
 	}
@@ -262,9 +262,9 @@ func (s *Server) cachesReadiness() error {
 	return nil
 }
 
-func cachesReadyWithGrace(checks []readyChecker, sinceBuilt, grace time.Duration) (bool, error) {
+func cachesReadyWithGrace(checks []readyChecker, sinceBuilt time.Duration) (bool, error) {
 	err := cachesReady(checks)
-	if err == nil || sinceBuilt < grace {
+	if err == nil || sinceBuilt < watchCacheReadyGrace {
 		return false, err
 	}
 	return true, nil

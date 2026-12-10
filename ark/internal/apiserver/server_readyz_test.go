@@ -52,13 +52,13 @@ func TestCachesReadyWithGrace(t *testing.T) {
 	notReady := errors.New("watch cache is not ready")
 	stuck := []readyChecker{fakeReadyChecker{}, fakeReadyChecker{err: notReady}}
 
-	if degraded, err := cachesReadyWithGrace(stuck, time.Second, time.Minute); !errors.Is(err, notReady) || degraded {
+	if degraded, err := cachesReadyWithGrace(stuck, time.Second); !errors.Is(err, notReady) || degraded {
 		t.Fatalf("within the grace a stuck cache must hold readiness, got err=%v degraded=%v", err, degraded)
 	}
-	if degraded, err := cachesReadyWithGrace(stuck, 2*time.Minute, time.Minute); err != nil || !degraded {
+	if degraded, err := cachesReadyWithGrace(stuck, 2*time.Minute); err != nil || !degraded {
 		t.Fatalf("after the grace a stuck cache must degrade instead of blocking, got err=%v degraded=%v", err, degraded)
 	}
-	if degraded, err := cachesReadyWithGrace([]readyChecker{fakeReadyChecker{}}, 2*time.Minute, time.Minute); err != nil || degraded {
+	if degraded, err := cachesReadyWithGrace([]readyChecker{fakeReadyChecker{}}, 2*time.Minute); err != nil || degraded {
 		t.Fatalf("ready caches are not degraded, got err=%v degraded=%v", err, degraded)
 	}
 }
