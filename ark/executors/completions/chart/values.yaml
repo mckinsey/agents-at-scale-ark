@@ -203,8 +203,9 @@ customCACert:
   key: "ca.crt"
 
 # Opt-in model URL allowlists, read from the same ConfigMap as the ark-controller
-# chart's modelUrlSecurity values. Enable the same keys in both charts. The
-# ConfigMap must exist in the namespace the executor runs in.
+# chart's modelUrlSecurity values. Enable the same keys here, in ark-controller
+# and, on the PostgreSQL backend, in ark-apiserver. The ConfigMap must exist in
+# the namespace the executor runs in.
 modelUrlSecurity:
   configMapName: "model-url-security"
   domainWhitelist:

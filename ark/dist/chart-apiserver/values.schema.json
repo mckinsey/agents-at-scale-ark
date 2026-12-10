@@ -11,6 +11,36 @@
           "maximum": 262143
         }
       }
+    },
+    "modelUrlSecurity": {
+      "type": "object",
+      "properties": {
+        "configMapName": {
+          "type": "string"
+        },
+        "domainWhitelist": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "key": {
+              "type": "string"
+            }
+          }
+        },
+        "privateIPAllowlist": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "key": {
+              "type": "string"
+            }
+          }
+        }
+      }
     }
   }
 }

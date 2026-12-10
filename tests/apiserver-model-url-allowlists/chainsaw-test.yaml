@@ -1,0 +1,151 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: apiserver-model-url-allowlists
+  labels:
+    postgresql: "true"
+spec:
+  description: >
+    On the PostgreSQL backend, Model and HTTP Tool admission runs in ark-apiserver.
+    With the chart's modelUrlSecurity values on, admission applies the
+    allowlists from the model-url-security ConfigMap (#4010). The test
+    reconfigures and restarts the shared ark-apiserver, so it runs alone.
+  concurrent: false
+  timeouts:
+    exec: 360s
+  steps:
+    - name: preconditions
+      try:
+        - script:
+            content: |
+              if ./scripts/apiserver.sh env | grep -q .; then echo "ark-apiserver already has modelUrlSecurity enabled"; exit 1; fi
+              if kubectl get configmap model-url-security -n ark-system >/dev/null 2>&1; then echo "model-url-security already exists in ark-system"; exit 1; fi
+
+    - name: allowlists
+      try:
+        - script:
+            content: ./scripts/apiserver.sh allowlists true
+        - script:
+            content: ./scripts/apiserver.sh env
+            check:
+              (contains($stdout, 'WHITELISTED_MODEL_DOMAINS=model-url-security/whitelisted-domains')): true
+              (contains($stdout, 'ALLOWED_PRIVATE_IP_RANGES=model-url-security/allowed-private-ips')): true
+        - script:
+            content: ./scripts/apiserver.sh policy 0 0
+        - description: a missing ConfigMap keeps the default rules
+          script:
+            env:
+              - name: NAMESPACE
+                value: ($namespace)
+            content: |
+              set -e
+              ./scripts/admission.sh model https://10.244.0.5/v1 reject 'private IP addresses are not allowed'
+              ./scripts/admission.sh model https://api.anthropic.com/v1 admit
+
+        - script:
+            content: |
+              set -e
+              kubectl create configmap model-url-security -n ark-system \
+                --from-literal=whitelisted-domains='# api.openai.com' \
+                --from-literal=allowed-private-ips='# 10.244.0.0/16'
+              kubectl label configmap model-url-security -n ark-system ark.mckinsey.com/test=apiserver-model-url-allowlists
+              ./scripts/apiserver.sh restart
+        - description: enabled with empty lists keeps the default rules
+          script:
+            env:
+              - name: NAMESPACE
+                value: ($namespace)
+            content: |
+              set -e
+              ./scripts/apiserver.sh policy 0 0
+              ./scripts/admission.sh model https://10.244.0.5/v1 reject 'private IP addresses are not allowed'
+        - description: a Model admitted before the whitelist is turned on
+          script:
+            env:
+              - name: NAMESPACE
+                value: ($namespace)
+            content: |
+              kubectl apply -n "$NAMESPACE" -f - <<EOF
+              apiVersion: ark.mckinsey.com/v1alpha1
+              kind: Model
+              metadata:
+                name: admitted-before-whitelist
+              spec:
+                provider: openai
+                model:
+                  value: gpt-4.1-mini
+                config:
+                  openai:
+                    baseUrl:
+                      value: https://api.anthropic.com/v1
+                    apiKey:
+                      value: test
+              EOF
+
+        - script:
+            content: |
+              kubectl patch configmap model-url-security -n ark-system --type merge \
+                -p '{"data":{"allowed-private-ips":"10.244.0.0/16"}}'
+        - description: a ConfigMap change applies only after a restart
+          script:
+            env:
+              - name: NAMESPACE
+                value: ($namespace)
+            content: ./scripts/admission.sh model https://10.244.0.6/v1 reject 'private IP addresses are not allowed'
+        - script:
+            content: |
+              set -e
+              ./scripts/apiserver.sh restart
+              ./scripts/apiserver.sh policy 0 1
+        - description: private allowlist admits the range and nothing else
+          script:
+            env:
+              - name: NAMESPACE
+                value: ($namespace)
+              - name: ATTEMPTS
+                value: "10"
+            content: |
+              set -e
+              ./scripts/admission.sh model https://10.244.0.6/v1 admit
+              ./scripts/admission.sh model https://10.245.0.5/v1 reject 'private IP addresses are not allowed'
+              ./scripts/admission.sh tool http://10.244.0.7:8080/v1 admit
+              ./scripts/admission.sh tool http://10.245.0.7:8080/v1 reject 'private IP addresses are not allowed'
+
+        - script:
+            content: |
+              set -e
+              kubectl patch configmap model-url-security -n ark-system --type merge \
+                -p '{"data":{"whitelisted-domains":"*.svc.cluster.local\napi.openai.com"}}'
+              ./scripts/apiserver.sh restart
+              ./scripts/apiserver.sh policy 2 1
+        - description: domain whitelist rejects other hosts, IP literals included
+          script:
+            env:
+              - name: NAMESPACE
+                value: ($namespace)
+              - name: ATTEMPTS
+                value: "10"
+            content: |
+              set -e
+              ./scripts/admission.sh model https://api.anthropic.com/v1 reject 'domain not in whitelist: api.anthropic.com'
+              ./scripts/admission.sh model https://api.openai.com/v1 admit
+              ./scripts/admission.sh model http://mock-llm.default.svc.cluster.local/v1 admit
+              ./scripts/admission.sh model https://10.244.0.8/v1 reject 'domain not in whitelist: 10.244.0.8'
+        - description: an existing Model outside the whitelist is rejected on update
+          script:
+            env:
+              - name: NAMESPACE
+                value: ($namespace)
+            content: |
+              kubectl label model admitted-before-whitelist -n "$NAMESPACE" touched=true
+            check:
+              ($error != null): true
+              "(contains($stderr, 'domain not in whitelist: api.anthropic.com'))": true
+      finally:
+        - script:
+            content: kubectl delete configmap -n ark-system -l ark.mckinsey.com/test=apiserver-model-url-allowlists
+        - script:
+            content: |
+              set -e
+              ./scripts/apiserver.sh allowlists false
+              if ./scripts/apiserver.sh env | grep -q .; then exit 1; fi

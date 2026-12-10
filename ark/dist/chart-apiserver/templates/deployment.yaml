@@ -89,6 +89,23 @@ spec:
               value: {{ .Values.policy.thirdPartyWebhooks.enabled | quote }}
             - name: ARK_APISERVER_POLICY_THIRD_PARTY_WEBHOOKS_REQUIRED
               value: {{ .Values.policy.thirdPartyWebhooks.required | quote }}
+            {{- $modelUrlSecurity := .Values.modelUrlSecurity | default dict }}
+            {{- if dig "domainWhitelist" "enabled" false $modelUrlSecurity }}
+            - name: WHITELISTED_MODEL_DOMAINS
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ dig "configMapName" "" $modelUrlSecurity | default "model-url-security" }}
+                  key: {{ dig "domainWhitelist" "key" "" $modelUrlSecurity | default "whitelisted-domains" }}
+                  optional: true
+            {{- end }}
+            {{- if dig "privateIPAllowlist" "enabled" false $modelUrlSecurity }}
+            - name: ALLOWED_PRIVATE_IP_RANGES
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ dig "configMapName" "" $modelUrlSecurity | default "model-url-security" }}
+                  key: {{ dig "privateIPAllowlist" "key" "" $modelUrlSecurity | default "allowed-private-ips" }}
+                  optional: true
+            {{- end }}
             {{- range $key, $value := .Values.extraEnv }}
             - name: {{ $key }}
               value: {{ $value | quote }}

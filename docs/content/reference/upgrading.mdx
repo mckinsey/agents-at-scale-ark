@@ -146,6 +146,23 @@ kubectl get agents -A -o json | jq -r '
 - `GET /v1/mcp-servers` items include `header_names`: the names from `spec.headers`, without values.
 - `GET /v1/secrets` items include `type` and `keys`, the names of the keys in the Secret's data, sorted. Values are never returned.
 
+### Model URL Allowlists on the PostgreSQL Backend
+
+On the PostgreSQL backend, Model and HTTP Tool admission runs in `ark-apiserver`, which until now ignored `modelUrlSecurity`: it rejected Model and Tool URLs on private IPs inside `ALLOWED_PRIVATE_IP_RANGES` and admitted Models on hosts outside `WHITELISTED_MODEL_DOMAINS` (Tools are not checked against the whitelist). The `ark-apiserver` chart now has the same `modelUrlSecurity` values as the `ark-controller` and `ark-completions` charts, off by default, read from the same `model-url-security` ConfigMap. The etcd backend is unchanged.
+
+**Migration:**
+- If you enabled `modelUrlSecurity.domainWhitelist` or `modelUrlSecurity.privateIPAllowlist` on `ark-controller`, enable the same values on `ark-apiserver` (keep only the `--set` lines you use):
+
+```bash
+helm upgrade ark-apiserver oci://ghcr.io/mckinsey/agents-at-scale-ark/charts/ark-apiserver \
+  --namespace ark-system \
+  --set modelUrlSecurity.domainWhitelist.enabled=true \
+  --set modelUrlSecurity.privateIPAllowlist.enabled=true \
+  --reuse-values
+```
+
+- With the domain whitelist on, Models that were admitted with a host outside it are now rejected on any later update, and still report `ModelAvailable=False` with reason `BaseURLNotAllowed`. With both lists on, a private IP host must also be listed in `whitelisted-domains`.
+
 ## v0.2.0
 
 ### Secrets Created by Ark Carry Ownership Labels
