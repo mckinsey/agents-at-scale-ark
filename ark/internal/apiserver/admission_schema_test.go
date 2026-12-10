@@ -357,3 +357,63 @@ func TestCRDSchema_CELSkippedWhenObjectIsStructurallyInvalid(t *testing.T) {
 		t.Errorf("want the upstream notice that CEL rules were skipped, got %v", err)
 	}
 }
+
+func queryStatusStorage(t *testing.T, backend *fakeBackend) rest.Updater {
+	t.Helper()
+	schemas, err := embeddedCRDSchemas()
+	if err != nil {
+		t.Fatal(err)
+	}
+	resourceSchemas, err := schemas.forResources(arkv1alpha1.GroupVersion.Group, V1Alpha1Resources)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lookup := &validation.StorageLookup{Backend: backend}
+	got := resourceStorage(backend, NewRegistryTypeConverter(), V1Alpha1Resources, resourceSchemas, validation.NewValidator(lookup), lookup)
+	return got["queries/status"].(rest.Updater)
+}
+
+func seedQueryWithPhase(t *testing.T, backend *fakeBackend, phase string) *arkv1alpha1.Query {
+	t.Helper()
+	q := query("q")
+	q.Namespace = nsTeamA
+	q.ResourceVersion = "1"
+	q.Status.Phase = phase
+	if err := backend.Create(context.Background(), "Query", nsTeamA, "q", q); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	return q.DeepCopy()
+}
+
+func TestStatusStorage_ValidatesStatusAgainstCRDSchema(t *testing.T) {
+	t.Parallel()
+
+	t.Run("rejects an out-of-enum phase", func(t *testing.T) {
+		t.Parallel()
+		backend := newFakeBackend()
+		next := seedQueryWithPhase(t, backend, "running")
+		next.Status.Phase = "bogus"
+		_, _, err := queryStatusStorage(t, backend).Update(contextForResource("queries"), "q", rest.DefaultUpdatedObjectInfo(next), nil, nil, false, &metav1.UpdateOptions{})
+		assertInvalidAt(t, err, "status.phase")
+	})
+
+	t.Run("accepts a valid phase", func(t *testing.T) {
+		t.Parallel()
+		backend := newFakeBackend()
+		next := seedQueryWithPhase(t, backend, "running")
+		next.Status.Phase = "done"
+		if _, _, err := queryStatusStorage(t, backend).Update(contextForResource("queries"), "q", rest.DefaultUpdatedObjectInfo(next), nil, nil, false, &metav1.UpdateOptions{}); err != nil {
+			t.Fatalf("update status: %v", err)
+		}
+	})
+
+	t.Run("ratchets an unchanged invalid phase", func(t *testing.T) {
+		t.Parallel()
+		backend := newFakeBackend()
+		next := seedQueryWithPhase(t, backend, "bogus")
+		next.Status.ConversationId = "c1"
+		if _, _, err := queryStatusStorage(t, backend).Update(contextForResource("queries"), "q", rest.DefaultUpdatedObjectInfo(next), nil, nil, false, &metav1.UpdateOptions{}); err != nil {
+			t.Fatalf("a status stored before the schema was enforced must still accept unrelated writes: %v", err)
+		}
+	})
+}

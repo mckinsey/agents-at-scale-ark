@@ -22,10 +22,13 @@ import (
 	"mckinsey.com/ark/internal/storage"
 )
 
+type StatusValidateFunc func(ctx context.Context, obj, old runtime.Object) error
+
 type StatusStorage struct {
 	backend   storage.Backend
 	converter storage.TypeConverter
 	config    ResourceConfig
+	validate  StatusValidateFunc
 }
 
 var (
@@ -41,6 +44,11 @@ func NewStatusStorage(backend storage.Backend, converter storage.TypeConverter, 
 		converter: converter,
 		config:    config,
 	}
+}
+
+func (s *StatusStorage) WithValidation(validate StatusValidateFunc) *StatusStorage {
+	s.validate = validate
+	return s
 }
 
 func (s *StatusStorage) New() runtime.Object {
@@ -80,9 +88,21 @@ func (s *StatusStorage) Update(ctx context.Context, name string, objInfo rest.Up
 		return nil, false, err
 	}
 
+	var old runtime.Object
+	if s.validate != nil {
+		old = existing.DeepCopyObject()
+	}
+
 	if err := copyStatusOnly(existing, updated); err != nil {
 		metrics.RecordStorageOperation("update_status", s.config.Kind, "error")
 		return nil, false, err
+	}
+
+	if s.validate != nil {
+		if err := s.validate(ctx, existing, old); err != nil {
+			metrics.RecordStorageOperation("update_status", s.config.Kind, "validation_error")
+			return nil, false, err
+		}
 	}
 
 	accessor, err := meta.Accessor(existing)
