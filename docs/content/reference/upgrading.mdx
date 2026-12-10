@@ -163,6 +163,10 @@ helm upgrade ark-apiserver oci://ghcr.io/mckinsey/agents-at-scale-ark/charts/ark
 
 - With the domain whitelist on, Models that were admitted with a host outside it are now rejected on any later update, and still report `ModelAvailable=False` with reason `BaseURLNotAllowed`. With both lists on, a private IP host must also be listed in `whitelisted-domains`.
 
+### Watch-List Bookmark Never Older Than the Request
+
+In PostgreSQL mode the `k8s.io/initial-events-end` bookmark of a watch-list carried a cached store head, refreshed every ten seconds, so under steady writes it was often lower than the `resourceVersion` the client asked for and an informer's resume point went backwards. The bookmark now carries the store head read when the watch-list starts. No action is needed.
+
 ## v0.2.0
 
 ### Secrets Created by Ark Carry Ownership Labels
