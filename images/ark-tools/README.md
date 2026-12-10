@@ -9,7 +9,6 @@ Docker image containing ARK CLI tools and common Kubernetes utilities.
 - **kubectl** - Kubernetes command-line tool
 - **helm** - Kubernetes package manager
 - **argo** - Argo Workflows CLI
-- **devspace** - Development tool for Kubernetes
 
 ## Usage
 
@@ -56,6 +55,6 @@ ARK_TOOLS_TAG=latest make ark-tools-docker
 
 ## Image Details
 
-- **Base**: Alpine Linux 3.20
+- **Base**: Alpine Linux 3.22
 - **User**: Non-root user `arktools` (UID 1001)
 - **Size**: ~300MB (optimized for size)
