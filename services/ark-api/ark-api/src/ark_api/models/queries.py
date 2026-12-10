@@ -151,6 +151,12 @@ class QueryDetailResponse(BaseModel):
     status: Optional[Dict[str, Any]] = None
 
 
+class QueryMessagesResponse(BaseModel):
+    """Conversation messages stored in Memory for a query."""
+    items: List[Dict[str, Any]]
+    conversationId: Optional[str] = None
+
+
 class ArkOpenAICompletionsMetadata(BaseModel):
     """Ark-specific metadata for OpenAI chat completions.
 

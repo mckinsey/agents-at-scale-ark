@@ -4,6 +4,7 @@ import { apiClient } from '@/lib/api/client';
 import { APIError } from '@/lib/api/errors';
 import type { QueryDetailResponse } from '@/lib/services/chat';
 import { chatService } from '@/lib/services/chat';
+import { queriesService } from '@/lib/services/queries';
 
 vi.mock('@/lib/api/client', () => ({
   apiClient: {
@@ -11,6 +12,12 @@ vi.mock('@/lib/api/client', () => ({
     post: vi.fn(),
     put: vi.fn(),
     delete: vi.fn(),
+  },
+}));
+
+vi.mock('@/lib/services/queries', () => ({
+  queriesService: {
+    getMessages: vi.fn(),
   },
 }));
 
@@ -31,6 +38,7 @@ vi.mock('@/lib/api/config', () => ({
 describe('chatService', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(queriesService.getMessages).mockResolvedValue([]);
   });
 
   describe('createQuery', () => {
@@ -369,6 +377,60 @@ describe('chatService', () => {
         terminal: true,
         response: 'Success!',
       });
+    });
+
+    it('should return messages from the endpoint for a done query', async () => {
+      const messages = [{ role: 'assistant', content: 'from endpoint' }];
+      vi.mocked(queriesService.getMessages).mockResolvedValue(messages);
+      vi.mocked(apiClient.get).mockResolvedValue({
+        name: 'query-123',
+        status: {
+          phase: 'done',
+          response: {
+            content: 'Success!',
+            raw: JSON.stringify([{ role: 'assistant', content: 'from raw' }]),
+          },
+        },
+      });
+
+      const result = await chatService.getQueryResult('default', 'query-123');
+
+      expect(queriesService.getMessages).toHaveBeenCalledWith(
+        'default',
+        'query-123',
+      );
+      expect(result.messages).toEqual(messages);
+    });
+
+    it('should fall back to raw when the endpoint returns no messages', async () => {
+      vi.mocked(queriesService.getMessages).mockResolvedValue([]);
+      vi.mocked(apiClient.get).mockResolvedValue({
+        name: 'query-123',
+        status: {
+          phase: 'done',
+          response: {
+            content: 'Success!',
+            raw: JSON.stringify([{ role: 'assistant', content: 'from raw' }]),
+          },
+        },
+      });
+
+      const result = await chatService.getQueryResult('default', 'query-123');
+
+      expect(result.messages).toEqual([
+        { role: 'assistant', content: 'from raw' },
+      ]);
+    });
+
+    it('should not call the endpoint while the query is running', async () => {
+      vi.mocked(apiClient.get).mockResolvedValue({
+        name: 'query-123',
+        status: { phase: 'running' },
+      });
+
+      await chatService.getQueryResult('default', 'query-123');
+
+      expect(queriesService.getMessages).not.toHaveBeenCalled();
     });
 
     it('should return running status as non-terminal', async () => {

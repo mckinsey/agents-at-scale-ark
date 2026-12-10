@@ -313,6 +313,25 @@ export class ArkApiClient {
     return (await response.json()) as Record<string, unknown>;
   }
 
+  async getQueryMessages(
+    queryName: string
+  ): Promise<Array<Record<string, unknown>>> {
+    try {
+      const response = await fetch(
+        `${this.baseUrl}/v1/queries/${queryName}/messages`
+      );
+      if (!response.ok) {
+        return [];
+      }
+      const body = (await response.json()) as {
+        items?: Array<Record<string, unknown>>;
+      };
+      return body.items ?? [];
+    } catch {
+      return [];
+    }
+  }
+
   async listA2ATasks(namespace?: string): Promise<A2ATaskListItem[]> {
     const path = namespace
       ? `/v1/a2a-tasks?namespace=${encodeURIComponent(namespace)}`

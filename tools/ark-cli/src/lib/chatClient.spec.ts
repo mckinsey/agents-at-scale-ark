@@ -3,10 +3,12 @@ import {QUERY_ANNOTATIONS} from './constants.js';
 
 const mockCreateQuery = vi.fn() as any;
 const mockGetQuery = vi.fn() as any;
+const mockGetQueryMessages = vi.fn() as any;
 
 const mockArkApiClient = {
   createQuery: mockCreateQuery,
   getQuery: mockGetQuery,
+  getQueryMessages: mockGetQueryMessages,
   getQueryTargets: vi.fn() as any,
   getBaseUrl: vi.fn().mockReturnValue('http://localhost:8000'),
 } as any;
@@ -16,6 +18,7 @@ const {ChatClient} = await import('./chatClient.js');
 describe('ChatClient', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockGetQueryMessages.mockResolvedValue([]);
   });
 
   describe('sendMessage', () => {
@@ -268,6 +271,71 @@ describe('ChatClient', () => {
             function: {name: 'search', arguments: '{"q":"test"}'},
           },
         ],
+        undefined
+      );
+    });
+
+    it('should extract tool calls from the messages endpoint', async () => {
+      const client = new ChatClient(mockArkApiClient);
+      mockCreateQuery.mockResolvedValue({name: 'endpoint-q'});
+      mockGetQueryMessages.mockResolvedValue([
+        {
+          tool_calls: [
+            {id: 'tc2', type: 'function', function: {name: 'lookup', arguments: '{}'}},
+          ],
+        },
+      ]);
+      mockGetQuery.mockResolvedValue({
+        status: {
+          phase: 'done',
+          response: {content: '', raw: 'not-json'},
+        },
+      });
+
+      const onChunk = vi.fn();
+      await client.sendMessage(
+        'agent/a',
+        [{role: 'user', content: 'Hi'}],
+        {streamingEnabled: false},
+        onChunk
+      );
+
+      expect(mockGetQueryMessages).toHaveBeenCalledWith('endpoint-q');
+      expect(onChunk).toHaveBeenCalledWith(
+        '',
+        [{id: 'tc2', type: 'function', function: {name: 'lookup', arguments: '{}'}}],
+        undefined
+      );
+    });
+
+    it('should prefer raw when the endpoint returns fewer messages than raw', async () => {
+      const client = new ChatClient(mockArkApiClient);
+      mockCreateQuery.mockResolvedValue({name: 'short-q'});
+      mockGetQueryMessages.mockResolvedValue([{role: 'user', content: 'hi'}]);
+      const rawMessages = JSON.stringify([
+        {role: 'system', content: 'prompt'},
+        {role: 'user', content: 'hi'},
+        {
+          tool_calls: [
+            {id: 'tc3', type: 'function', function: {name: 'raw-tool', arguments: '{}'}},
+          ],
+        },
+      ]);
+      mockGetQuery.mockResolvedValue({
+        status: {phase: 'done', response: {content: '', raw: rawMessages}},
+      });
+
+      const onChunk = vi.fn();
+      await client.sendMessage(
+        'agent/a',
+        [{role: 'user', content: 'Hi'}],
+        {streamingEnabled: false},
+        onChunk
+      );
+
+      expect(onChunk).toHaveBeenCalledWith(
+        '',
+        [{id: 'tc3', type: 'function', function: {name: 'raw-tool', arguments: '{}'}}],
         undefined
       );
     });

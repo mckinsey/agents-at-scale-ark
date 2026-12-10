@@ -5,7 +5,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { components } from '@/lib/api/generated/types';
 import { queriesService } from '@/lib/services/queries';
-import { useGetQuery, useListQueries } from '@/lib/services/queries-hooks';
+import {
+  useGetQuery,
+  useGetQueryMessages,
+  useListQueries,
+} from '@/lib/services/queries-hooks';
 
 vi.mock('@/providers/NamespaceProvider', () => ({
   useNamespace: () => ({
@@ -20,6 +24,7 @@ vi.mock('@/lib/services/queries', () => ({
   queriesService: {
     list: vi.fn(),
     get: vi.fn(),
+    getMessages: vi.fn(),
   },
 }));
 
@@ -260,5 +265,35 @@ describe('useGetQuery', () => {
     });
 
     await waitFor(() => expect(result.current.isError).toBe(true));
+  });
+});
+
+describe('useGetQueryMessages', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('fetches messages with the namespace and query name', async () => {
+    const messages = [{ role: 'user', content: 'hi' }];
+    vi.mocked(queriesService.getMessages).mockResolvedValue(messages);
+
+    const { result } = renderHook(() => useGetQueryMessages('q-1'), {
+      wrapper: createWrapper(),
+    });
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+
+    expect(queriesService.getMessages).toHaveBeenCalledWith('default', 'q-1');
+    expect(result.current.data).toEqual(messages);
+  });
+
+  it('does not fetch when disabled', async () => {
+    renderHook(() => useGetQueryMessages('q-1', false), {
+      wrapper: createWrapper(),
+    });
+
+    await new Promise(resolve => setTimeout(resolve, 20));
+
+    expect(queriesService.getMessages).not.toHaveBeenCalled();
   });
 });
