@@ -428,7 +428,7 @@ jobs:
 
       - name: Upload findings
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: aikido-findings-${{ matrix.image }}
           path: "aikido-findings-${{ matrix.image }}.json"
@@ -453,7 +453,7 @@ jobs:
       contents: read
     steps:
       - name: Download Aikido findings
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: aikido-findings-*
           path: aikido-findings
