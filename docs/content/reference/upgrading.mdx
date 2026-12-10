@@ -146,6 +146,15 @@ kubectl get agents -A -o json | jq -r '
 - `GET /v1/mcp-servers` items include `header_names`: the names from `spec.headers`, without values.
 - `GET /v1/secrets` items include `type` and `keys`, the names of the keys in the Secret's data, sorted. Values are never returned.
 
+### CRD Schema Enforced on the PostgreSQL Backend
+
+With `storage.backend=postgresql`, the aggregated apiserver now applies the CRD schema to every write, as kube-apiserver does on etcd. Out-of-enum values, missing required fields and broken `x-kubernetes-validations` rules are rejected with `422 Invalid`, for example `spec.transport: Unsupported value: "SSE": supported values: "http", "sse"`. Omitted fields get their schema default, and status writes are checked against the status schema.
+
+- Objects already stored with invalid values keep working. An update that leaves the invalid field unchanged is accepted, so the controller can still remove finalizers and write status. Changing the field to another invalid value is rejected.
+- Defaults apply on the next write. An MCPServer stored without `transport` shows no transport until it is updated.
+- Fix manifests and exports that relied on the old behaviour, such as `transport: SSE`, before applying or importing them again.
+- Two cases still differ from etcd. See [Schema validation and defaults](/operations-guide/postgres-storage-backend#schema-validation-and-defaults).
+
 ## v0.2.0
 
 ### Secrets Created by Ark Carry Ownership Labels

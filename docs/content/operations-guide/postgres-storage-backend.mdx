@@ -559,6 +559,17 @@ If all 3 attempts time out, after about 6 seconds, the write fails with `500 Ser
 
 `ark_apiserver_write_lock_timeouts_total`, labeled by `kind`, counts every attempt that timed out, including attempts that succeeded on retry. `ark_apiserver_storage_operations_total` with `status="lock_timeout"` counts only writes that failed after all attempts. A sustained non-zero rate means several writers are contending for the same objects, or the database is slow. See [Troubleshooting](#troubleshooting).
 
+## Schema validation and defaults
+
+The apiserver checks every create, update and status update against the CRD schemas built into its image, using the same code kube-apiserver uses for CRDs: enums, required fields, `x-kubernetes-validations` rules and defaults. A write that breaks the schema gets `422 Invalid` with the field path, as on etcd. Updates are ratcheted: a field that already held an invalid value and is left unchanged is not reported, so objects stored before the schema was enforced can still be updated and deleted.
+
+Two cases differ from etcd, because the apiserver decodes each request into Ark's Go types before it validates it:
+
+- Some fields lose an empty value when they are decoded, so an empty string there counts as missing and gets the schema default. `transport: ""` is stored as `transport: http`, while etcd rejects it.
+- A required field that is left out reaches validation as an empty value. A required string or object with no other rule passes the schema, and a required enum field is reported as `Unsupported value: ""` instead of `Required value`. Ark's own validation rejects some of these, such as an MCPServer without `clientID`.
+
+Defaults are applied when an object is written, not when it is read, so an object stored without a defaulted field shows the default after its next update. Status defaults, such as a Query's `status.phase: pending`, apply only to writes to the `/status` subresource.
+
 ## Backups and restore
 
 Treat the `resources` table like any other application table:
