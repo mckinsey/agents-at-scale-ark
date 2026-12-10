@@ -26,8 +26,12 @@ if [ "$CURRENT" != "$TARGET" ]; then
   # Fixed-string find, then a \Q..\E (quoted) replace across every tracked file
   # holding the current version (except the mdx, handled separately below, and
   # the changelog, whose historical version headers are owned by release-please).
+  # The replace is anchored on version boundaries (not preceded/followed by a
+  # digit or dot) so a dependency version that merely contains the project
+  # version as a substring is left intact (e.g. CURRENT=0.2.0 must not rewrite
+  # a locked dependency pinned at 10.2.0 into 10.2.1).
   git grep -lF "$CURRENT" -- . ":(exclude)${MDX}" ":(exclude).github/CHANGELOG.md" | while IFS= read -r f; do
-    CUR="$CURRENT" TGT="$TARGET" perl -i -pe 's/\Q$ENV{CUR}\E/$ENV{TGT}/g' "$f"
+    CUR="$CURRENT" TGT="$TARGET" perl -i -pe 's/(?<![\d.])\Q$ENV{CUR}\E(?![\d.])/$ENV{TGT}/g' "$f"
   done
 fi
 
