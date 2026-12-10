@@ -231,21 +231,31 @@ jobs:
       - name: Trigger Deploy (build from source_ref, publish as stable)
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.tag-and-release.outputs.tag }}
+          SOURCE_SHA: ${{ needs.tag-and-release.outputs.rc_sha }}
+          DEPLOY_CONTAINERS: ${{ inputs.deploy_containers }}
+          DEPLOY_CONTAINERS_TO_LATEST: ${{ inputs.deploy_containers_to_latest }}
+          DEPLOY_HELM_CHART: ${{ inputs.deploy_helm_chart }}
+          DEPLOY_TO_NPM: ${{ inputs.deploy_to_npm }}
+          DEPLOY_TO_PYPI: ${{ inputs.deploy_to_pypi }}
+          DEPLOY_TO_PAGES: ${{ inputs.deploy_to_pages }}
         run: |
           # Run deploy.yml AS DEFINED AT THE HOTFIX TAG, not main's version. The
           # build matrix lives in deploy.yml; main's may list images that do not
           # exist in the hotfix tree (cut from an older stable), which would fail.
           # Using the tag's deploy.yml keeps the matrix in step with source_ref.
+          # Context values are passed via env (not inlined into the command) to
+          # avoid interpolating expressions directly into the shell.
           gh workflow run deploy.yml \
-            --ref "${{ needs.tag-and-release.outputs.tag }}" \
-            --field ark_version="${{ needs.tag-and-release.outputs.tag }}" \
-            --field source_ref="${{ needs.tag-and-release.outputs.rc_sha }}" \
-            --field deploy_containers=${{ inputs.deploy_containers }} \
-            --field deploy_containers_to_latest=${{ inputs.deploy_containers_to_latest }} \
-            --field deploy_helm_chart=${{ inputs.deploy_helm_chart }} \
-            --field deploy_to_npm=${{ inputs.deploy_to_npm }} \
-            --field deploy_to_pypi=${{ inputs.deploy_to_pypi }} \
-            --field deploy_to_pages=${{ inputs.deploy_to_pages }}
+            --ref "$TAG" \
+            --field ark_version="$TAG" \
+            --field source_ref="$SOURCE_SHA" \
+            --field deploy_containers="$DEPLOY_CONTAINERS" \
+            --field deploy_containers_to_latest="$DEPLOY_CONTAINERS_TO_LATEST" \
+            --field deploy_helm_chart="$DEPLOY_HELM_CHART" \
+            --field deploy_to_npm="$DEPLOY_TO_NPM" \
+            --field deploy_to_pypi="$DEPLOY_TO_PYPI" \
+            --field deploy_to_pages="$DEPLOY_TO_PAGES"
 
   # ---- Keep main's version past the hotfix so release-please never reuses it ----
 
