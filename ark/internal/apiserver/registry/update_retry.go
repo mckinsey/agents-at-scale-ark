@@ -122,7 +122,7 @@ func (s *StatusStorage) applyStatusUpdate(ctx context.Context, objInfo rest.Upda
 	}
 
 	var old runtime.Object
-	if s.validate != nil {
+	if s.admit != nil {
 		old = existing.DeepCopyObject()
 	}
 
@@ -131,8 +131,8 @@ func (s *StatusStorage) applyStatusUpdate(ctx context.Context, objInfo rest.Upda
 		return err
 	}
 
-	if s.validate != nil {
-		if err := s.validate(ctx, existing, old); err != nil {
+	if s.admit != nil {
+		if err := s.admit(ctx, existing, old); err != nil {
 			metrics.RecordStorageOperation("update_status", s.config.Kind, "validation_error")
 			return err
 		}

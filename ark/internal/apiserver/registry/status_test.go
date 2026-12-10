@@ -320,7 +320,7 @@ func TestStatusStorage_Update_ValidatesMergedStatusAgainstStored(t *testing.T) {
 			}
 			rejection := apierrors.NewInvalid(arkv1alpha1.GroupVersion.WithKind("Agent").GroupKind(), testAgentName, nil)
 			var gotNew, gotOld *arkv1alpha1.Agent
-			storage := NewStatusStorage(backend, &mockConverter{}, config).WithValidation(func(_ context.Context, obj, old runtime.Object) error {
+			storage := NewStatusStorage(backend, &mockConverter{}, config).WithAdmission(func(_ context.Context, obj, old runtime.Object) error {
 				gotNew, gotOld = obj.(*arkv1alpha1.Agent), old.(*arkv1alpha1.Agent)
 				return rejection
 			})

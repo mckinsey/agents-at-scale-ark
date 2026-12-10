@@ -62,7 +62,8 @@ func (f *fakeBackend) List(context.Context, string, string, storage.ListOptions)
 	return nil, "", 0, nil
 }
 
-func (f *fakeBackend) UpdateStatus(context.Context, string, string, string, runtime.Object) error {
+func (f *fakeBackend) UpdateStatus(_ context.Context, kind, ns, name string, obj runtime.Object) error {
+	f.objects[f.key(kind, ns, name)] = obj.DeepCopyObject()
 	return nil
 }
 

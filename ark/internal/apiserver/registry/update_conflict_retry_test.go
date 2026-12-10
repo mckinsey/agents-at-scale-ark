@@ -395,13 +395,13 @@ func TestStatusStorage_Update_ReadsBackOnAFreshContext(t *testing.T) {
 	}
 }
 
-func TestStatusStorage_Update_ReRunsValidationOnEachAttempt(t *testing.T) {
+func TestStatusStorage_Update_ReRunsAdmissionOnEachAttempt(t *testing.T) {
 	t.Parallel()
-	ss, _ := newRacingStatusStorage(1)
+	ss, _ := newRacingStatusStorageWithConfig(1, agentConfig())
 	ctx := contextWithNamespace(testNS())
 
 	var seen []string
-	ss.WithValidation(func(ctx context.Context, obj, old runtime.Object) error {
+	ss.WithAdmission(func(ctx context.Context, obj, old runtime.Object) error {
 		seen = append(seen, old.(*arkv1alpha1.Agent).ResourceVersion)
 		return nil
 	})
@@ -410,16 +410,16 @@ func TestStatusStorage_Update_ReRunsValidationOnEachAttempt(t *testing.T) {
 		t.Fatalf("Update() error = %v", err)
 	}
 	if len(seen) != 2 || seen[0] != "100" || seen[1] != "101" {
-		t.Errorf("status validation saw stored resourceVersions %v, want [100 101]", seen)
+		t.Errorf("status admission saw stored resourceVersions %v, want [100 101]", seen)
 	}
 }
 
-func TestStatusStorage_Update_ValidationRejectionOnRetryStopsTheWrite(t *testing.T) {
+func TestStatusStorage_Update_AdmissionRejectionOnRetryStopsTheWrite(t *testing.T) {
 	t.Parallel()
-	ss, backend := newRacingStatusStorage(1)
+	ss, backend := newRacingStatusStorageWithConfig(1, agentConfig())
 	ctx := contextWithNamespace(testNS())
 
-	ss.WithValidation(func(ctx context.Context, obj, old runtime.Object) error {
+	ss.WithAdmission(func(ctx context.Context, obj, old runtime.Object) error {
 		if old.(*arkv1alpha1.Agent).Labels["racer"] != "" {
 			return apierrors.NewInvalid(arkv1alpha1.GroupVersion.WithKind("Agent").GroupKind(), testAgentName, nil)
 		}
@@ -428,7 +428,7 @@ func TestStatusStorage_Update_ValidationRejectionOnRetryStopsTheWrite(t *testing
 
 	_, _, err := ss.Update(ctx, testAgentName, statusPatch(), nil, nil, false, &metav1.UpdateOptions{})
 	if !apierrors.IsInvalid(err) {
-		t.Fatalf("expected Invalid from the retried status validation, got %v", err)
+		t.Fatalf("expected Invalid from the retried status admission, got %v", err)
 	}
 	if backend.updates != 1 {
 		t.Errorf("backend updates = %d, want 1", backend.updates)

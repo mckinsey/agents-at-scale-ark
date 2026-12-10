@@ -486,7 +486,7 @@ func resourceStorageWithCaches(backend storage.Backend, converter storage.TypeCo
 			inner.WithCache(cache)
 		}
 		out[res.Resource] = NewAdmissionStorage(inner, v, lookup, schemas[res.Resource])
-		out[res.Resource+"/status"] = registry.NewStatusStorage(backend, converter, cfg).WithValidation(schemas[res.Resource].validateStatusUpdate)
+		out[res.Resource+"/status"] = registry.NewStatusStorage(backend, converter, cfg).WithAdmission(schemas[res.Resource].admitStatusUpdate)
 	}
 	return out
 }
