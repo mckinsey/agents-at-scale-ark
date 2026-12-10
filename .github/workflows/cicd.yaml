@@ -442,10 +442,11 @@ jobs:
         run: docker rmi "$IMAGE" 2>/dev/null || true
 
   # Raise a GitHub issue per new critical container finding (create-or-dedup),
-  # replacing the old jFrog create-cve-issues flow. Main branch only.
+  # replacing the old jFrog create-cve-issues flow. Runs on main pushes and all
+  # non-fork PRs so PR-introduced CVEs are tracked.
   aikido-container-issues:
     needs: [setup-container-cache-registry, aikido-container-scan]
-    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.setup-container-cache-registry.outputs.is-fork-pr == 'false'
+    if: always() && needs.setup-container-cache-registry.outputs.is-fork-pr == 'false'
     runs-on: ubuntu-24.04
     permissions:
       issues: write
@@ -463,6 +464,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SOURCE_REF: ${{ github.head_ref || github.ref_name }}
         shell: bash
         run: |
           shopt -s nullglob
@@ -500,7 +502,7 @@ jobs:
               echo "Issue #$existing already open for $id — skipping"
               continue
             fi
-            body=$(printf 'Aikido detected a critical container vulnerability.\n\n**Finding:** %s\n**Severity:** CRITICAL\n**Affected image(s):** %s\n**Detected by:** %s\n\nFix the dependency/base image, or triage the finding in the Aikido dashboard.' "$summary" "$images" "$RUN_URL")
+            body=$(printf 'Aikido detected a critical container vulnerability.\n\n**Finding:** %s\n**Severity:** CRITICAL\n**Affected image(s):** %s\n**Source ref:** %s\n**Detected by:** %s\n\nFix the dependency/base image, or triage the finding in the Aikido dashboard.' "$summary" "$images" "$SOURCE_REF" "$RUN_URL")
             if gh issue create --title "[container-cve] $id" --label "security,CVE" --body "$body" >/dev/null; then
               echo "Created issue for $id"
             else
