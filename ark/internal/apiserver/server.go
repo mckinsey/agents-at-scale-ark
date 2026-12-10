@@ -336,6 +336,17 @@ func (s *Server) installAPIGroups(server *genericapiserver.GenericAPIServer, con
 		v.SAAuthorizer = &validation.ServiceAccountAuthorizer{Client: authzClient}
 	}
 
+	schemas, err := embeddedCRDSchemas()
+	if err != nil {
+		return fmt.Errorf("failed to load CRD schemas: %w", err)
+	}
+	if _, err := schemas.forResources(arkv1alpha1.GroupVersion.Group, V1Alpha1Resources); err != nil {
+		return err
+	}
+	if _, err := schemas.forResources(arkv1prealpha1.GroupVersion.Group, V1PreAlpha1Resources); err != nil {
+		return err
+	}
+
 	apiGroupInfo.VersionedResourcesStorageMap[arkv1alpha1.GroupVersion.Version] = resourceStorage(s.backend, converter, V1Alpha1Resources, v, lookup)
 	apiGroupInfo.VersionedResourcesStorageMap[arkv1prealpha1.GroupVersion.Version] = resourceStorage(s.backend, converter, V1PreAlpha1Resources, v, lookup)
 
