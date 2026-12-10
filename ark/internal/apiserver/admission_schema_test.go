@@ -1,0 +1,359 @@
+/* Copyright 2025. McKinsey & Company */
+
+package apiserver
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	genericrequest "k8s.io/apiserver/pkg/endpoints/request"
+	"k8s.io/apiserver/pkg/registry/rest"
+	"k8s.io/apiserver/pkg/warning"
+
+	arkv1alpha1 "mckinsey.com/ark/api/v1alpha1"
+	"mckinsey.com/ark/internal/apiserver/registry"
+	"mckinsey.com/ark/internal/storage"
+	"mckinsey.com/ark/internal/validation"
+)
+
+const mcpFinalizer = "ark.mckinsey.com/finalizer"
+
+type warningRecorder struct{ warnings []string }
+
+func (r *warningRecorder) AddWarning(_, text string) { r.warnings = append(r.warnings, text) }
+
+func newSchemaAdmissionStorage(backend storage.Backend, kind, resource string, newFunc, newListFunc func() runtime.Object) *AdmissionStorage {
+	cfg := registry.ResourceConfig{
+		Kind: kind, Resource: resource, SingularName: strings.ToLower(kind),
+		NewFunc: newFunc, NewListFunc: newListFunc,
+	}
+	inner := registry.NewGenericStorage(backend, NewRegistryTypeConverter(), cfg, GetPrinterColumnRegistry())
+	return NewAdmissionStorage(inner, validation.NewValidator(&nopLookup{}), nil, mustCRDSchema(kind))
+}
+
+func newMCPServerAdmissionStorage(backend storage.Backend) *AdmissionStorage {
+	return newSchemaAdmissionStorage(backend, "MCPServer", "mcpservers",
+		func() runtime.Object { return &arkv1alpha1.MCPServer{} },
+		func() runtime.Object { return &arkv1alpha1.MCPServerList{} })
+}
+
+func contextForResource(resource string) context.Context {
+	return genericrequest.WithRequestInfo(context.Background(), &genericrequest.RequestInfo{
+		Namespace: nsTeamA,
+		Resource:  resource,
+		APIGroup:  arkv1alpha1.GroupVersion.Group,
+	})
+}
+
+func mcpServer(name, transport string) *arkv1alpha1.MCPServer {
+	return &arkv1alpha1.MCPServer{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: nsTeamA},
+		Spec: arkv1alpha1.MCPServerSpec{
+			Address:   arkv1alpha1.ValueSource{Value: "http://mcp.example:8080/mcp"},
+			Transport: transport,
+		},
+	}
+}
+
+func seedMCPServer(t *testing.T, backend *fakeBackend, obj *arkv1alpha1.MCPServer) {
+	t.Helper()
+	obj.ResourceVersion = "1"
+	if err := backend.Create(context.Background(), "MCPServer", obj.Namespace, obj.Name, obj); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+}
+
+func assertInvalidAt(t *testing.T, err error, path string) {
+	t.Helper()
+	if err == nil {
+		t.Fatalf("expected a schema rejection at %s, got none", path)
+	}
+	if !apierrors.IsInvalid(err) {
+		t.Fatalf("want 422 Invalid like kube-apiserver, got %v", err)
+	}
+	if !strings.Contains(err.Error(), path) {
+		t.Fatalf("error does not name %s: %v", path, err)
+	}
+}
+
+func TestAdmissionStorage_Create_MCPServerTransportSchema(t *testing.T) {
+	t.Parallel()
+
+	for _, transport := range []string{"SSE", "websocket", "Http"} {
+		t.Run("rejects "+transport, func(t *testing.T) {
+			t.Parallel()
+			s := newMCPServerAdmissionStorage(newFakeBackend())
+			_, err := s.Create(contextForResource("mcpservers"), mcpServer("m", transport), nil, &metav1.CreateOptions{})
+			assertInvalidAt(t, err, "spec.transport")
+			if !strings.Contains(err.Error(), `Unsupported value: "`+transport+`"`) {
+				t.Errorf("want the upstream enum message, got %v", err)
+			}
+		})
+	}
+
+	for name, transport := range map[string]string{"missing": "", "http": "http"} {
+		t.Run("stores "+name+" as http", func(t *testing.T) {
+			t.Parallel()
+			s := newMCPServerAdmissionStorage(newFakeBackend())
+			out, err := s.Create(contextForResource("mcpservers"), mcpServer("m", transport), nil, &metav1.CreateOptions{})
+			if err != nil {
+				t.Fatalf("create: %v", err)
+			}
+			if got := out.(*arkv1alpha1.MCPServer).Spec.Transport; got != "http" {
+				t.Errorf("transport = %q, want the schema default http", got)
+			}
+		})
+	}
+
+	t.Run("accepts sse with the deprecation warning", func(t *testing.T) {
+		t.Parallel()
+		rec := &warningRecorder{}
+		ctx := warning.WithWarningRecorder(contextForResource("mcpservers"), rec)
+		s := newMCPServerAdmissionStorage(newFakeBackend())
+		if _, err := s.Create(ctx, mcpServer("m", "sse"), nil, &metav1.CreateOptions{}); err != nil {
+			t.Fatalf("create: %v", err)
+		}
+		if len(rec.warnings) != 1 || !strings.Contains(rec.warnings[0], "deprecated") {
+			t.Errorf("warnings = %v, want the sse deprecation warning", rec.warnings)
+		}
+	})
+}
+
+func TestAdmissionStorage_Create_SchemaRejectionStoresNothing(t *testing.T) {
+	t.Parallel()
+
+	for name, opts := range map[string]*metav1.CreateOptions{
+		"write":   {},
+		"dry-run": {DryRun: []string{metav1.DryRunAll}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			backend := newFakeBackend()
+			s := newMCPServerAdmissionStorage(backend)
+			called := 0
+			createValidation := rest.ValidateObjectFunc(func(context.Context, runtime.Object) error {
+				called++
+				return nil
+			})
+			_, err := s.Create(contextForResource("mcpservers"), mcpServer("m", "SSE"), createValidation, opts)
+			assertInvalidAt(t, err, "spec.transport")
+			if len(backend.objects) != 0 {
+				t.Errorf("rejected object reached storage: %v", backend.objects)
+			}
+			if called != 0 {
+				t.Errorf("generic admission ran %d times after the schema rejected", called)
+			}
+		})
+	}
+}
+
+func TestAdmissionStorage_Create_TeamEnumsEnforced(t *testing.T) {
+	t.Parallel()
+
+	newTeamStorage := func() *AdmissionStorage {
+		return newSchemaAdmissionStorage(newFakeBackend(), "Team", "teams",
+			func() runtime.Object { return &arkv1alpha1.Team{} },
+			func() runtime.Object { return &arkv1alpha1.TeamList{} })
+	}
+	team := func(strategy, memberType string) *arkv1alpha1.Team {
+		return &arkv1alpha1.Team{
+			ObjectMeta: metav1.ObjectMeta{Name: "t"},
+			Spec: arkv1alpha1.TeamSpec{
+				Strategy: strategy,
+				Members:  []arkv1alpha1.TeamMember{{Name: "a", Type: memberType}},
+			},
+		}
+	}
+
+	_, err := newTeamStorage().Create(contextForResource("teams"), team("parallel", "agent"), nil, &metav1.CreateOptions{})
+	assertInvalidAt(t, err, "spec.strategy")
+
+	_, err = newTeamStorage().Create(contextForResource("teams"), team("sequential", "robot"), nil, &metav1.CreateOptions{})
+	assertInvalidAt(t, err, "spec.members[0].type")
+}
+
+func TestAdmissionStorage_Create_AppliesSchemaDefaults(t *testing.T) {
+	t.Parallel()
+
+	t.Run("tool http method", func(t *testing.T) {
+		t.Parallel()
+		s := newSchemaAdmissionStorage(newFakeBackend(), "Tool", "tools",
+			func() runtime.Object { return &arkv1alpha1.Tool{} },
+			func() runtime.Object { return &arkv1alpha1.ToolList{} })
+		tool := &arkv1alpha1.Tool{
+			ObjectMeta: metav1.ObjectMeta{Name: "t"},
+			Spec: arkv1alpha1.ToolSpec{
+				Type: "http",
+				HTTP: &arkv1alpha1.HTTPSpec{URL: "https://api.example/v1"},
+			},
+		}
+		out, err := s.Create(contextForResource("tools"), tool, nil, &metav1.CreateOptions{})
+		if err != nil {
+			t.Fatalf("create: %v", err)
+		}
+		if got := out.(*arkv1alpha1.Tool).Spec.HTTP.Method; got != "GET" {
+			t.Errorf("method = %q, want the schema default GET", got)
+		}
+	})
+
+	t.Run("query type", func(t *testing.T) {
+		t.Parallel()
+		backend := newFakeBackend()
+		s := newQueryAdmissionStorage(backend, &validation.StorageLookup{Backend: backend})
+		out, err := s.Create(contextForNamespace(nsTeamA), query("q"), nil, &metav1.CreateOptions{})
+		if err != nil {
+			t.Fatalf("create: %v", err)
+		}
+		if got := out.(*arkv1alpha1.Query).Spec.Type; got != "user" {
+			t.Errorf("type = %q, want the schema default user", got)
+		}
+	})
+}
+
+func TestAdmissionStorage_Create_SchemaValidatesAfterArkMigration(t *testing.T) {
+	t.Parallel()
+
+	s := newSchemaAdmissionStorage(newFakeBackend(), "Model", "models",
+		func() runtime.Object { return &arkv1alpha1.Model{} },
+		func() runtime.Object { return &arkv1alpha1.ModelList{} })
+	model := &arkv1alpha1.Model{
+		ObjectMeta: metav1.ObjectMeta{Name: "legacy"},
+		Spec: arkv1alpha1.ModelSpec{
+			Type:  "openai",
+			Model: arkv1alpha1.ValueSource{Value: "gpt-4o"},
+			Config: arkv1alpha1.ModelConfig{OpenAI: &arkv1alpha1.OpenAIModelConfig{
+				BaseURL: arkv1alpha1.ValueSource{Value: "https://api.openai.com/v1"},
+				APIKey:  arkv1alpha1.ValueSource{Value: "sk-test"},
+			}},
+		},
+	}
+	out, err := s.Create(contextForResource("models"), model, nil, &metav1.CreateOptions{})
+	if err != nil {
+		t.Fatalf("a legacy Model migrated by Ark defaulting must pass the schema, got %v", err)
+	}
+	stored := out.(*arkv1alpha1.Model)
+	if stored.Spec.Provider != "openai" || stored.Spec.Type != "completions" {
+		t.Errorf("provider=%q type=%q, want the migration to openai/completions", stored.Spec.Provider, stored.Spec.Type)
+	}
+}
+
+func TestAdmissionStorage_Update_RatchetsUnchangedInvalidFields(t *testing.T) {
+	t.Parallel()
+
+	stored := func() *arkv1alpha1.MCPServer {
+		m := mcpServer("legacy", "SSE")
+		m.Finalizers = []string{mcpFinalizer}
+		return m
+	}
+
+	t.Run("finalizer removal passes", func(t *testing.T) {
+		t.Parallel()
+		backend := newFakeBackend()
+		seedMCPServer(t, backend, stored())
+		next := stored()
+		next.ResourceVersion = "1"
+		next.Finalizers = nil
+		out, _, err := newMCPServerAdmissionStorage(backend).Update(contextForResource("mcpservers"), "legacy", rest.DefaultUpdatedObjectInfo(next), nil, nil, false, &metav1.UpdateOptions{})
+		if err != nil {
+			t.Fatalf("an object stored before the schema was enforced must still release its finalizer: %v", err)
+		}
+		if got := out.(*arkv1alpha1.MCPServer); len(got.Finalizers) != 0 || got.Spec.Transport != "SSE" {
+			t.Errorf("finalizers=%v transport=%q, want none and the unchanged SSE", got.Finalizers, got.Spec.Transport)
+		}
+	})
+
+	t.Run("changing the invalid field to another invalid value fails", func(t *testing.T) {
+		t.Parallel()
+		backend := newFakeBackend()
+		seedMCPServer(t, backend, stored())
+		next := stored()
+		next.ResourceVersion = "1"
+		next.Spec.Transport = "websocket"
+		_, _, err := newMCPServerAdmissionStorage(backend).Update(contextForResource("mcpservers"), "legacy", rest.DefaultUpdatedObjectInfo(next), nil, nil, false, &metav1.UpdateOptions{})
+		assertInvalidAt(t, err, "spec.transport")
+	})
+
+	t.Run("a new invalid field fails without reporting the ratcheted one", func(t *testing.T) {
+		t.Parallel()
+		backend := newFakeBackend()
+		seedMCPServer(t, backend, stored())
+		next := stored()
+		next.ResourceVersion = "1"
+		next.Spec.Headers = []arkv1alpha1.Header{{Name: "", Value: arkv1alpha1.HeaderValue{Value: "v"}}}
+		_, _, err := newMCPServerAdmissionStorage(backend).Update(contextForResource("mcpservers"), "legacy", rest.DefaultUpdatedObjectInfo(next), nil, nil, false, &metav1.UpdateOptions{})
+		assertInvalidAt(t, err, "spec.headers[0].name")
+		if strings.Contains(err.Error(), "spec.transport") {
+			t.Errorf("unchanged transport must be ratcheted, got %v", err)
+		}
+	})
+
+	t.Run("a missing transport is defaulted on the next write", func(t *testing.T) {
+		t.Parallel()
+		backend := newFakeBackend()
+		seedMCPServer(t, backend, mcpServer("legacy", ""))
+		next := mcpServer("legacy", "")
+		next.ResourceVersion = "1"
+		next.Spec.Description = "touched"
+		out, _, err := newMCPServerAdmissionStorage(backend).Update(contextForResource("mcpservers"), "legacy", rest.DefaultUpdatedObjectInfo(next), nil, nil, false, &metav1.UpdateOptions{})
+		if err != nil {
+			t.Fatalf("update: %v", err)
+		}
+		if got := out.(*arkv1alpha1.MCPServer).Spec.Transport; got != "http" {
+			t.Errorf("transport = %q, want the schema default http", got)
+		}
+	})
+}
+
+func TestAdmissionStorage_Update_UpsertEnforcesSchema(t *testing.T) {
+	t.Parallel()
+
+	s := newMCPServerAdmissionStorage(newFakeBackend())
+	_, _, err := s.Update(contextForResource("mcpservers"), "m", rest.DefaultUpdatedObjectInfo(mcpServer("m", "SSE")), nil, nil, true, &metav1.UpdateOptions{})
+	assertInvalidAt(t, err, "spec.transport")
+}
+
+func mcpServerWithEmptyClientAuthentication() *arkv1alpha1.MCPServer {
+	m := mcpServer("m", "http")
+	m.Spec.Authorization = &arkv1alpha1.MCPServerAuthorizationSpec{
+		TokenSecretRef:    arkv1alpha1.TokenSecretReference{Name: "tokens"},
+		ClientCredentials: &arkv1alpha1.ClientCredentialsSpec{ClientID: "ark"},
+	}
+	return m
+}
+
+func TestCRDSchema_CELRuleEnforcedAndRatcheted(t *testing.T) {
+	t.Parallel()
+
+	s := mustCRDSchema("MCPServer")
+	ctx := context.Background()
+	celMessage := "exactly one client authentication method must be set"
+
+	err := s.validateCreate(ctx, mcpServerWithEmptyClientAuthentication())
+	assertInvalidAt(t, err, "spec.authorization.clientCredentials.clientAuthentication")
+	if !strings.Contains(err.Error(), celMessage) {
+		t.Fatalf("want the CEL rule message, got %v", err)
+	}
+
+	old := mcpServerWithEmptyClientAuthentication()
+	next := mcpServerWithEmptyClientAuthentication()
+	next.Finalizers = []string{mcpFinalizer}
+	if err := s.validateUpdate(ctx, next, old); err != nil {
+		t.Errorf("an unchanged CEL violation must be ratcheted, got %v", err)
+	}
+}
+
+func TestCRDSchema_CELSkippedWhenObjectIsStructurallyInvalid(t *testing.T) {
+	t.Parallel()
+
+	m := mcpServerWithEmptyClientAuthentication()
+	m.Spec.Transport = "SSE"
+	err := mustCRDSchema("MCPServer").validateCreate(context.Background(), m)
+	assertInvalidAt(t, err, "spec.transport")
+	if !strings.Contains(err.Error(), "some validation rules were not checked") {
+		t.Errorf("want the upstream notice that CEL rules were skipped, got %v", err)
+	}
+}
