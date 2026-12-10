@@ -9,6 +9,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 
 	arkv1alpha1 "mckinsey.com/ark/api/v1alpha1"
 )
@@ -300,5 +301,53 @@ func TestCopyStatusOnly_KeepsStatusWhenTheUpdateHasNone(t *testing.T) {
 	}
 	if dst.Status.ToolCount != 2 {
 		t.Errorf("toolCount = %d, want 2", dst.Status.ToolCount)
+	}
+}
+
+func TestStatusStorage_Update_ValidatesMergedStatusAgainstStored(t *testing.T) {
+	t.Parallel()
+	for name, opts := range map[string]*metav1.UpdateOptions{
+		"write":   {},
+		"dry-run": {DryRun: []string{metav1.DryRunAll}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			backend := newMockBackend()
+			config := ResourceConfig{
+				Kind: "Agent", Resource: "agents", SingularName: "agent",
+				NewFunc:     func() runtime.Object { return &arkv1alpha1.Agent{} },
+				NewListFunc: func() runtime.Object { return &arkv1alpha1.AgentList{} },
+			}
+			rejection := apierrors.NewInvalid(arkv1alpha1.GroupVersion.WithKind("Agent").GroupKind(), testAgentName, nil)
+			var gotNew, gotOld *arkv1alpha1.Agent
+			storage := NewStatusStorage(backend, &mockConverter{}, config).WithValidation(func(_ context.Context, obj, old runtime.Object) error {
+				gotNew, gotOld = obj.(*arkv1alpha1.Agent), old.(*arkv1alpha1.Agent)
+				return rejection
+			})
+
+			agent := &arkv1alpha1.Agent{}
+			agent.Name = testAgentName
+			agent.Namespace = testNS()
+			agent.Spec.Prompt = "stored"
+			backend.objects["Agent/default/test-agent"] = agent
+
+			updated := agent.DeepCopy()
+			updated.Spec.Prompt = "ignored by the status subresource"
+			updated.Status.Conditions = []metav1.Condition{{Type: "Ready", Status: metav1.ConditionTrue}}
+
+			_, _, err := storage.Update(contextWithNamespace(testNS()), testAgentName, &simpleUpdatedObjectInfo{obj: updated}, nil, nil, false, opts)
+			if err != rejection {
+				t.Fatalf("Update() error = %v, want the validator's rejection", err)
+			}
+			if backend.updateStatusCalls != 0 {
+				t.Errorf("rejected status reached storage %d times", backend.updateStatusCalls)
+			}
+			if gotNew == nil || len(gotNew.Status.Conditions) != 1 || gotNew.Spec.Prompt != "stored" {
+				t.Errorf("validator saw %+v, want the stored spec with the new status", gotNew)
+			}
+			if gotOld == nil || len(gotOld.Status.Conditions) != 0 {
+				t.Errorf("validator old object = %+v, want the stored object before the merge", gotOld)
+			}
+		})
 	}
 }

@@ -394,3 +394,43 @@ func TestStatusStorage_Update_ReadsBackOnAFreshContext(t *testing.T) {
 		t.Errorf("read-back missing the committed status: %v", result)
 	}
 }
+
+func TestStatusStorage_Update_ReRunsValidationOnEachAttempt(t *testing.T) {
+	t.Parallel()
+	ss, _ := newRacingStatusStorage(1)
+	ctx := contextWithNamespace(testNS())
+
+	var seen []string
+	ss.WithValidation(func(ctx context.Context, obj, old runtime.Object) error {
+		seen = append(seen, old.(*arkv1alpha1.Agent).ResourceVersion)
+		return nil
+	})
+
+	if _, _, err := ss.Update(ctx, testAgentName, statusPatch(), nil, nil, false, &metav1.UpdateOptions{}); err != nil {
+		t.Fatalf("Update() error = %v", err)
+	}
+	if len(seen) != 2 || seen[0] != "100" || seen[1] != "101" {
+		t.Errorf("status validation saw stored resourceVersions %v, want [100 101]", seen)
+	}
+}
+
+func TestStatusStorage_Update_ValidationRejectionOnRetryStopsTheWrite(t *testing.T) {
+	t.Parallel()
+	ss, backend := newRacingStatusStorage(1)
+	ctx := contextWithNamespace(testNS())
+
+	ss.WithValidation(func(ctx context.Context, obj, old runtime.Object) error {
+		if old.(*arkv1alpha1.Agent).Labels["racer"] != "" {
+			return apierrors.NewInvalid(arkv1alpha1.GroupVersion.WithKind("Agent").GroupKind(), testAgentName, nil)
+		}
+		return nil
+	})
+
+	_, _, err := ss.Update(ctx, testAgentName, statusPatch(), nil, nil, false, &metav1.UpdateOptions{})
+	if !apierrors.IsInvalid(err) {
+		t.Fatalf("expected Invalid from the retried status validation, got %v", err)
+	}
+	if backend.updates != 1 {
+		t.Errorf("backend updates = %d, want 1", backend.updates)
+	}
+}

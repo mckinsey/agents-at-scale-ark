@@ -121,9 +121,21 @@ func (s *StatusStorage) applyStatusUpdate(ctx context.Context, objInfo rest.Upda
 		return err
 	}
 
+	var old runtime.Object
+	if s.validate != nil {
+		old = existing.DeepCopyObject()
+	}
+
 	if err := copyStatusOnly(existing, updated); err != nil {
 		metrics.RecordStorageOperation("update_status", s.config.Kind, "error")
 		return err
+	}
+
+	if s.validate != nil {
+		if err := s.validate(ctx, existing, old); err != nil {
+			metrics.RecordStorageOperation("update_status", s.config.Kind, "validation_error")
+			return err
+		}
 	}
 	return nil
 }

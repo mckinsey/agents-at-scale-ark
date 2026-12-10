@@ -22,10 +22,13 @@ import (
 	"mckinsey.com/ark/internal/storage"
 )
 
+type StatusValidateFunc func(ctx context.Context, obj, old runtime.Object) error
+
 type StatusStorage struct {
 	backend   storage.Backend
 	converter storage.TypeConverter
 	config    ResourceConfig
+	validate  StatusValidateFunc
 }
 
 var (
@@ -41,6 +44,11 @@ func NewStatusStorage(backend storage.Backend, converter storage.TypeConverter, 
 		converter: converter,
 		config:    config,
 	}
+}
+
+func (s *StatusStorage) WithValidation(validate StatusValidateFunc) *StatusStorage {
+	s.validate = validate
+	return s
 }
 
 func (s *StatusStorage) New() runtime.Object {
