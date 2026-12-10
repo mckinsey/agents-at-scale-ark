@@ -1,5 +1,48 @@
 # Changelog
 
+## [0.3.0-rc](https://github.com/mckinsey/agents-at-scale-ark/compare/v0.2.0...v0.3.0-rc) (2026-12-09)
+
+
+### Features
+
+* add schema migration framework for PostgreSQL storage backend ([#3745](https://github.com/mckinsey/agents-at-scale-ark/issues/3745)) ([6afcac3](https://github.com/mckinsey/agents-at-scale-ark/commit/6afcac32d0cc50c7513900b6704b7c8c092fed6b))
+* **argo-workflows:** export workflow runs to Langfuse and other OpenTelemetry backends ([#4029](https://github.com/mckinsey/agents-at-scale-ark/issues/4029)) ([f0c0c3d](https://github.com/mckinsey/agents-at-scale-ark/commit/f0c0c3df487f70f1cfc16dc12d82ae8265538d70))
+* **ark-api:** add a workflow run endpoint with redacted parameters, logs and trace IDs ([#4027](https://github.com/mckinsey/agents-at-scale-ark/issues/4027)) ([3fd622d](https://github.com/mckinsey/agents-at-scale-ark/commit/3fd622de610ff8c79a7cf2d69813814c2239b169))
+* **ark-api:** configurable replicas, HPA, PDB and topology spread in chart ([#4075](https://github.com/mckinsey/agents-at-scale-ark/issues/4075)) ([97507a4](https://github.com/mckinsey/agents-at-scale-ark/commit/97507a4333fe71780c4eb0d75f008c8a78e7d8c4))
+* **ark-api:** read archived step logs in the workflow run endpoint ([#4117](https://github.com/mckinsey/agents-at-scale-ark/issues/4117)) ([640a7a5](https://github.com/mckinsey/agents-at-scale-ark/commit/640a7a5d6b5a33d5849858b726320db0d70aff2e))
+* **controller:** add metrics for fair-scheduler wait-window expiry ([#3949](https://github.com/mckinsey/agents-at-scale-ark/issues/3949)) ([c4aaecc](https://github.com/mckinsey/agents-at-scale-ark/commit/c4aaecce7a9b67d276de12488577f89e9f48d9c4))
+* show workflow count on dashboard page ([#1122](https://github.com/mckinsey/agents-at-scale-ark/issues/1122)) ([4f062a9](https://github.com/mckinsey/agents-at-scale-ark/commit/4f062a9c73efe023f84d2620331dc79537167a1a))
+
+
+### Bug Fixes
+
+* apiserver WAL-only notification ([#4079](https://github.com/mckinsey/agents-at-scale-ark/issues/4079)) ([fca153c](https://github.com/mckinsey/agents-at-scale-ark/commit/fca153c0e277080b836b346d655a18ddf68f0852))
+* **apiserver:** honor dryRun option in aggregated apiserver storage ([#4048](https://github.com/mckinsey/agents-at-scale-ark/issues/4048)) ([2a0cc66](https://github.com/mckinsey/agents-at-scale-ark/commit/2a0cc66abf8e36ca748aa72c42cc4b4c17168e9c))
+* **apiserver:** return 4xx (not 500) for admission rejections on PostgreSQL backend ([#4093](https://github.com/mckinsey/agents-at-scale-ark/issues/4093)) ([8df3f42](https://github.com/mckinsey/agents-at-scale-ark/commit/8df3f42f2426a8897365664619d980651f96f92a))
+* **apiserver:** validate object metadata on the PostgreSQL backend ([#4120](https://github.com/mckinsey/agents-at-scale-ark/issues/4120)) ([a32aba0](https://github.com/mckinsey/agents-at-scale-ark/commit/a32aba025b52afb77b1b757c0643d27f9ae0de99))
+* **ark-api:** handle non-Latin-1 usernames and groups in impersonation headers ([#4076](https://github.com/mckinsey/agents-at-scale-ark/issues/4076)) ([cee0a53](https://github.com/mckinsey/agents-at-scale-ark/commit/cee0a53ace8e11f86591f0c117c264cdaf16386f))
+* **ark-api:** make remaining Kubernetes calls async ([#4115](https://github.com/mckinsey/agents-at-scale-ark/issues/4115)) ([abbde53](https://github.com/mckinsey/agents-at-scale-ark/commit/abbde53be40ed1719fa93903428584934b11a46b))
+* **ark-api:** preserve MCPServer and Model spec fields the edit form omits ([#4113](https://github.com/mckinsey/agents-at-scale-ark/issues/4113)) ([6883231](https://github.com/mckinsey/agents-at-scale-ark/commit/688323100428f43ba0b561ada71e0c651d3683c6)), closes [#4090](https://github.com/mckinsey/agents-at-scale-ark/issues/4090)
+* **ark-api:** serve archived logs for deleted workflows and authenticate to Argo Server ([#4028](https://github.com/mckinsey/agents-at-scale-ark/issues/4028)) ([498bd80](https://github.com/mckinsey/agents-at-scale-ark/commit/498bd80657e9585d07ebe14df8d1477125430e77))
+* **ark-api:** serve readiness from a background Kubernetes check ([#4112](https://github.com/mckinsey/agents-at-scale-ark/issues/4112)) ([9eb99d2](https://github.com/mckinsey/agents-at-scale-ark/commit/9eb99d22980f93a97339841779ade6a828662322))
+* **ark-api:** verify API key secrets off the event loop ([#3871](https://github.com/mckinsey/agents-at-scale-ark/issues/3871)) ([9fe3680](https://github.com/mckinsey/agents-at-scale-ark/commit/9fe3680cdda11f2447825587a89d5c53dbee91c7))
+* **ark-dashboard:** poll MCP servers list so status recovers without a reload ([#4146](https://github.com/mckinsey/agents-at-scale-ark/issues/4146)) ([3c3d9ef](https://github.com/mckinsey/agents-at-scale-ark/commit/3c3d9ef0868d0c9cbcd88bdbec21076d70f29741)), closes [#4089](https://github.com/mckinsey/agents-at-scale-ark/issues/4089)
+* **ark:** validate HTTP tool URLs to prevent SSRF ([#4096](https://github.com/mckinsey/agents-at-scale-ark/issues/4096)) ([01e791e](https://github.com/mckinsey/agents-at-scale-ark/commit/01e791e7f6a43ec7a39797b546bdf6c2dd6767b9))
+* bump cross-spawn to 7.1.2 (XRAY-1183650, XRAY-1183658) ([#4121](https://github.com/mckinsey/agents-at-scale-ark/issues/4121)) ([cc90920](https://github.com/mckinsey/agents-at-scale-ark/commit/cc90920672aa8b8027effeb3b62b932f0771f723))
+* bump dompurify to 3.5.1 (CVE-2026-144292) ([#4148](https://github.com/mckinsey/agents-at-scale-ark/issues/4148)) ([4e59e7a](https://github.com/mckinsey/agents-at-scale-ark/commit/4e59e7a35b6b19a761c80da668323fbee69d6d88))
+* bump flatted to 3.5.0 (XRAY-1181334, XRAY-1181339, XRAY-1181340) ([#4102](https://github.com/mckinsey/agents-at-scale-ark/issues/4102)) ([126edf6](https://github.com/mckinsey/agents-at-scale-ark/commit/126edf64d4d46b14e52d922db73f8ffa5a18c124)), closes [#4098](https://github.com/mckinsey/agents-at-scale-ark/issues/4098)
+* **ci:** whitelist XRAY-1187223 (CVE-2026-142183, fflate ZIP64 DoS) ([#4140](https://github.com/mckinsey/agents-at-scale-ark/issues/4140)) ([cf1b684](https://github.com/mckinsey/agents-at-scale-ark/commit/cf1b684553ba40951da36dee581bf679ff5369fb))
+* **completions:** restore system prompt and in-turn history on approval resume ([#4099](https://github.com/mckinsey/agents-at-scale-ark/issues/4099)) ([c25cce7](https://github.com/mckinsey/agents-at-scale-ark/commit/c25cce76efd214307ac6eb2436f71c375d27785d)), closes [#4086](https://github.com/mckinsey/agents-at-scale-ark/issues/4086)
+* **dashboard:** keep sessions search input focused while results load ([#3685](https://github.com/mckinsey/agents-at-scale-ark/issues/3685)) ([ea4c11a](https://github.com/mckinsey/agents-at-scale-ark/commit/ea4c11a6d2c81a8adc2343113ee4d494de21a397))
+* **dashboard:** raise gateway proxy buffers for chunked SSO session cookies ([#3893](https://github.com/mckinsey/agents-at-scale-ark/issues/3893)) ([dce98ae](https://github.com/mckinsey/agents-at-scale-ark/commit/dce98ae20c47d833b5149ee25bc5578b06d24440))
+* resolve CVEs from issue [#4149](https://github.com/mckinsey/agents-at-scale-ark/issues/4149) and repair npm lockfiles ([#4150](https://github.com/mckinsey/agents-at-scale-ark/issues/4150)) ([3a95cae](https://github.com/mckinsey/agents-at-scale-ark/commit/3a95cae3b593facdf784a2ac4d3dcec4b0502bdd))
+* tolerate XRAY-1180369 (ssh2 dev-only transitive dependency) ([#4097](https://github.com/mckinsey/agents-at-scale-ark/issues/4097)) ([a1eb697](https://github.com/mckinsey/agents-at-scale-ark/commit/a1eb697c3dd13fa3d7b52281373e8c0650083039)), closes [#4091](https://github.com/mckinsey/agents-at-scale-ark/issues/4091)
+
+
+### Documentation
+
+* add workflow log archive guide for Argo Workflows ([#4130](https://github.com/mckinsey/agents-at-scale-ark/issues/4130)) ([5b79ad9](https://github.com/mckinsey/agents-at-scale-ark/commit/5b79ad9e2dc9fd9e13a0c162f20496a0902bc82a))
+
 ## [0.2.0-rc.3](https://github.com/mckinsey/agents-at-scale-ark/compare/v0.2.0-rc.2...v0.2.0-rc.3) (2026-11-27)
 
 

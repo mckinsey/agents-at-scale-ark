@@ -51,7 +51,7 @@
     "file-saver": "^2.0.5",
     "git-url-parse": "^16.1.0",
     "jotai": "^2.15.0",
-    "js-yaml": "^4.3.1",
+    "js-yaml": "^4.3.3",
     "jszip": "^3.10.1",
     "lucide-react": "^0.525.0",
     "mermaid": "^11.16.1",
@@ -107,7 +107,8 @@
   },
   "overrides": {
     "cross-spawn": "^7.1.0",
-    "js-yaml": "^4.3.1",
+    "js-yaml": "^4.3.3",
+    "es-toolkit": "^1.53.2",
     "tar": "^7.5.11",
     "minimatch": "^10.2.3",
     "@eslint/eslintrc": {
@@ -128,7 +129,8 @@
     "vite": "^8.3.3",
     "sharp": "^0.35.5",
     "source-map-js": "^1.2.2",
-    "parse5": "^8.1.1"
+    "parse5": "^8.1.1",
+    "dompurify": "^3.5.1"
   },
   "optionalDependencies": {
     "@emnapi/core": "1.11.3",
