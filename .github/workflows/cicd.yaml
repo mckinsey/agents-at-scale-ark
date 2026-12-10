@@ -441,6 +441,73 @@ jobs:
           IMAGE: ${{ needs.setup-container-cache-registry.outputs.ci-cache-registry }}/${{ matrix.image }}:${{ github.sha }}
         run: docker rmi "$IMAGE" 2>/dev/null || true
 
+  # Raise a GitHub issue per new critical container finding (create-or-dedup),
+  # replacing the old jFrog create-cve-issues flow. Main branch only.
+  aikido-container-issues:
+    needs: [setup-container-cache-registry, aikido-container-scan]
+    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.setup-container-cache-registry.outputs.is-fork-pr == 'false'
+    runs-on: ubuntu-24.04
+    permissions:
+      issues: write
+      contents: read
+    steps:
+      - name: Download Aikido findings
+        uses: actions/download-artifact@v4
+        with:
+          pattern: aikido-findings-*
+          path: aikido-findings
+          merge-multiple: true
+
+      - name: Create issues for new critical findings
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        shell: bash
+        run: |
+          shopt -s nullglob
+          files=(aikido-findings/*.json)
+          if [ ${#files[@]} -eq 0 ]; then
+            echo "No findings artifacts; nothing to do."
+            exit 0
+          fi
+
+          gh label create security --color d73a4a --description "Security issue" 2>/dev/null || true
+          gh label create CVE --color b60205 --description "CVE / vulnerability" 2>/dev/null || true
+
+          declare -A SUMMARY IMAGES
+          for f in "${files[@]}"; do
+            img=$(basename "$f" .json | sed 's/^aikido-findings-//')
+            while IFS=$'\t' read -r sev summary; do
+              [ "$sev" = "CRITICAL" ] || continue
+              id=$(printf '%s' "$summary" | grep -oE 'CVE-[0-9]{4}-[0-9]+|GHSA-[0-9a-z]{4}-[0-9a-z]{4}-[0-9a-z]{4}|AIKIDO-[0-9]+-[0-9]+' | head -1)
+              [ -n "$id" ] || id="$summary"
+              SUMMARY["$id"]="$summary"
+              IMAGES["$id"]="${IMAGES[$id]} $img"
+            done < <(jq -r '.issue_details[]? | [.aikido_severity, .summary] | @tsv' "$f")
+          done
+
+          if [ ${#SUMMARY[@]} -eq 0 ]; then
+            echo "No critical findings; nothing to do."
+            exit 0
+          fi
+
+          for id in "${!SUMMARY[@]}"; do
+            summary="${SUMMARY[$id]}"
+            images=$(printf '%s' "${IMAGES[$id]}" | tr ' ' '\n' | sort -u | grep -v '^$' | paste -sd ', ' -)
+            existing=$(gh issue list --state open --label CVE --search "in:title \"$id\"" --json number --jq '.[0].number // empty')
+            if [ -n "$existing" ]; then
+              echo "Issue #$existing already open for $id — skipping"
+              continue
+            fi
+            body=$(printf 'Aikido detected a critical container vulnerability.\n\n**Finding:** %s\n**Severity:** CRITICAL\n**Affected image(s):** %s\n**Detected by:** %s\n\nFix the dependency/base image, or triage the finding in the Aikido dashboard.' "$summary" "$images" "$RUN_URL")
+            if gh issue create --title "[container-cve] $id" --label "security,CVE" --body "$body" >/dev/null; then
+              echo "Created issue for $id"
+            else
+              echo "Failed to create issue for $id"
+            fi
+          done
+
   build-libs:
     runs-on: ubuntu-24.04
     steps:
