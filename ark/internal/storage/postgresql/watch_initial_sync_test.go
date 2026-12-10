@@ -177,10 +177,8 @@ func TestRecoverIfBehind_SendsInitialEventsEndAsSoonAsTheRecoverySucceeds(t *tes
 		t.Fatalf("sqlmock: %v", err)
 	}
 	defer func() { _ = db.Close() }()
-	mock.ExpectQuery("SELECT resource_version").WillReturnRows(sqlmock.NewRows([]string{
-		"resource_version", "generation", "namespace", "name", "uid", "spec", "status", "labels",
-		"annotations", "finalizers", "owner_references", "created_at", "deleted_at", "deletion_timestamp",
-	}))
+	mock.ExpectQuery(maxRVQueryPattern).WillReturnRows(sqlmock.NewRows([]string{"max"}).AddRow(900))
+	mock.ExpectQuery("SELECT resource_version").WillReturnRows(sqlmock.NewRows(relistColumns))
 
 	w := newBookmarkWatcher(storage.WatchOptions{SendInitialEvents: true, AllowWatchBookmarks: true})
 	w.backend.db = db
@@ -195,6 +193,9 @@ func TestRecoverIfBehind_SendsInitialEventsEndAsSoonAsTheRecoverySucceeds(t *tes
 	}
 	if got := bookmarkMeta(t, ev).GetAnnotations()[initialEventsEndAnnotation]; got != initialEventsEndValue {
 		t.Errorf("bookmark annotation = %q, want %q", got, initialEventsEndValue)
+	}
+	if got := bookmarkMeta(t, ev).GetResourceVersion(); got != "900" {
+		t.Errorf("bookmark resourceVersion = %s, want the head read by the recovery relist, 900", got)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Errorf("unmet expectations: %v", err)
