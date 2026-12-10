@@ -131,6 +131,10 @@ type QueryReconciler struct {
 	// default (1).
 	MaxConcurrentReconciles int
 
+	// MaxQueryResponseBytes bounds status.response raw plus content before the
+	// terminal status is written. Set to 0 to disable the bound.
+	MaxQueryResponseBytes int
+
 	// APIReader bypasses the informer cache. signalRequeue's trigger is a local
 	// channel, not a watch event, so the reconcile it causes can otherwise race
 	// the cache still catching up to the write that triggered it. fetchQuery
@@ -1117,18 +1121,19 @@ func (r *QueryReconciler) setConditionForPhase(query *arkv1alpha1.Query, status 
 	}
 }
 
-// memoryConditionTypes are set on the in-memory Query by the dispatch path and
+// dispatchConditionTypes are set on the in-memory Query by the dispatch path and
 // must survive the refetch inside mutateStatus. They are the only conditions
 // this reconcile knows more about than the API server does; every other
 // condition is authored inside the mutator against the refetched object.
-var memoryConditionTypes = []arkv1alpha1.QueryConditionType{
+var dispatchConditionTypes = []arkv1alpha1.QueryConditionType{
 	arkv1alpha1.QueryMemoryUnavailable,
 	arkv1alpha1.QueryMemoryDegraded,
+	arkv1alpha1.QueryResponseTruncated,
 }
 
-func memoryConditionsFrom(query *arkv1alpha1.Query) []metav1.Condition {
+func dispatchConditionsFrom(query *arkv1alpha1.Query) []metav1.Condition {
 	var conditions []metav1.Condition
-	for _, condType := range memoryConditionTypes {
+	for _, condType := range dispatchConditionTypes {
 		if cond := meta.FindStatusCondition(query.Status.Conditions, string(condType)); cond != nil {
 			conditions = append(conditions, *cond)
 		}
@@ -1137,10 +1142,10 @@ func memoryConditionsFrom(query *arkv1alpha1.Query) []metav1.Condition {
 }
 
 type savedQueryStatus struct {
-	response         *arkv1alpha1.Response
-	tokenUsage       arkv1alpha1.TokenUsage
-	conversationId   string
-	memoryConditions []metav1.Condition
+	response           *arkv1alpha1.Response
+	tokenUsage         arkv1alpha1.TokenUsage
+	conversationId     string
+	dispatchConditions []metav1.Condition
 }
 
 func (s *savedQueryStatus) restoreOnto(query *arkv1alpha1.Query) {
@@ -1151,7 +1156,7 @@ func (s *savedQueryStatus) restoreOnto(query *arkv1alpha1.Query) {
 	if s.conversationId != "" {
 		query.Status.ConversationId = s.conversationId
 	}
-	for _, cond := range s.memoryConditions {
+	for _, cond := range s.dispatchConditions {
 		meta.SetStatusCondition(&query.Status.Conditions, cond)
 	}
 }
@@ -1161,10 +1166,10 @@ func (r *QueryReconciler) updateStatusWithDuration(ctx context.Context, query *a
 	// memory conditions in memory; the refetch inside mutateStatus would drop
 	// them, so re-apply the snapshot onto the refetched object before writing.
 	saved := savedQueryStatus{
-		response:         query.Status.Response,
-		tokenUsage:       query.Status.TokenUsage,
-		conversationId:   query.Status.ConversationId,
-		memoryConditions: memoryConditionsFrom(query),
+		response:           query.Status.Response,
+		tokenUsage:         query.Status.TokenUsage,
+		conversationId:     query.Status.ConversationId,
+		dispatchConditions: dispatchConditionsFrom(query),
 	}
 	// Do NOT clear A2A taskID when transitioning from input-required to running.
 	// The executor needs the taskID to detect this is a resumption after approval
@@ -1271,6 +1276,9 @@ func (r *QueryReconciler) mutateStatus(ctx context.Context, query *arkv1alpha1.Q
 // Fairness throttling) — exactly when a dropped terminal write would silently
 // lose a query result.
 func isRetriableStatusUpdateErr(err error) bool {
+	if isObjectTooLargeErr(err) {
+		return false
+	}
 	return errors.IsConflict(err) ||
 		errors.IsServerTimeout(err) ||
 		errors.IsTimeout(err) ||
@@ -1837,7 +1845,7 @@ func (r *QueryReconciler) handleQueryDispatch(
 	// here silently loses the result. We surface it (the write itself already
 	// retries transient failures); we must not return it, or executeQueryAsync
 	// would flip this successful query to error.
-	if err := r.updateStatusWithDuration(opCtx, obj, queryStatus, duration); err != nil {
+	if err := r.persistTerminalResult(opCtx, obj, queryStatus, duration); err != nil {
 		log.Error(err, "failed to persist terminal query status; query will be re-reconciled",
 			"query", obj.Name, "status", queryStatus)
 	}

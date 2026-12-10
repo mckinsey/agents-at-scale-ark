@@ -12,6 +12,11 @@ controllerManager:
   # objects. Set to 0 to use the controller-runtime default (1). See issue
   # #2609.
   maxConcurrentReconciles: 4
+  # Maximum bytes of status.response raw plus content the controller stores in
+  # a Query. Larger responses are shortened (large message contents are cut and
+  # the ResponseTruncated condition is set) so the status write cannot exceed the
+  # Kubernetes object size limit. Set to 0 to disable.
+  maxQueryResponseBytes: 524288
   # Namespaces the controller watches and reconciles. Empty (default) watches all
   # namespaces and binds the controller ServiceAccount cluster-wide. When set, the
   # controller cache is confined to these namespaces and its access to core resources

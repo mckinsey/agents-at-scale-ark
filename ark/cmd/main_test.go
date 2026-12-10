@@ -103,6 +103,7 @@ func TestParseFlags(t *testing.T) {
 				metricsCertKey:             "tls.key",
 				completionsAddr:            "http://ark-completions.ark-system",
 				maxConcurrentQueries:       32,
+				maxQueryResponseBytes:      524288,
 				maxConcurrentReconciles:    4,
 				defaultMemoryAutoProvision: true,
 			},
@@ -127,6 +128,7 @@ func TestParseFlags(t *testing.T) {
 				"--role=apiserver",
 				"--max-concurrent-queries=10",
 				"--max-concurrent-reconciles=5",
+				"--max-query-response-bytes=1024",
 			},
 			wantConfig: config{
 				metricsAddr:                ":9000",
@@ -143,6 +145,7 @@ func TestParseFlags(t *testing.T) {
 				completionsAddr:            "http://example.local",
 				role:                       "apiserver",
 				maxConcurrentQueries:       10,
+				maxQueryResponseBytes:      1024,
 				maxConcurrentReconciles:    5,
 				defaultMemoryAutoProvision: true,
 			},
