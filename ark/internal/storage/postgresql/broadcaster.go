@@ -104,7 +104,9 @@ func (b *kindBroadcaster) unsubscribe(w *postgresWatcher) {
 
 // relistInterval is the safety-net cadence for the per-kind relist ticker. A var,
 // not a const, so integration tests can shorten it; production keeps 120s.
-var relistInterval = 120 * time.Second
+const RelistBackstop = 120 * time.Second
+
+var relistInterval = RelistBackstop
 
 func (b *kindBroadcaster) run() {
 	relistTicker := time.NewTicker(relistInterval)

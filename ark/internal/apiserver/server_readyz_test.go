@@ -14,6 +14,7 @@ import (
 	"k8s.io/apimachinery/pkg/watch"
 
 	"mckinsey.com/ark/internal/storage"
+	"mckinsey.com/ark/internal/storage/postgresql"
 )
 
 func TestServerReadyz_NotInitialized(t *testing.T) {
@@ -42,6 +43,31 @@ func TestCachesReady(t *testing.T) {
 	err := cachesReady([]readyChecker{fakeReadyChecker{}, fakeReadyChecker{err: notReady}})
 	if !errors.Is(err, notReady) {
 		t.Fatalf("expected the not-ready error, got %v", err)
+	}
+}
+
+func TestCachesReadyWithGrace(t *testing.T) {
+	t.Parallel()
+
+	notReady := errors.New("watch cache is not ready")
+	stuck := []readyChecker{fakeReadyChecker{}, fakeReadyChecker{err: notReady}}
+
+	if degraded, err := cachesReadyWithGrace(stuck, time.Second, time.Minute); !errors.Is(err, notReady) || degraded {
+		t.Fatalf("within the grace a stuck cache must hold readiness, got err=%v degraded=%v", err, degraded)
+	}
+	if degraded, err := cachesReadyWithGrace(stuck, 2*time.Minute, time.Minute); err != nil || !degraded {
+		t.Fatalf("after the grace a stuck cache must degrade instead of blocking, got err=%v degraded=%v", err, degraded)
+	}
+	if degraded, err := cachesReadyWithGrace([]readyChecker{fakeReadyChecker{}}, 2*time.Minute, time.Minute); err != nil || degraded {
+		t.Fatalf("ready caches are not degraded, got err=%v degraded=%v", err, degraded)
+	}
+}
+
+func TestWatchCacheEventsWindowStaysBelowRelistBackstop(t *testing.T) {
+	t.Parallel()
+
+	if watchCacheEventsWindow >= postgresql.RelistBackstop {
+		t.Fatalf("watch cache window %s must stay below the relist backstop %s", watchCacheEventsWindow, postgresql.RelistBackstop)
 	}
 }
 

@@ -494,3 +494,23 @@ func TestCachedStore_StopStopsTheBackendWatch(t *testing.T) {
 		}
 	}
 }
+
+type failingGetBackend struct {
+	*fakeBackend
+	err error
+}
+
+func (f failingGetBackend) Get(context.Context, string, string, string) (runtime.Object, error) {
+	return nil, f.err
+}
+
+func TestAdapterGet_MapsBackendErrors(t *testing.T) {
+	t.Parallel()
+	backend := failingGetBackend{fakeBackend: newFakeBackend(), err: fmt.Errorf("bad: %w", arkstorage.ErrInvalidRequest)}
+	adapter := newAgentAdapter(backend, true)
+
+	err := adapter.Get(context.Background(), "/agents/default/a", storage.GetOptions{}, &arkv1alpha1.Agent{})
+	if !apierrors.IsBadRequest(err) {
+		t.Fatalf("expected a typed BadRequest, got %v", err)
+	}
+}

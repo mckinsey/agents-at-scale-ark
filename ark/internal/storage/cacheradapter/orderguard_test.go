@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/watch"
@@ -41,7 +42,7 @@ func nextEvent(t *testing.T, w watch.Interface) (watch.Event, bool) {
 func TestOrderGuard_ForwardsAscendingEvents(t *testing.T) {
 	t.Parallel()
 	inner := watch.NewFake()
-	g := newOrderGuard(inner, 0, false)
+	g := newOrderGuard(inner, "Agent", 0, false)
 	defer g.Stop()
 
 	go func() {
@@ -61,7 +62,7 @@ func TestOrderGuard_ForwardsAscendingEvents(t *testing.T) {
 func TestOrderGuard_LateRowAfterInitialEventsExpiresTheWatch(t *testing.T) {
 	t.Parallel()
 	inner := watch.NewFake()
-	g := newOrderGuard(inner, 0, false)
+	g := newOrderGuard(inner, "Agent", 0, false)
 	defer g.Stop()
 
 	go func() {
@@ -89,7 +90,7 @@ func TestOrderGuard_LateRowAfterInitialEventsExpiresTheWatch(t *testing.T) {
 func TestOrderGuard_DuplicateOfSeenRowIsNotLate(t *testing.T) {
 	t.Parallel()
 	inner := watch.NewFake()
-	g := newOrderGuard(inner, 0, false)
+	g := newOrderGuard(inner, "Agent", 0, false)
 	defer g.Stop()
 
 	go func() {
@@ -109,7 +110,7 @@ func TestOrderGuard_DuplicateOfSeenRowIsNotLate(t *testing.T) {
 func TestOrderGuard_ResumeIgnoresReplayAtOrBelowStartRV(t *testing.T) {
 	t.Parallel()
 	inner := watch.NewFake()
-	g := newOrderGuard(inner, 100, true)
+	g := newOrderGuard(inner, "Agent", 100, true)
 	defer g.Stop()
 
 	go func() {
@@ -126,9 +127,29 @@ func TestOrderGuard_ResumeIgnoresReplayAtOrBelowStartRV(t *testing.T) {
 func TestOrderGuard_StopStopsTheInnerWatch(t *testing.T) {
 	t.Parallel()
 	inner := watch.NewFake()
-	g := newOrderGuard(inner, 0, false)
+	g := newOrderGuard(inner, "Agent", 0, false)
 	g.Stop()
 	if !inner.IsStopped() {
 		t.Fatal("stopping the guard must stop the inner watch")
+	}
+}
+
+func TestOrderGuard_CountsExpirations(t *testing.T) {
+	t.Parallel()
+	const kind = "ExpirationMetricKind"
+	inner := watch.NewFake()
+	g := newOrderGuard(inner, kind, 0, true)
+	defer g.Stop()
+
+	go func() {
+		inner.Add(agentAt("a", 20))
+		inner.Add(agentAt("late", 10))
+	}()
+	nextEvent(t, g)
+	if ev, _ := nextEvent(t, g); ev.Type != watch.Error {
+		t.Fatalf("expected an Error event, got %v", ev.Type)
+	}
+	if got := testutil.ToFloat64(orderGuardExpirations.WithLabelValues(kind)); got != 1 {
+		t.Fatalf("expected 1 expiration counted, got %v", got)
 	}
 }

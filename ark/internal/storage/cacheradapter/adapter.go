@@ -84,7 +84,7 @@ func (a *Adapter) Get(ctx context.Context, key string, opts storage.GetOptions, 
 			}
 			return storage.NewKeyNotFoundError(key, 0)
 		}
-		return err
+		return mapError(err)
 	}
 	reflect.ValueOf(objPtr).Elem().Set(reflect.ValueOf(obj).Elem())
 	return nil
@@ -126,7 +126,7 @@ func (a *Adapter) Watch(ctx context.Context, key string, opts storage.ListOption
 		return nil, mapError(err)
 	}
 	startRV, _ := a.versioner.ParseResourceVersion(opts.ResourceVersion)
-	return newOrderGuard(w, startRV, !sendInitial), nil
+	return newOrderGuard(w, a.kind, startRV, !sendInitial), nil
 }
 
 func (a *Adapter) GetCurrentResourceVersion(ctx context.Context) (uint64, error) {

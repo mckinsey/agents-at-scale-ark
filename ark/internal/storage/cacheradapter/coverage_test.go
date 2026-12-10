@@ -185,7 +185,7 @@ func TestAdapterWatch_ProgressNotifyAndSendInitialEvents(t *testing.T) {
 func TestOrderGuard_IgnoresNonObjectEvents(t *testing.T) {
 	t.Parallel()
 	inner := watch.NewFake()
-	g := newOrderGuard(inner, 0, true)
+	g := newOrderGuard(inner, "Agent", 0, true)
 	defer g.Stop()
 
 	go func() {
@@ -206,7 +206,7 @@ func TestOrderGuard_IgnoresNonObjectEvents(t *testing.T) {
 func TestOrderGuard_PrunesSeenRVs(t *testing.T) {
 	t.Parallel()
 	inner := watch.NewFake()
-	g := newOrderGuard(inner, 0, true)
+	g := newOrderGuard(inner, "Agent", 0, true)
 	defer g.Stop()
 
 	total := seenRVsPruneAt + 10
@@ -228,7 +228,7 @@ func TestOrderGuard_PrunesSeenRVs(t *testing.T) {
 func TestOrderGuard_InnerCloseClosesOutput(t *testing.T) {
 	t.Parallel()
 	inner := watch.NewFake()
-	g := newOrderGuard(inner, 0, false)
+	g := newOrderGuard(inner, "Agent", 0, false)
 	inner.Stop()
 	if _, ok := nextEvent(t, g); ok {
 		t.Fatal("expected the output to close when the inner watch closes")
@@ -238,7 +238,7 @@ func TestOrderGuard_InnerCloseClosesOutput(t *testing.T) {
 func TestOrderGuard_StopWhileSendIsBlocked(t *testing.T) {
 	t.Parallel()
 	inner := watch.NewFake()
-	g := newOrderGuard(inner, 0, false)
+	g := newOrderGuard(inner, "Agent", 0, false)
 	inner.Add(agentAt("a", 1))
 	time.Sleep(50 * time.Millisecond)
 	g.Stop()

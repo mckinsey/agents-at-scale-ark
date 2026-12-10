@@ -29,6 +29,7 @@ type fakeReadCache struct {
 	watcher   watch.Interface
 	listErr   error
 	watchErr  error
+	readyErr  error
 
 	calls     []string
 	getKey    string
@@ -38,6 +39,8 @@ type fakeReadCache struct {
 	watchKey  string
 	watchOpts k8sstorage.ListOptions
 }
+
+func (f *fakeReadCache) Ready() error { return f.readyErr }
 
 func (f *fakeReadCache) Get(_ context.Context, key string, opts k8sstorage.GetOptions, out runtime.Object) error {
 	f.calls = append(f.calls, "get")
@@ -207,11 +210,9 @@ func TestGenericStorage_WatchUsesCacheWhenSet(t *testing.T) {
 	cache := &fakeReadCache{watcher: w}
 	gs, _ := cachedTestStorage(cache)
 
-	yes := true
 	got, err := gs.Watch(contextWithNamespace(testNS()), &metainternalversion.ListOptions{
 		ResourceVersion:     "9",
 		AllowWatchBookmarks: true,
-		SendInitialEvents:   &yes,
 	})
 	if err != nil {
 		t.Fatalf("Watch() error = %v", err)
@@ -226,8 +227,49 @@ func TestGenericStorage_WatchUsesCacheWhenSet(t *testing.T) {
 	if !opts.Predicate.AllowWatchBookmarks {
 		t.Error("the client's bookmark opt-in must reach the cache")
 	}
-	if opts.ResourceVersion != "9" || !opts.ProgressNotify || opts.SendInitialEvents == nil || !*opts.SendInitialEvents || !opts.Recursive {
+	if opts.ResourceVersion != "9" || !opts.ProgressNotify || !opts.Recursive {
 		t.Errorf("unexpected watch options: %+v", opts)
+	}
+}
+
+func TestGenericStorage_WatchListBypassesTheCache(t *testing.T) {
+	t.Parallel()
+	cache := &fakeReadCache{watcher: watch.NewFake()}
+	gs, _ := cachedTestStorage(cache)
+
+	yes := true
+	got, err := gs.Watch(contextWithNamespace(testNS()), &metainternalversion.ListOptions{
+		AllowWatchBookmarks: true,
+		SendInitialEvents:   &yes,
+	})
+	if err != nil {
+		t.Fatalf("Watch() error = %v", err)
+	}
+	if got == nil {
+		t.Fatal("expected a backend watcher")
+	}
+	if len(cache.calls) != 0 {
+		t.Fatalf("a WatchList request must not reach the cache, got calls %v", cache.calls)
+	}
+}
+
+func TestGenericStorage_NotReadyCacheFallsBackToTheBackend(t *testing.T) {
+	t.Parallel()
+	cache := &fakeReadCache{watcher: watch.NewFake(), readyErr: errors.New("watch cache is not ready")}
+	gs, _ := cachedTestStorage(cache)
+	ctx := contextWithNamespace(testNS())
+
+	if _, err := gs.Watch(ctx, &metainternalversion.ListOptions{}); err != nil {
+		t.Fatalf("Watch() error = %v", err)
+	}
+	if _, err := gs.List(ctx, &metainternalversion.ListOptions{}); err != nil {
+		t.Fatalf("List() error = %v", err)
+	}
+	if _, err := gs.Get(ctx, "a", &metav1.GetOptions{}); err != nil && !apierrors.IsNotFound(err) {
+		t.Fatalf("Get() error = %v", err)
+	}
+	if len(cache.calls) != 0 {
+		t.Fatalf("a not-ready cache must be bypassed, got calls %v", cache.calls)
 	}
 }
 

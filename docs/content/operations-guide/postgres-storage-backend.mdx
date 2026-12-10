@@ -547,7 +547,7 @@ client-go reflectors recover from these errors by listing again at the current s
 
 ### Watch cache
 
-Set `watchCache.enabled=true` in the chart (`ARK_APISERVER_WATCH_CACHE_ENABLED=true` in the container) to keep every object of every kind in memory in each replica, using the `k8s.io/apiserver` cacher. The cache is loaded from PostgreSQL and then kept current by that replica's own replication slot. A replica is not ready until its caches have loaded.
+Set `watchCache.enabled=true` in the chart (`ARK_APISERVER_WATCH_CACHE_ENABLED=true` in the container) to keep every object of every kind in memory in each replica, using the `k8s.io/apiserver` cacher. The cache is loaded from PostgreSQL and then kept current by that replica's own replication slot. WatchList requests (`sendInitialEvents=true`) are served by PostgreSQL. A replica is not ready until its caches have loaded, for up to 60 seconds; after that it reports ready and reads from kinds whose cache has not loaded go to PostgreSQL.
 
 What the cache serves and what it does not:
 

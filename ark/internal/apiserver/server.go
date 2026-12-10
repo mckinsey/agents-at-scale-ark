@@ -176,20 +176,26 @@ func (c Config) postgresConfig() postgresql.Config {
 const readyzPingTimeout = 2 * time.Second
 
 type Server struct {
-	config       Config
-	backend      *postgresql.PostgreSQLBackend
-	backendReady chan struct{}
-	stopCh       chan struct{}
-	cachesMu     sync.RWMutex
-	caches       []*cacheradapter.CachedStore
-	cachesBuilt  bool
+	config               Config
+	backend              *postgresql.PostgreSQLBackend
+	backendReady         chan struct{}
+	stopCh               chan struct{}
+	cachesMu             sync.RWMutex
+	caches               []*cacheradapter.CachedStore
+	cachesBuilt          bool
+	cachesBuiltAt        time.Time
+	cachesDegradedLogged bool
 }
 
 type readyChecker interface {
 	Ready() error
 }
 
-const watchCacheEventsWindow = 75 * time.Second
+// The cache can only replay a resume point the backend can still serve, so the window must stay
+// below the backend's relist backstop. It is defined relative to that backstop for that reason.
+const watchCacheEventsWindow = postgresql.RelistBackstop * 5 / 8
+
+const watchCacheReadyGrace = 60 * time.Second
 
 func cachesReady(checks []readyChecker) error {
 	for _, c := range checks {
@@ -228,6 +234,7 @@ func (s *Server) stopCaches() {
 func (s *Server) markCachesBuilt() {
 	s.cachesMu.Lock()
 	s.cachesBuilt = true
+	s.cachesBuiltAt = time.Now()
 	s.cachesMu.Unlock()
 }
 
@@ -235,8 +242,8 @@ func (s *Server) cachesReadiness() error {
 	if !s.config.WatchCache {
 		return nil
 	}
-	s.cachesMu.RLock()
-	defer s.cachesMu.RUnlock()
+	s.cachesMu.Lock()
+	defer s.cachesMu.Unlock()
 	if !s.cachesBuilt {
 		return errors.New("watch caches not initialized")
 	}
@@ -244,7 +251,23 @@ func (s *Server) cachesReadiness() error {
 	for _, c := range s.caches {
 		checks = append(checks, c)
 	}
-	return cachesReady(checks)
+	degraded, err := cachesReadyWithGrace(checks, time.Since(s.cachesBuiltAt), watchCacheReadyGrace)
+	if !degraded {
+		return err
+	}
+	if !s.cachesDegradedLogged {
+		s.cachesDegradedLogged = true
+		klog.Warningf("Watch cache not ready after %s, serving ready with degraded kinds read from the backend: %v", watchCacheReadyGrace, err)
+	}
+	return nil
+}
+
+func cachesReadyWithGrace(checks []readyChecker, sinceBuilt, grace time.Duration) (bool, error) {
+	err := cachesReady(checks)
+	if err == nil || sinceBuilt < grace {
+		return false, err
+	}
+	return true, nil
 }
 
 func New(cfg Config) *Server {

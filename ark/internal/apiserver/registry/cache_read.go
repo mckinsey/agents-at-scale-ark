@@ -23,6 +23,7 @@ import (
 )
 
 type ReadCache interface {
+	Ready() error
 	Get(ctx context.Context, key string, opts k8sstorage.GetOptions, out runtime.Object) error
 	GetList(ctx context.Context, key string, opts k8sstorage.ListOptions, out runtime.Object) error
 	Watch(ctx context.Context, key string, opts k8sstorage.ListOptions) (watch.Interface, error)
@@ -140,13 +141,18 @@ func (s *GenericStorage) watchFromCache(ctx context.Context, options *metaintern
 }
 
 func (s *GenericStorage) useCache(options *metainternalversion.ListOptions) bool {
-	if s.cache == nil {
+	if s.cache == nil || s.cache.Ready() != nil {
 		return false
 	}
 	if options == nil {
 		return true
 	}
 	if options.Limit > 0 || options.Continue != "" {
+		return false
+	}
+	// The k8s cacher rejects WatchList (it requires etcd's RequestWatchProgress, which a
+	// Postgres backend never reports), so those requests go to the backend watch.
+	if options.SendInitialEvents != nil && *options.SendInitialEvents {
 		return false
 	}
 	return cacheableFieldSelector(options.FieldSelector)

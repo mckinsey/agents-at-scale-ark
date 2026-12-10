@@ -108,7 +108,7 @@ func (s *GenericStorage) GetSingularName() string {
 }
 
 func (s *GenericStorage) Get(ctx context.Context, name string, options *metav1.GetOptions) (runtime.Object, error) {
-	if s.cache != nil {
+	if s.cache != nil && s.cache.Ready() == nil {
 		return s.getFromCache(ctx, name, options)
 	}
 	return getResource(ctx, s.backend, s.config, name, options, "get")

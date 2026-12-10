@@ -19,6 +19,7 @@ const (
 
 type orderGuard struct {
 	inner     watch.Interface
+	kind      string
 	out       chan watch.Event
 	done      chan struct{}
 	stopOnce  sync.Once
@@ -32,9 +33,10 @@ type orderGuard struct {
 
 var _ watch.Interface = &orderGuard{}
 
-func newOrderGuard(inner watch.Interface, startRV uint64, armed bool) *orderGuard {
+func newOrderGuard(inner watch.Interface, kind string, startRV uint64, armed bool) *orderGuard {
 	g := &orderGuard{
 		inner: inner,
+		kind:  kind,
 		out:   make(chan watch.Event),
 		done:  make(chan struct{}),
 		floor: startRV,
@@ -66,6 +68,7 @@ func (g *orderGuard) run() {
 				return
 			}
 			if g.isLate(ev) {
+				orderGuardExpirations.WithLabelValues(g.kind).Inc()
 				g.send(watch.Event{Type: watch.Error, Object: expiredStatus()})
 				g.Stop()
 				return
@@ -86,6 +89,10 @@ func (g *orderGuard) send(ev watch.Event) bool {
 	}
 }
 
+// The cache assumes the backend assigns resource versions in commit order. A row that
+// commits below an already-delivered resource version breaks that assumption, so the watch
+// is expired and the client relists. Remove this guard once the backend guarantees commit-order
+// resource versions.
 func (g *orderGuard) isLate(ev watch.Event) bool {
 	switch ev.Type {
 	case watch.Bookmark:
