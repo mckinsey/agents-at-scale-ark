@@ -608,7 +608,12 @@ export function useChatSession({
         },
         undefined,
         phase => {
-          if (phase !== 'done' && phase !== 'error' && phase !== 'canceled') {
+          if (
+            phase !== 'done' &&
+            phase !== 'error' &&
+            phase !== 'cancelled' &&
+            phase !== 'canceled'
+          ) {
             return;
           }
           forceCloseTimer ??= setTimeout(() => {
