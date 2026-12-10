@@ -3,10 +3,13 @@
 package apiserver
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"testing/fstest"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	arkv1alpha1 "mckinsey.com/ark/api/v1alpha1"
@@ -145,5 +148,52 @@ func TestLoadCRDSchemas_IgnoresNonYAMLFiles(t *testing.T) {
 	}
 	if len(schemas) != 1 {
 		t.Fatalf("expected one schema, got %d", len(schemas))
+	}
+}
+
+func setListSchema(t *testing.T) *crdSchema {
+	t.Helper()
+	fsys := fstest.MapFS{"thing.yaml": {Data: []byte(crdManifest("Thing", "v1alpha1", `    schema:
+      openAPIV3Schema:
+        type: object
+        properties:
+          spec:
+            type: object
+            properties:
+              tags:
+                type: array
+                items:
+                  type: string
+                x-kubernetes-list-type: set
+`))}}
+	schemas, err := loadCRDSchemas(fsys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return schemas[schema.GroupVersionKind{Group: "ark.mckinsey.com", Version: "v1alpha1", Kind: "Thing"}]
+}
+
+func thingWithTags(tags ...any) *unstructured.Unstructured {
+	return &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "ark.mckinsey.com/v1alpha1",
+		"kind":       "Thing",
+		"metadata":   map[string]any{"name": "t"},
+		"spec":       map[string]any{"tags": tags},
+	}}
+}
+
+func TestCRDSchema_ListSetEnforcedAndRatcheted(t *testing.T) {
+	s := setListSchema(t)
+	ctx := context.Background()
+
+	err := s.validateCreate(ctx, thingWithTags("a", "a"))
+	if !apierrors.IsInvalid(err) || !strings.Contains(err.Error(), "spec.tags[1]") {
+		t.Fatalf("want a duplicate in a set list rejected, got %v", err)
+	}
+	if err := s.validateUpdate(ctx, thingWithTags("a", "a", "b"), thingWithTags("a", "a")); err != nil {
+		t.Errorf("a set list already invalid in the stored object must be ratcheted, got %v", err)
+	}
+	if err := s.validateUpdate(ctx, thingWithTags("a", "a"), thingWithTags("a")); !apierrors.IsInvalid(err) {
+		t.Errorf("a new duplicate must be rejected on update, got %v", err)
 	}
 }

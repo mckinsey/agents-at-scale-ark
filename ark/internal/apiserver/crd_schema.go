@@ -15,6 +15,8 @@ import (
 	"k8s.io/apiextensions-apiserver/pkg/apiserver/schema/cel"
 	"k8s.io/apiextensions-apiserver/pkg/apiserver/schema/cel/model"
 	structuraldefaulting "k8s.io/apiextensions-apiserver/pkg/apiserver/schema/defaulting"
+	structurallisttype "k8s.io/apiextensions-apiserver/pkg/apiserver/schema/listtype"
+	schemaobjectmeta "k8s.io/apiextensions-apiserver/pkg/apiserver/schema/objectmeta"
 	apiextensionsvalidation "k8s.io/apiextensions-apiserver/pkg/apiserver/validation"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -193,6 +195,8 @@ func (c *crdSchema) validateCreate(ctx context.Context, obj runtime.Object) erro
 		return err
 	}
 	errs := apiextensionsvalidation.ValidateCustomResource(nil, u, c.validator)
+	errs = append(errs, schemaobjectmeta.Validate(ctx, nil, u, c.structural, false)...)
+	errs = append(errs, structurallisttype.ValidateListSetsAndMaps(nil, c.structural, u)...)
 	errs = append(errs, c.celErrors(ctx, errs, u, nil)...)
 	return c.invalid(obj, errs)
 }
@@ -204,6 +208,8 @@ func (c *crdSchema) validateUpdate(ctx context.Context, obj, old runtime.Object)
 	}
 	correlated := common.NewCorrelatedObject(u, uOld, &model.Structural{Structural: c.structural})
 	errs := apiextensionsvalidation.ValidateCustomResourceUpdate(nil, u, uOld, c.validator, apiextensionsvalidation.WithRatcheting(correlated))
+	errs = append(errs, schemaobjectmeta.Validate(ctx, nil, u, c.structural, false)...)
+	errs = append(errs, c.listErrors(u, uOld)...)
 	errs = append(errs, c.celErrors(ctx, errs, u, uOld, cel.WithRatcheting(correlated))...)
 	return c.invalid(obj, errs)
 }
@@ -218,8 +224,17 @@ func (c *crdSchema) validateStatusUpdate(ctx context.Context, obj, old runtime.O
 	if status, ok := u["status"]; ok && c.statusValidator != nil {
 		errs = apiextensionsvalidation.ValidateCustomResourceUpdate(field.NewPath("status"), status, uOld["status"], c.statusValidator, apiextensionsvalidation.WithRatcheting(correlated.Key("status")))
 	}
+	errs = append(errs, c.listErrors(u, uOld)...)
 	errs = append(errs, c.celErrors(ctx, errs, u, uOld, cel.WithRatcheting(correlated))...)
 	return c.invalid(obj, errs)
+}
+
+func (c *crdSchema) listErrors(u, uOld map[string]any) field.ErrorList {
+	errs := structurallisttype.ValidateListSetsAndMaps(nil, c.structural, u)
+	if len(errs) == 0 || len(structurallisttype.ValidateListSetsAndMaps(nil, c.structural, uOld)) > 0 {
+		return nil
+	}
+	return errs
 }
 
 func (c *crdSchema) toUnstructuredPair(obj, old runtime.Object) (map[string]any, map[string]any, error) {
