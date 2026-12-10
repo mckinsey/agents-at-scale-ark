@@ -373,18 +373,22 @@ func (s *GenericStorage) Update(ctx context.Context, name string, objInfo rest.U
 	// Finish a graceful deletion: once a terminating object (deletionTimestamp set)
 	// has no finalizers left, perform the actual removal now.
 	if updatedAccessor.GetDeletionTimestamp() != nil && len(updatedAccessor.GetFinalizers()) == 0 {
-		if err := s.backend.Delete(sctx, s.config.Kind, namespace, name); err != nil {
-			return nil, false, handleUpdateError(err, s.config, "delete", name, start)
-		}
-		metrics.RecordStorageOperation("update", s.config.Kind, "finalized_delete")
-		metrics.RecordStorageLatency("update", s.config.Kind, start)
-		return updated, false, nil
+		return s.finalizeDelete(sctx, namespace, name, updated, start)
 	}
 
 	metrics.RecordStorageOperation("update", s.config.Kind, "success")
 	metrics.RecordStorageLatency("update", s.config.Kind, start)
 	result, err := s.Get(ctx, name, &metav1.GetOptions{})
 	return result, false, err
+}
+
+func (s *GenericStorage) finalizeDelete(ctx context.Context, namespace, name string, updated runtime.Object, start time.Time) (runtime.Object, bool, error) {
+	if err := s.backend.Delete(ctx, s.config.Kind, namespace, name); err != nil {
+		return nil, false, handleUpdateError(err, s.config, "delete", name, start)
+	}
+	metrics.RecordStorageOperation("update", s.config.Kind, "finalized_delete")
+	metrics.RecordStorageLatency("update", s.config.Kind, start)
+	return updated, false, nil
 }
 
 // createOnMissingUpdate handles an update to a missing object when forceAllowCreate
