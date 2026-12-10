@@ -245,7 +245,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # Run deploy.yml AS DEFINED AT THE HOTFIX TAG, not main's version. The
+          # build matrix lives in deploy.yml; main's may list images that do not
+          # exist in the hotfix tree (cut from an older stable), which would fail.
+          # Using the tag's deploy.yml keeps the matrix in step with source_ref.
           gh workflow run deploy.yml \
+            --ref "${{ needs.tag-and-release.outputs.tag }}" \
             --field ark_version="${{ needs.tag-and-release.outputs.tag }}" \
             --field source_ref="${{ needs.tag-and-release.outputs.rc_sha }}" \
             --field deploy_containers=true \
