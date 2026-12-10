@@ -1,8 +1,12 @@
-FROM python:3.14.6-slim
+FROM python:3.14.8-slim
 
 WORKDIR /app
 
-RUN adduser --system --uid 1001 --home /home/exporter exporter
+RUN adduser --system --uid 1001 --home /home/exporter exporter && \
+    apt-get update && \
+    apt-get upgrade -y libsocket-perl perl-base && \
+    apt-get clean && \
+    rm -rf /var/lib/apt/lists/*
 
 COPY --from=ghcr.io/astral-sh/uv:0.11.21 /uv /uvx /bin/
 
