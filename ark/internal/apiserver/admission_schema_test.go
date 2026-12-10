@@ -360,6 +360,11 @@ func TestCRDSchema_CELSkippedWhenObjectIsStructurallyInvalid(t *testing.T) {
 
 func queryStatusStorage(t *testing.T, backend *fakeBackend) rest.Updater {
 	t.Helper()
+	return statusStorageFor(t, backend, "queries")
+}
+
+func statusStorageFor(t *testing.T, backend *fakeBackend, resource string) rest.Updater {
+	t.Helper()
 	schemas, err := embeddedCRDSchemas()
 	if err != nil {
 		t.Fatal(err)
@@ -370,7 +375,7 @@ func queryStatusStorage(t *testing.T, backend *fakeBackend) rest.Updater {
 	}
 	lookup := &validation.StorageLookup{Backend: backend}
 	got := resourceStorage(backend, NewRegistryTypeConverter(), V1Alpha1Resources, resourceSchemas, validation.NewValidator(lookup), lookup)
-	return got["queries/status"].(rest.Updater)
+	return got[resource+"/status"].(rest.Updater)
 }
 
 func seedQueryWithPhase(t *testing.T, backend *fakeBackend, phase string) *arkv1alpha1.Query {
@@ -416,4 +421,46 @@ func TestStatusStorage_ValidatesStatusAgainstCRDSchema(t *testing.T) {
 			t.Fatalf("a status stored before the schema was enforced must still accept unrelated writes: %v", err)
 		}
 	})
+}
+
+func TestAdmissionStorage_Create_DoesNotDefaultStatus(t *testing.T) {
+	t.Parallel()
+
+	backend := newFakeBackend()
+	s := newQueryAdmissionStorage(backend, &validation.StorageLookup{Backend: backend})
+	out, err := s.Create(contextForNamespace(nsTeamA), query("q"), nil, &metav1.CreateOptions{})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if got := out.(*arkv1alpha1.Query).Status.Phase; got != "" {
+		t.Errorf("status.phase = %q, want it left to the controller as on etcd", got)
+	}
+}
+
+func TestStatusStorage_DefaultsStatusOnStatusWrites(t *testing.T) {
+	t.Parallel()
+
+	backend := newFakeBackend()
+	next := seedQueryWithPhase(t, backend, "")
+	next.Status.ConversationId = "c1"
+	out, _, err := queryStatusStorage(t, backend).Update(contextForResource("queries"), "q", rest.DefaultUpdatedObjectInfo(next), nil, nil, false, &metav1.UpdateOptions{})
+	if err != nil {
+		t.Fatalf("update status: %v", err)
+	}
+	if got := out.(*arkv1alpha1.Query).Status.Phase; got != "pending" {
+		t.Errorf("status.phase = %q, want the status schema default pending", got)
+	}
+}
+
+func TestStatusStorage_RatchetsCELOnStoredSpec(t *testing.T) {
+	t.Parallel()
+
+	backend := newFakeBackend()
+	stored := mcpServerWithEmptyClientAuthentication()
+	seedMCPServer(t, backend, stored)
+	next := stored.DeepCopy()
+	next.Status.Conditions = []metav1.Condition{{Type: "Ready", Status: metav1.ConditionTrue, Reason: "Ok", LastTransitionTime: metav1.Now()}}
+	if _, _, err := statusStorageFor(t, backend, "mcpservers").Update(contextForResource("mcpservers"), "m", rest.DefaultUpdatedObjectInfo(next), nil, nil, false, &metav1.UpdateOptions{}); err != nil {
+		t.Fatalf("a status write must not fail on a CEL violation already stored in the spec: %v", err)
+	}
 }

@@ -373,7 +373,7 @@ func resourceStorage(backend storage.Backend, converter storage.TypeConverter, r
 		}
 		inner := registry.NewGenericStorage(backend, converter, cfg, printerColumns)
 		out[res.Resource] = NewAdmissionStorage(inner, v, lookup, schemas[res.Resource])
-		out[res.Resource+"/status"] = registry.NewStatusStorage(backend, converter, cfg).WithValidation(schemas[res.Resource].validateStatusUpdate)
+		out[res.Resource+"/status"] = registry.NewStatusStorage(backend, converter, cfg).WithAdmission(schemas[res.Resource].admitStatusUpdate)
 	}
 	return out
 }

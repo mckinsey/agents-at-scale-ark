@@ -149,11 +149,42 @@ func (c *crdSchema) applyDefaults(obj runtime.Object) error {
 	if err != nil {
 		return err
 	}
+	status, hasStatus := u["status"]
+	delete(u, "status")
 	structuraldefaulting.Default(u, c.structural)
+	if hasStatus {
+		u["status"] = status
+	}
+	return c.fromUnstructured(u, obj)
+}
+
+func (c *crdSchema) applyStatusDefaults(obj runtime.Object) error {
+	u, err := c.toUnstructured(obj)
+	if err != nil {
+		return err
+	}
+	statusSchema, ok := c.structural.Properties["status"]
+	if !ok {
+		return nil
+	}
+	if status, ok := u["status"]; ok {
+		structuraldefaulting.Default(status, &statusSchema)
+	}
+	return c.fromUnstructured(u, obj)
+}
+
+func (c *crdSchema) fromUnstructured(u map[string]any, obj runtime.Object) error {
 	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(u, obj); err != nil {
 		return apierrors.NewInternalError(fmt.Errorf("applying %s schema defaults: %w", c.gvk.Kind, err))
 	}
 	return nil
+}
+
+func (c *crdSchema) admitStatusUpdate(ctx context.Context, obj, old runtime.Object) error {
+	if err := c.applyStatusDefaults(obj); err != nil {
+		return err
+	}
+	return c.validateStatusUpdate(ctx, obj, old)
 }
 
 func (c *crdSchema) validateCreate(ctx context.Context, obj runtime.Object) error {
