@@ -185,6 +185,7 @@ func TestApiserverConfigFromEnv(t *testing.T) {
 		"ARK_APISERVER_POLICY_CEL_REQUIRED",
 		"ARK_APISERVER_POLICY_THIRD_PARTY_WEBHOOKS_ENABLED",
 		"ARK_APISERVER_POLICY_THIRD_PARTY_WEBHOOKS_REQUIRED",
+		"ARK_APISERVER_WATCH_CACHE_ENABLED",
 	}
 
 	cases := []struct {
@@ -253,6 +254,16 @@ func TestApiserverConfigFromEnv(t *testing.T) {
 				PostgresSSL: "require", AuditLogPath: "-",
 				ThirdPartyWebhooks: true, ThirdPartyWebhooksRequired: true,
 			},
+		},
+		{
+			name: "watch cache can be enabled",
+			env:  map[string]string{"ARK_APISERVER_WATCH_CACHE_ENABLED": "true"},
+			want: apiserver.Config{PostgresSSL: "require", AuditLogPath: "-", WatchCache: true},
+		},
+		{
+			name:    "invalid watch cache bool",
+			env:     map[string]string{"ARK_APISERVER_WATCH_CACHE_ENABLED": "sometimes"},
+			wantErr: "ARK_APISERVER_WATCH_CACHE_ENABLED",
 		},
 		{
 			name:    "invalid third-party webhooks required bool",
