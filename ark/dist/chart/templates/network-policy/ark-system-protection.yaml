@@ -21,8 +21,23 @@ spec:
         matchLabels:
           name: kube-system
   egress:
+  {{- if .Values.networkPolicy.blockMetadataEgress }}
+  # Allow all egress except the cloud metadata endpoints. This backstops the
+  # SSRF URL validation: it blocks credential theft via the metadata endpoint
+  # even when a tenant-controlled hostname resolves to it.
+  - to:
+    - ipBlock:
+        cidr: 0.0.0.0/0
+        except:
+        - 169.254.169.254/32
+    - ipBlock:
+        cidr: ::/0
+        except:
+        - fd00:ec2::254/128
+  {{- else }}
   # Allow all egress traffic from all pods
   - {}
+  {{- end }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

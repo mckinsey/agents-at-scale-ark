@@ -148,6 +148,10 @@ certmanager:
 # [NETWORK POLICIES]: To enable NetworkPolicies set true
 networkPolicy:
   enable: false
+  # Block ark-system egress to the cloud metadata endpoints (169.254.169.254 and
+  # fd00:ec2::254). Leave off if ark-system workloads read cloud credentials from
+  # the metadata server, such as GKE Workload Identity.
+  blockMetadataEgress: false
 
 # Container registry configuration
 containerRegistry:

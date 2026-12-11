@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"syscall"
 )
 
 const (
@@ -95,7 +96,15 @@ func Validate(baseURL string) error {
 }
 
 func ValidateToolURL(toolURL string) error {
-	parsed, err := url.Parse(toolURL)
+	return validateFetchURL(toolURL, validateIPAddress)
+}
+
+func ValidateServiceURL(serviceURL string) error {
+	return validateFetchURL(serviceURL, validateServiceIPAddress)
+}
+
+func validateFetchURL(raw string, ipValidator func(net.IP) error) error {
+	parsed, err := url.Parse(raw)
 	if err != nil {
 		return reject(RuleInvalidURL, "invalid URL format: %w", err)
 	}
@@ -114,12 +123,19 @@ func ValidateToolURL(toolURL string) error {
 	}
 
 	if ip := net.ParseIP(host); ip != nil {
-		if err := validateIPAddress(ip); err != nil {
+		if err := ipValidator(ip); err != nil {
 			return err
 		}
 	}
 
 	return nil
+}
+
+func validateServiceIPAddress(ip net.IP) error {
+	if ip.IsLoopback() {
+		return nil
+	}
+	return validateIPAddress(ip)
 }
 
 func ConfiguredAllowlists() (domains, privateRanges int) {
@@ -183,6 +199,38 @@ func validateIPAddress(ip net.IP) error {
 
 	if ip.IsPrivate() {
 		return reject(RulePrivateIP, "private IP addresses are not allowed: %s (use ALLOWED_PRIVATE_IP_RANGES to allow specific ranges)", ip.String())
+	}
+
+	return nil
+}
+
+var awsIPv6MetadataIP = net.ParseIP("fd00:ec2::254")
+
+func DialControl(_, address string, _ syscall.RawConn) error {
+	return dialControl(address, false)
+}
+
+func DialControlMetadataOnly(_, address string, _ syscall.RawConn) error {
+	return dialControl(address, true)
+}
+
+func dialControl(address string, allowLoopback bool) error {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		host = address
+	}
+
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return nil
+	}
+
+	if !allowLoopback && ip.IsLoopback() {
+		return reject(RuleLoopback, "loopback IP addresses are not allowed: %s", ip.String())
+	}
+
+	if ip.IsLinkLocalUnicast() || strings.HasPrefix(ip.String(), "169.254.") || ip.Equal(awsIPv6MetadataIP) {
+		return reject(RuleLinkLocal, "metadata/link-local IP range is not allowed: %s", ip.String())
 	}
 
 	return nil

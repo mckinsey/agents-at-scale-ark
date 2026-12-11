@@ -267,8 +267,8 @@ func (op *OpenAIProvider) ChatCompletionStream(ctx context.Context, messages []M
 }
 
 func (op *OpenAIProvider) initClients() {
-	op.httpClient = &http.Client{Transport: common.NewLoggingTransport(&sseContentTypeNormalizer{base: common.NewSharedTransport()})}
-	op.probeClient = common.NewHTTPClientWithoutTracing()
+	op.httpClient = &http.Client{Transport: common.NewLoggingTransport(&sseContentTypeNormalizer{base: newModelTransport()})}
+	op.probeClient = &http.Client{Transport: newModelTransport()}
 }
 
 func (op *OpenAIProvider) createClient(ctx context.Context) openai.Client {

@@ -1,10 +1,12 @@
 package validation
 
 import (
+	"context"
 	"fmt"
 
 	arkv1prealpha1 "mckinsey.com/ark/api/v1prealpha1"
 	arka2a "mckinsey.com/ark/internal/a2a"
+	"mckinsey.com/ark/internal/modelurl"
 )
 
 func ValidateA2AServer(a2aserver *arkv1prealpha1.A2AServer) ([]string, error) {
@@ -55,7 +57,24 @@ func validateA2AAddress(address arkv1prealpha1.ValueSource) error {
 	if address.Value != "" && address.ValueFrom != nil {
 		return fmt.Errorf("address cannot specify both value and valueFrom")
 	}
+	if address.Value != "" {
+		if err := modelurl.ValidateServiceURL(address.Value); err != nil {
+			return fmt.Errorf("invalid address: %w", err)
+		}
+	}
 	return nil
+}
+
+func (v *Validator) validateA2AServerResolvedAddress(ctx context.Context, a2aserver *arkv1prealpha1.A2AServer) error {
+	if a2aserver.Spec.Address.ValueFrom == nil {
+		return nil
+	}
+	converted := convertV1PreAlpha1ValueSource(a2aserver.Spec.Address)
+	resolved, err := v.ResolveValueSource(ctx, converted, a2aserver.GetNamespace())
+	if err != nil {
+		return fmt.Errorf("failed to resolve address: %w", err)
+	}
+	return validateResolvedAddress(converted, resolved)
 }
 
 func validateA2AHeaders(headers []arkv1prealpha1.Header) error {
