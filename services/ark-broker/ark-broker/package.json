@@ -1,6 +1,6 @@
 {
   "name": "ark-broker",
-  "version": "0.2.0",
+  "version": "0.3.0-rc",
   "description": "Ark broker for memory, telemetry streaming, and observability",
   "main": "dist/index.js",
   "type": "module",
@@ -77,9 +77,9 @@
     "node": ">=22.0.0"
   },
   "overrides": {
-    "js-yaml": "^4.3.1",
+    "js-yaml": "^4.3.3",
     "@istanbuljs/load-nyc-config": {
-      "js-yaml": "^3.15.1"
+      "js-yaml": "^3.15.3"
     },
     "minimatch": "^10.2.3",
     "picomatch": "^4.0.4",
@@ -95,7 +95,7 @@
     "esbuild": "^0.28.1",
     "ws": "^8.21.0",
     "form-data": "^4.0.6",
-    "undici": "^7.30.2",
+    "undici": "^7.30.5",
     "fast-uri": "^4.1.4",
     "proxy-addr": "^2.0.8",
     "dockerode": {
