@@ -13,19 +13,18 @@ spec:
   policyTypes:
     - Egress
   egress:
-    # Allow all egress except the cloud metadata / link-local range, which no
-    # legitimate tool or model fetch needs. This is the network-layer backstop
-    # for the SSRF controls in modelurl: it blocks credential theft via the
-    # metadata endpoint even when a permitted hostname resolves to it (DNS
-    # rebinding). DNS, cluster services, LLM providers and tool URLs stay
-    # reachable.
+    # Allow all egress except the cloud metadata endpoints. This is the
+    # network-layer backstop for the SSRF controls in modelurl: it blocks
+    # credential theft via the metadata endpoint even when a permitted hostname
+    # resolves to it (DNS rebinding). DNS, including NodeLocal DNSCache, cluster
+    # services, LLM providers and tool URLs stay reachable.
     - to:
         - ipBlock:
             cidr: 0.0.0.0/0
             except:
-              - 169.254.0.0/16
+              - 169.254.169.254/32
         - ipBlock:
             cidr: ::/0
             except:
-              - fe80::/10
+              - fd00:ec2::254/128
 {{- end }}

@@ -22,7 +22,7 @@ from ....utils.file_gateway_security import (
     sanitize_file_gateway_upload,
     secure_file_gateway_download,
 )
-from ....utils.ssrf import BlockedURLError, validate_proxy_target
+from ....utils.ssrf import BlockedURLError, guarded_transport, validate_proxy_target
 from .proxy_resources import Resource
 
 logger = logging.getLogger(__name__)
@@ -147,7 +147,7 @@ async def _proxy_request(
         Response: Proxied response from the target endpoing
     """
     try:
-        validate_proxy_target(target_url)
+        await validate_proxy_target(target_url)
     except BlockedURLError as e:
         raise HTTPException(status_code=400, detail=f"target address not allowed: {e}") from e
 
@@ -189,7 +189,7 @@ async def _proxy_request(
         read=None,
         write=None,
     )
-    async with httpx.AsyncClient(timeout=timeout) as client:
+    async with httpx.AsyncClient(timeout=timeout, transport=guarded_transport()) as client:
         try:
             response = await client.request(  # NOSONAR - URL validated by Resource enum and K8s CRD lookup
                 method=request.method,

@@ -23,7 +23,7 @@ const defaultAnthropicBackstopSeconds = 1800
 
 var anthropicHTTPClient = &http.Client{
 	Transport: &common.BackstopTransport{
-		Base:     common.NewSharedTransport(),
+		Base:     newModelTransport(),
 		Backstop: getAnthropicBackstop(),
 	},
 }

@@ -21,19 +21,23 @@ spec:
         matchLabels:
           name: kube-system
   egress:
-  # Allow all egress except the cloud metadata / link-local range, which no
-  # ark-system workload needs. This backstops the SSRF URL validation: it blocks
-  # credential theft via the metadata endpoint even when a tenant-controlled
-  # hostname (tool, model, A2A/MCP/ExecutionEngine address) resolves to it.
+  {{- if .Values.networkPolicy.blockMetadataEgress }}
+  # Allow all egress except the cloud metadata endpoints. This backstops the
+  # SSRF URL validation: it blocks credential theft via the metadata endpoint
+  # even when a tenant-controlled hostname resolves to it.
   - to:
     - ipBlock:
         cidr: 0.0.0.0/0
         except:
-        - 169.254.0.0/16
+        - 169.254.169.254/32
     - ipBlock:
         cidr: ::/0
         except:
-        - fe80::/10
+        - fd00:ec2::254/128
+  {{- else }}
+  # Allow all egress traffic from all pods
+  - {}
+  {{- end }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

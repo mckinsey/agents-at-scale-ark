@@ -204,6 +204,8 @@ func validateIPAddress(ip net.IP) error {
 	return nil
 }
 
+var awsIPv6MetadataIP = net.ParseIP("fd00:ec2::254")
+
 func DialControl(_, address string, _ syscall.RawConn) error {
 	return dialControl(address, false)
 }
@@ -227,7 +229,7 @@ func dialControl(address string, allowLoopback bool) error {
 		return reject(RuleLoopback, "loopback IP addresses are not allowed: %s", ip.String())
 	}
 
-	if ip.IsLinkLocalUnicast() || strings.HasPrefix(ip.String(), "169.254.") {
+	if ip.IsLinkLocalUnicast() || strings.HasPrefix(ip.String(), "169.254.") || ip.Equal(awsIPv6MetadataIP) {
 		return reject(RuleLinkLocal, "metadata/link-local IP range is not allowed: %s", ip.String())
 	}
 

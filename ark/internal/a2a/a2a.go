@@ -193,6 +193,10 @@ func ExecuteA2AAgent(ctx context.Context, k8sClient client.Client, address strin
 }
 
 func CreateA2AClient(ctx context.Context, k8sClient client.Client, rpcURL string, headers []arkv1prealpha1.Header, namespace, agentName string, a2aRecorder eventing.A2aRecorder) (*a2aclient.A2AClient, error) {
+	if err := modelurl.ValidateServiceURL(rpcURL); err != nil {
+		return nil, fmt.Errorf("A2A address not allowed: %w", err)
+	}
+
 	var clientOptions []a2aclient.Option
 	clientOptions = append(clientOptions, a2aclient.WithHTTPClient(sharedA2ASendClient))
 

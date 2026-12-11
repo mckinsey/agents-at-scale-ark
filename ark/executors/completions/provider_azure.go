@@ -209,8 +209,8 @@ func (ap *AzureProvider) ensureUsageData(fullResponse *openai.ChatCompletion) {
 }
 
 func (ap *AzureProvider) initClients() {
-	ap.httpClient = &http.Client{Transport: common.NewLoggingTransport(&sseContentTypeNormalizer{base: common.NewSharedTransport()})}
-	ap.probeClient = common.NewHTTPClientWithoutTracing()
+	ap.httpClient = &http.Client{Transport: common.NewLoggingTransport(&sseContentTypeNormalizer{base: newModelTransport()})}
+	ap.probeClient = &http.Client{Transport: newModelTransport()}
 }
 
 func (ap *AzureProvider) createClient(ctx context.Context) (openai.Client, error) {

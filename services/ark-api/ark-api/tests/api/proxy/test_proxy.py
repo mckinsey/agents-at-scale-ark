@@ -19,6 +19,16 @@ from fastapi.testclient import TestClient
 
 os.environ["AUTH_MODE"] = "open"
 
+_cluster_resolver = patch("ark_api.utils.ssrf.resolve_allowed_addresses", AsyncMock(return_value=["10.96.0.10"]))
+
+
+def setUpModule():
+    _cluster_resolver.start()
+
+
+def tearDownModule():
+    _cluster_resolver.stop()
+
 
 def _byte_stream(*chunks: bytes):
     """Build a request.stream() stand-in; AsyncMock is not an async iterator."""
