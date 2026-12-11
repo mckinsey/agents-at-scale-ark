@@ -637,6 +637,20 @@ var _ = Describe("Query Controller handleRunningPhase", func() {
 			Entry("canceled stays canceled", "cancel-canceled", statusCanceled, "QueryCanceled"),
 		)
 
+		It("leaves a query stored with the cancelled phase untouched", func() {
+			q := newTimeoutQuery("cancel-cancelled").seed(ctx, k8sClient, arkv1alpha1.QueryPhaseCancelled)
+
+			refetched := &arkv1alpha1.Query{}
+			Expect(k8sClient.Get(ctx, types.NamespacedName{Name: q.Name, Namespace: q.Namespace}, refetched)).To(Succeed())
+			cancelledRV := refetched.ResourceVersion
+
+			refetched.Spec.Cancel = true
+			after := reconcile(refetched)
+
+			Expect(after.Status.Phase).To(Equal(arkv1alpha1.QueryPhaseCancelled))
+			Expect(after.ResourceVersion).To(Equal(cancelledRV))
+		})
+
 		It("does not clobber a query that reached done after the reconcile snapshot was taken", func() {
 			q := newTimeoutQuery("cancel-refetch-race").seed(ctx, k8sClient, "")
 			q.Status.Response = &arkv1alpha1.Response{
@@ -941,10 +955,11 @@ var _ = Describe("Query TTL helpers", func() {
 	})
 
 	Describe("isTerminalPhase", func() {
-		It("returns true for done/error/canceled", func() {
+		It("returns true for done/error and both cancel spellings", func() {
 			Expect(isTerminalPhase(statusDone)).To(BeTrue())
 			Expect(isTerminalPhase(statusError)).To(BeTrue())
 			Expect(isTerminalPhase(statusCanceled)).To(BeTrue())
+			Expect(isTerminalPhase(arkv1alpha1.QueryPhaseCancelled)).To(BeTrue())
 		})
 		It("returns false for in-flight or unknown phases", func() {
 			Expect(isTerminalPhase(statusRunning)).To(BeFalse())
