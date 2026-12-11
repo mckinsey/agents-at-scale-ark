@@ -1094,6 +1094,17 @@ func (r *QueryReconciler) setConditionMemoryDegraded(query *arkv1alpha1.Query, d
 	})
 }
 
+func (r *QueryReconciler) setConditionResponseTruncated(query *arkv1alpha1.Query, originalBytes int) {
+	meta.SetStatusCondition(&query.Status.Conditions, metav1.Condition{
+		Type:               string(arkv1alpha1.QueryResponseTruncated),
+		Status:             metav1.ConditionTrue,
+		Reason:             "ResponseTooLarge",
+		Message:            fmt.Sprintf("the response was %d bytes, too large to store on the Query, so a truncated copy was stored", originalBytes),
+		LastTransitionTime: metav1.Now(),
+		ObservedGeneration: query.Generation,
+	})
+}
+
 func (r *QueryReconciler) updateStatus(ctx context.Context, query *arkv1alpha1.Query, status string) error {
 	return r.updateStatusWithDuration(ctx, query, status, nil)
 }
@@ -1124,6 +1135,7 @@ func (r *QueryReconciler) setConditionForPhase(query *arkv1alpha1.Query, status 
 var memoryConditionTypes = []arkv1alpha1.QueryConditionType{
 	arkv1alpha1.QueryMemoryUnavailable,
 	arkv1alpha1.QueryMemoryDegraded,
+	arkv1alpha1.QueryResponseTruncated,
 }
 
 func memoryConditionsFrom(query *arkv1alpha1.Query) []metav1.Condition {
@@ -1271,6 +1283,9 @@ func (r *QueryReconciler) mutateStatus(ctx context.Context, query *arkv1alpha1.Q
 // Fairness throttling) — exactly when a dropped terminal write would silently
 // lose a query result.
 func isRetriableStatusUpdateErr(err error) bool {
+	if isStatusTooLargeErr(err) {
+		return false
+	}
 	return errors.IsConflict(err) ||
 		errors.IsServerTimeout(err) ||
 		errors.IsTimeout(err) ||
@@ -1809,6 +1824,10 @@ func (r *QueryReconciler) handleQueryDispatch(
 	}
 	dispatchSpan.SetStatus(telemetry.StatusOk, "success")
 
+	if originalBytes, truncated := fitResponseToStatusLimit(response, maxStoredResponseBytes); truncated {
+		log.Info("query response too large to store; truncating", "query", obj.Name, "bytes", originalBytes, "limit", maxStoredResponseBytes)
+		r.setConditionResponseTruncated(obj, originalBytes)
+	}
 	obj.Status.Response = response
 
 	if engineMeta.TokenUsage != nil {
@@ -1838,6 +1857,12 @@ func (r *QueryReconciler) handleQueryDispatch(
 	// retries transient failures); we must not return it, or executeQueryAsync
 	// would flip this successful query to error.
 	if err := r.updateStatusWithDuration(opCtx, obj, queryStatus, duration); err != nil {
+		if isStatusTooLargeErr(err) {
+			obj.Status.Response = createErrorResponse(*target, fmt.Errorf("query status is too large to store: %w", err))
+			if failErr := r.updateStatusWithDuration(opCtx, obj, statusError, duration); failErr == nil {
+				return nil
+			}
+		}
 		log.Error(err, "failed to persist terminal query status; query will be re-reconciled",
 			"query", obj.Name, "status", queryStatus)
 	}
