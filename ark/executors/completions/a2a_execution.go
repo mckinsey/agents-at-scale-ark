@@ -188,6 +188,7 @@ type a2aStreamContext struct {
 	queryName      string
 	liveArtifactID string
 	liveStarted    bool
+	lastStatus     *protocol.TaskStatus
 }
 
 func newA2AStreamContext(response *arka2a.A2AResponse, eventStream EventStreamInterface, completionID, modelID, agentName, namespace, queryName string) *a2aStreamContext {
@@ -274,7 +275,7 @@ func consumeA2AStreamEvents(ctx context.Context, k8sClient client.Client, events
 				if !received {
 					return nil, fmt.Errorf("a2a streaming returned no events")
 				}
-				return sc.finish(ctx), nil
+				return sc.complete(ctx)
 			}
 			idleTimer.Reset(idleTimeout)
 			received = true
@@ -288,7 +289,7 @@ func consumeA2AStreamEvents(ctx context.Context, k8sClient client.Client, events
 				consumeA2ATaskEvent(ctx, k8sClient, result, sc, a2aServer)
 			case *protocol.TaskStatusUpdateEvent:
 				if consumeA2AStatusUpdateEvent(ctx, result, sc) {
-					return sc.finish(ctx), nil
+					return sc.complete(ctx)
 				}
 			case *protocol.TaskArtifactUpdateEvent:
 				consumeA2AArtifactUpdateEvent(ctx, result, sc)
@@ -313,6 +314,7 @@ func consumeA2AMessageEvent(ctx context.Context, msg *protocol.Message, sc *a2aS
 func consumeA2ATaskEvent(ctx context.Context, k8sClient client.Client, task *protocol.Task, sc *a2aStreamContext, a2aServer *arkv1prealpha1.A2AServer) {
 	sc.response.TaskID = task.ID
 	sc.response.ContextID = task.ContextID
+	sc.recordStatus(task.Status)
 	for i := range task.Artifacts {
 		sc.mergeArtifact(task.Artifacts[i])
 	}
@@ -332,6 +334,7 @@ func consumeA2AStatusUpdateEvent(ctx context.Context, event *protocol.TaskStatus
 	if sc.response.ContextID == "" {
 		sc.response.ContextID = event.ContextID
 	}
+	sc.recordStatus(event.Status)
 	var text string
 	if event.Status.Message != nil {
 		text = arka2a.ExtractTextFromParts(event.Status.Message.Parts)
@@ -427,6 +430,35 @@ func (sc *a2aStreamContext) artifactReplyTexts() []string {
 		})
 	}
 	return arka2a.ArtifactTexts(artifacts)
+}
+
+func (sc *a2aStreamContext) recordStatus(status protocol.TaskStatus) {
+	if status.State != "" {
+		sc.lastStatus = &status
+	}
+}
+
+func (sc *a2aStreamContext) failure() error {
+	if sc.lastStatus == nil || !isFailedTaskState(string(sc.lastStatus.State)) {
+		return nil
+	}
+	_, err := arka2a.ExtractTextFromTask(&protocol.Task{ID: sc.response.TaskID, Status: *sc.lastStatus})
+	return err
+}
+
+func isFailedTaskState(state string) bool {
+	switch state {
+	case arka2a.TaskStateFailed, arka2a.TaskStateCanceled, arka2a.TaskStateRejected:
+		return true
+	}
+	return false
+}
+
+func (sc *a2aStreamContext) complete(ctx context.Context) (*ExecutionResult, error) {
+	if err := sc.failure(); err != nil {
+		return nil, err
+	}
+	return sc.finish(ctx), nil
 }
 
 func (sc *a2aStreamContext) finish(ctx context.Context) *ExecutionResult {
