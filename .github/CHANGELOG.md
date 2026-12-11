@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.3.0-rc.1](https://github.com/mckinsey/agents-at-scale-ark/compare/v0.3.0-rc...v0.3.0-rc.1) (2026-12-11)
+
+
+### Features
+
+* add optional in-memory watch cache for ARK resources ([#4092](https://github.com/mckinsey/agents-at-scale-ark/issues/4092)) ([ed998d4](https://github.com/mckinsey/agents-at-scale-ark/commit/ed998d487c968cded4d35e15f77a16b03e569534))
+* resolve watch resume point to a timestamp ([#4101](https://github.com/mckinsey/agents-at-scale-ark/issues/4101)) ([cbf8c1a](https://github.com/mckinsey/agents-at-scale-ark/commit/cbf8c1a4b255fac5e15cec4cae147959813ee734))
+
+
+### Bug Fixes
+
+* accept the cancelled Query phase spelling ([#3688](https://github.com/mckinsey/agents-at-scale-ark/issues/3688)) ([2fe2680](https://github.com/mckinsey/agents-at-scale-ark/commit/2fe26808d4b5c19f865b9b53cfc4baf7573fd649))
+* **release:** run hotfix deploy from the hotfix tag, not main ([#4169](https://github.com/mckinsey/agents-at-scale-ark/issues/4169)) ([b8df498](https://github.com/mckinsey/agents-at-scale-ark/commit/b8df498b70d9ed5f0a6a0767a63f3c77c074c224))
+* **release:** stamp only ARK-owned version fields, not dependencies ([#4168](https://github.com/mckinsey/agents-at-scale-ark/issues/4168)) ([3604bbd](https://github.com/mckinsey/agents-at-scale-ark/commit/3604bbdd3141359326c669d05f3a8153e3135552))
+* retry apiserver merge patches on conflict ([#4129](https://github.com/mckinsey/agents-at-scale-ark/issues/4129)) ([20d0060](https://github.com/mckinsey/agents-at-scale-ark/commit/20d00602acc136953462186bbbc92c22cf81974b))
+
 ## [0.3.0-rc](https://github.com/mckinsey/agents-at-scale-ark/compare/v0.2.0...v0.3.0-rc) (2026-12-09)
 
 
