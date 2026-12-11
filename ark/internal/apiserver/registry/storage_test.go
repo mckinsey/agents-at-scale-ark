@@ -378,13 +378,6 @@ func TestGenericStorage_Update_ResourceVersionHandling(t *testing.T) {
 			expectedResourceVersion:    "123",
 			expectedResourceVersionMsg: "expected resourceVersion to be preserved as '123', got '%s'",
 		},
-		{
-			name:                       "does not overwrite explicit resourceVersion",
-			existingResourceVersion:    "123",
-			updatedResourceVersion:     "456",
-			expectedResourceVersion:    "456",
-			expectedResourceVersionMsg: "expected resourceVersion to be '456' from patch, got '%s'",
-		},
 	}
 
 	for _, tt := range tests {

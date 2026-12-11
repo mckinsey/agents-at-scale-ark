@@ -40,17 +40,24 @@ const (
 	deleteCollectionPageSize  = int64(10000)
 )
 
-func storageContext(ctx context.Context) (context.Context, context.CancelFunc) {
-	return context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+const defaultStorageTimeout = 30 * time.Second
+
+func (c ResourceConfig) storageContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	timeout := c.StorageTimeout
+	if timeout <= 0 {
+		timeout = defaultStorageTimeout
+	}
+	return context.WithTimeout(context.WithoutCancel(ctx), timeout)
 }
 
 type ResourceConfig struct {
-	Kind          string
-	Resource      string
-	SingularName  string
-	ClusterScoped bool
-	NewFunc       func() runtime.Object
-	NewListFunc   func() runtime.Object
+	Kind           string
+	Resource       string
+	SingularName   string
+	ClusterScoped  bool
+	StorageTimeout time.Duration
+	NewFunc        func() runtime.Object
+	NewListFunc    func() runtime.Object
 }
 
 func (c ResourceConfig) namespace(ctx context.Context) string {
@@ -113,7 +120,7 @@ func (s *GenericStorage) Get(ctx context.Context, name string, options *metav1.G
 func getResource(ctx context.Context, backend storage.Backend, config ResourceConfig, name string, options *metav1.GetOptions, operation string) (runtime.Object, error) {
 	start := time.Now()
 	namespace := config.namespace(ctx)
-	sctx, cancel := storageContext(ctx)
+	sctx, cancel := config.storageContext(ctx)
 	defer cancel()
 	if err := requireResourceVersion(sctx, backend, options); err != nil {
 		outcome, apiErr := classifyStorageError(err, err)
@@ -149,7 +156,7 @@ func (s *GenericStorage) List(ctx context.Context, options *metainternalversion.
 		opts.ResourceVersionMatch = options.ResourceVersionMatch
 	}
 
-	sctx, cancel := storageContext(ctx)
+	sctx, cancel := s.config.storageContext(ctx)
 	defer cancel()
 	objects, continueToken, listRV, err := s.backend.List(sctx, s.config.Kind, namespace, opts)
 	if err != nil {
@@ -244,7 +251,7 @@ func (s *GenericStorage) Create(ctx context.Context, obj runtime.Object, createV
 		return obj, nil
 	}
 
-	sctx, cancel := storageContext(ctx)
+	sctx, cancel := s.config.storageContext(ctx)
 	defer cancel()
 	if err := s.backend.Create(sctx, s.config.Kind, accessor.GetNamespace(), accessor.GetName(), obj); err != nil {
 		metrics.RecordStorageLatency("create", s.config.Kind, start)
@@ -286,7 +293,7 @@ func (s *GenericStorage) createWithGeneratedName(ctx context.Context, obj runtim
 			return obj, nil
 		}
 
-		sctx, cancel := storageContext(ctx)
+		sctx, cancel := s.config.storageContext(ctx)
 		err := s.backend.Create(sctx, s.config.Kind, accessor.GetNamespace(), accessor.GetName(), obj)
 		cancel()
 
@@ -322,7 +329,7 @@ func (s *GenericStorage) Update(ctx context.Context, name string, objInfo rest.U
 	}
 	dryRun := dryrun.IsDryRun(dryRunStrategy)
 
-	sctx, cancel := storageContext(ctx)
+	sctx, cancel := s.config.storageContext(ctx)
 	defer cancel()
 	existing, err := s.backend.Get(sctx, s.config.Kind, namespace, name)
 	if err != nil {
@@ -333,53 +340,56 @@ func (s *GenericStorage) Update(ctx context.Context, name string, objInfo rest.U
 		return nil, false, apierrors.NewNotFound(schema.GroupResource{Group: arkv1alpha1.GroupVersion.Group, Resource: s.config.Resource}, name)
 	}
 
-	updated, err := objInfo.UpdatedObject(ctx, existing)
-	if err != nil {
-		metrics.RecordStorageOperation("update", s.config.Kind, "error")
-		return nil, false, fmt.Errorf("failed to get updated object: %w", err)
-	}
-
-	updatedAccessor := carryOverServerManagedFields(existing, updated)
-
-	if err := s.validateObjectMetaUpdate(updated, existing, start); err != nil {
-		return nil, false, err
-	}
-
-	// `updated` is passed live, not copied: AdmissionStorage runs Ark's defaulting inside this
-	// callback, so copying would silently drop those defaults. Upstream can copy because its
-	// defaulting lives in a separate Strategy.PrepareForUpdate step; decoupling is a follow-up.
-	if updateValidation != nil {
-		if err := updateValidation(ctx, updated, existing); err != nil {
-			metrics.RecordStorageOperation("update", s.config.Kind, "validation_error")
+	var updated runtime.Object
+	var updatedAccessor metav1.Object
+	for attempt := 0; ; attempt++ {
+		updated, updatedAccessor, err = s.prepareUpdate(ctx, objInfo, updateValidation, existing, name, start)
+		if err != nil {
 			return nil, false, err
 		}
-	}
 
-	if dryRun {
-		metrics.RecordStorageOperation("update", s.config.Kind, "dry_run")
-		metrics.RecordStorageLatency("update", s.config.Kind, start)
-		return updated, false, nil
-	}
+		if dryRun {
+			metrics.RecordStorageOperation("update", s.config.Kind, "dry_run")
+			metrics.RecordStorageLatency("update", s.config.Kind, start)
+			return updated, false, nil
+		}
 
-	if err := s.backend.Update(sctx, s.config.Kind, namespace, name, updated); err != nil {
-		return nil, false, handleUpdateError(err, s.config, "update", name, start)
+		err = s.backend.Update(sctx, s.config.Kind, namespace, name, updated)
+		if err == nil {
+			break
+		}
+		if retriesExhausted(sctx, err) {
+			return nil, false, handleUpdateError(terminalUpdateError(err, attempt), s.config, "update", name, start)
+		}
+		metrics.RecordStorageOperation("update", s.config.Kind, "conflict_retry")
+		if !waitBeforeRetry(sctx, attempt) {
+			return nil, false, handleUpdateError(storage.ErrConflict, s.config, "update", name, start)
+		}
+		if existing, err = refreshForUpdate(sctx, s.backend, s.config, namespace, name, "update"); err != nil {
+			return nil, false, err
+		}
 	}
 
 	// Finish a graceful deletion: once a terminating object (deletionTimestamp set)
 	// has no finalizers left, perform the actual removal now.
 	if updatedAccessor.GetDeletionTimestamp() != nil && len(updatedAccessor.GetFinalizers()) == 0 {
-		if err := s.backend.Delete(sctx, s.config.Kind, namespace, name); err != nil {
-			return nil, false, handleUpdateError(err, s.config, "delete", name, start)
-		}
-		metrics.RecordStorageOperation("update", s.config.Kind, "finalized_delete")
-		metrics.RecordStorageLatency("update", s.config.Kind, start)
-		return updated, false, nil
+		result, err := s.finalizeDelete(sctx, namespace, name, updated, start)
+		return result, false, err
 	}
 
 	metrics.RecordStorageOperation("update", s.config.Kind, "success")
 	metrics.RecordStorageLatency("update", s.config.Kind, start)
 	result, err := s.Get(ctx, name, &metav1.GetOptions{})
 	return result, false, err
+}
+
+func (s *GenericStorage) finalizeDelete(ctx context.Context, namespace, name string, updated runtime.Object, start time.Time) (runtime.Object, error) {
+	if err := s.backend.Delete(ctx, s.config.Kind, namespace, name); err != nil {
+		return nil, handleUpdateError(err, s.config, "delete", name, start)
+	}
+	metrics.RecordStorageOperation("update", s.config.Kind, "finalized_delete")
+	metrics.RecordStorageLatency("update", s.config.Kind, start)
+	return updated, nil
 }
 
 // createOnMissingUpdate handles an update to a missing object when forceAllowCreate
@@ -428,7 +438,7 @@ func (s *GenericStorage) Delete(ctx context.Context, name string, deleteValidati
 	namespace := s.config.namespace(ctx)
 	dryRun := options != nil && dryrun.IsDryRun(options.DryRun)
 
-	sctx, cancel := storageContext(ctx)
+	sctx, cancel := s.config.storageContext(ctx)
 	defer cancel()
 	existing, err := s.readForDelete(sctx, namespace, name, start)
 	if err != nil {
