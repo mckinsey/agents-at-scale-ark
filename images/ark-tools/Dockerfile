@@ -14,7 +14,7 @@ RUN cd tools/fark && GOTOOLCHAIN=auto go mod download
 COPY tools/fark/cmd ./tools/fark/cmd
 RUN cd tools/fark && CGO_ENABLED=0 GOOS=linux GOTOOLCHAIN=auto go build -o /build/fark ./cmd/fark
 
-FROM node:24.22.1-alpine AS ark-builder
+FROM node:26.14.0-alpine AS ark-builder
 
 WORKDIR /build
 
@@ -27,7 +27,7 @@ COPY tools/ark-cli/templates ./templates
 
 RUN npx tsc && chmod +x dist/index.js
 
-FROM alpine:3.20
+FROM alpine:3.22
 
 WORKDIR /tools
 
@@ -45,15 +45,11 @@ RUN curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm
 # (services/argo-workflows/chart/values.yaml executor image tag) so the CLI
 # matches the server and the build does not hit the anonymous GitHub API, which
 # is rate-limited on shared CI runners.
-ARG ARGO_VERSION=v3.7.2
+ARG ARGO_VERSION=v4.1.5
 RUN curl -fsSLO "https://github.com/argoproj/argo-workflows/releases/download/${ARGO_VERSION}/argo-linux-amd64.gz" && \
     gunzip argo-linux-amd64.gz && \
     chmod +x argo-linux-amd64 && \
     mv argo-linux-amd64 /usr/local/bin/argo
-
-# Install devspace
-RUN curl -sL https://github.com/devspace-sh/devspace/releases/latest/download/devspace-linux-amd64 -o /usr/local/bin/devspace && \
-    chmod +x /usr/local/bin/devspace
 
 # Install Node.js for ark CLI
 RUN apk add --no-cache nodejs npm
