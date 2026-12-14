@@ -26,7 +26,7 @@ import (
 
 const finishReasonStop = "stop"
 
-const streamDrainTimeout = 10 * time.Second
+var streamDrainTimeout = 10 * time.Second
 
 // StreamMetadata contains ARK-specific metadata for streaming chunks
 type StreamMetadata struct {
