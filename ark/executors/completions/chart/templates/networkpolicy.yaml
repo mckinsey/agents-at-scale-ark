@@ -1,0 +1,30 @@
+{{- if .Values.networkPolicy.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "ark-completions.fullname" . }}-egress
+  namespace: {{ include "ark-completions.namespace" . }}
+  labels:
+    app: ark-completions
+spec:
+  podSelector:
+    matchLabels:
+      app: ark-completions
+  policyTypes:
+    - Egress
+  egress:
+    # Allow all egress except the cloud metadata endpoints. This is the
+    # network-layer backstop for the SSRF controls in modelurl: it blocks
+    # credential theft via the metadata endpoint even when a permitted hostname
+    # resolves to it (DNS rebinding). DNS, including NodeLocal DNSCache, cluster
+    # services, LLM providers and tool URLs stay reachable.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 169.254.169.254/32
+        - ipBlock:
+            cidr: ::/0
+            except:
+              - fd00:ec2::254/128
+{{- end }}

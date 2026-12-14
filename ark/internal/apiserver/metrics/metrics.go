@@ -14,7 +14,7 @@ var (
 	StorageOperations = prometheus.NewCounterVec(
 		prometheus.CounterOpts{
 			Name: "ark_apiserver_storage_operations_total",
-			Help: "Total number of storage operations",
+			Help: "Total number of storage operations, counted per internal attempt: an update that retries after a write conflict emits one conflict_retry per retry and a final success, conflict or error",
 		},
 		[]string{"operation", "kind", "status"},
 	)

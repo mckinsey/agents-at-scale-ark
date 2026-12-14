@@ -3,8 +3,10 @@ import { describe, expect, it } from 'vitest';
 import {
   OUTPUT_SCHEMA_ANNOTATION,
   OUTPUT_SCHEMA_INVALID_JSON_MESSAGE,
+  OUTPUT_SCHEMA_MAX_NESTING_DEPTH,
   OUTPUT_SCHEMA_NOT_OBJECT_MESSAGE,
   OUTPUT_SCHEMA_ROOT_TYPE_MESSAGE,
+  OUTPUT_SCHEMA_TOO_DEEP_MESSAGE,
   buildOutputSchemaAnnotationUpdate,
   formatOutputSchema,
   hasOutputSchemaAnnotation,
@@ -119,6 +121,72 @@ describe('validateOutputSchema', () => {
   });
 });
 
+function nestedProperties(levels: number): string {
+  const inner = levels - 1;
+  return (
+    '{"type":"object","properties":{"a":'.repeat(inner) +
+    '{"type":"string"}' +
+    '}}'.repeat(inner)
+  );
+}
+
+function nestedItems(levels: number): string {
+  const inner = levels - 2;
+  return (
+    '{"type":"object","properties":{"a":' +
+    '{"type":"array","items":'.repeat(inner) +
+    '{"type":"string"}' +
+    '}'.repeat(inner) +
+    '}}'
+  );
+}
+
+describe('validateOutputSchema nesting depth', () => {
+  it('accepts a schema at the depth limit', () => {
+    expect(
+      validateOutputSchema(nestedProperties(OUTPUT_SCHEMA_MAX_NESTING_DEPTH)),
+    ).toBeNull();
+  });
+
+  it('rejects a schema past the depth limit', () => {
+    expect(
+      validateOutputSchema(
+        nestedProperties(OUTPUT_SCHEMA_MAX_NESTING_DEPTH + 1),
+      ),
+    ).toBe(OUTPUT_SCHEMA_TOO_DEEP_MESSAGE);
+  });
+
+  it('counts items levels like properties levels', () => {
+    expect(
+      validateOutputSchema(nestedItems(OUTPUT_SCHEMA_MAX_NESTING_DEPTH)),
+    ).toBeNull();
+    expect(
+      validateOutputSchema(nestedItems(OUTPUT_SCHEMA_MAX_NESTING_DEPTH + 1)),
+    ).toBe(OUTPUT_SCHEMA_TOO_DEEP_MESSAGE);
+  });
+
+  it('rejects very deep schemas without throwing', () => {
+    expect(validateOutputSchema(nestedProperties(1500))).toBe(
+      OUTPUT_SCHEMA_TOO_DEEP_MESSAGE,
+    );
+  });
+
+  it('reports malformed deep JSON as invalid', () => {
+    const value = nestedProperties(OUTPUT_SCHEMA_MAX_NESTING_DEPTH + 1).slice(
+      0,
+      -1,
+    );
+    expect(validateOutputSchema(value)).toBe(
+      OUTPUT_SCHEMA_INVALID_JSON_MESSAGE,
+    );
+  });
+
+  it('ignores the depth of non-schema values', () => {
+    const value = `{"type":"object","default":${'['.repeat(200)}${']'.repeat(200)}}`;
+    expect(validateOutputSchema(value)).toBeNull();
+  });
+});
+
 describe('formatOutputSchema', () => {
   it('pretty-prints a valid schema with two-space indentation', () => {
     expect(formatOutputSchema('{"type":"object","required":["a"]}')).toBe(
@@ -129,6 +197,12 @@ describe('formatOutputSchema', () => {
   it('returns invalid or empty input unchanged', () => {
     expect(formatOutputSchema('{"type":')).toBe('{"type":');
     expect(formatOutputSchema('')).toBe('');
+  });
+
+  it('returns input unchanged when it is too deep to stringify', () => {
+    const depth = 10000;
+    const value = `{"type":"object","default":${'['.repeat(depth)}${']'.repeat(depth)}}`;
+    expect(formatOutputSchema(value)).toBe(value);
   });
 });
 

@@ -585,6 +585,9 @@ func apiserverConfigFromEnv() (apiserver.Config, error) {
 	if err := envBool("ARK_APISERVER_POLICY_THIRD_PARTY_WEBHOOKS_REQUIRED", &cfg.ThirdPartyWebhooksRequired); err != nil {
 		return cfg, err
 	}
+	if err := envBool("ARK_APISERVER_WATCH_CACHE_ENABLED", &cfg.WatchCache); err != nil {
+		return cfg, err
+	}
 	return cfg, nil
 }
 
