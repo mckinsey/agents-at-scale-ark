@@ -1,12 +1,12 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback } from 'react';
 
+import type { components } from '@/lib/api/generated/types';
+import { NON_TERMINAL_QUERY_STATUS_PHASES } from '@/lib/services/chat';
 import { useNamespace } from '@/providers/NamespaceProvider';
 
 import type { ListQueriesParams } from './queries';
 import { queriesService } from './queries';
-import type { components } from '@/lib/api/generated/types';
-import { NON_TERMINAL_QUERY_STATUS_PHASES } from '@/lib/services/chat';
 
 type QueryDetailResponse = components['schemas']['QueryDetailResponse'];
 type QueryListResponse = components['schemas']['QueryListResponse'];
@@ -26,7 +26,10 @@ const hasActiveQueries = (data: QueryListResponse | undefined) =>
 
 export const LIST_ALL_QUERIES_QUERY_KEY = 'list-all-queries';
 
-export const useListQueries = (params: ListQueriesParams = {}, enabled = true) => {
+export const useListQueries = (
+  params: ListQueriesParams = {},
+  enabled = true,
+) => {
   const { namespace } = useNamespace();
 
   return useQuery({
@@ -40,7 +43,10 @@ export const useListQueries = (params: ListQueriesParams = {}, enabled = true) =
   });
 };
 
-export function useGetQuery(queryName: string | null | undefined, enabled = true) {
+export function useGetQuery(
+  queryName: string | null | undefined,
+  enabled = true,
+) {
   const { namespace } = useNamespace();
 
   return useQuery<QueryDetailResponse>({
@@ -54,6 +60,24 @@ export function useGetQuery(queryName: string | null | undefined, enabled = true
     enabled: enabled && !!queryName && Boolean(namespace),
     // Refetch to catch phase changes
     refetchInterval: 5000,
+  });
+}
+
+export function useGetQueryTrace(
+  queryName: string | null | undefined,
+  enabled = true,
+) {
+  const { namespace } = useNamespace();
+
+  return useQuery({
+    queryKey: ['query-trace', queryName, namespace],
+    queryFn: () => {
+      if (!queryName) {
+        throw new Error('Query name is required');
+      }
+      return queriesService.getTrace(namespace, queryName);
+    },
+    enabled: enabled && !!queryName && Boolean(namespace),
   });
 }
 

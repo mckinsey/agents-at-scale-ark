@@ -586,6 +586,30 @@ describe('ArkApiClient', () => {
     });
   });
 
+  describe('getQueryTrace', () => {
+    it('fetches the trace of a query', async () => {
+      mockFetch.mockResolvedValue({
+        ok: true,
+        json: async () => ({name: 'test-q', messages: []}),
+      });
+
+      const result = await client.getQueryTrace('test-q');
+
+      expect(result).toEqual({name: 'test-q', messages: []});
+      expect(mockFetch).toHaveBeenCalledWith(
+        'http://localhost:8080/v1/queries/test-q/trace'
+      );
+    });
+
+    it('throws when the trace cannot be read', async () => {
+      mockFetch.mockResolvedValue({ok: false, status: 404});
+
+      await expect(client.getQueryTrace('test-q')).rejects.toThrow(
+        'Failed to get query trace: 404'
+      );
+    });
+  });
+
   describe('listA2ATasks', () => {
     it('lists tasks without a namespace', async () => {
       const tasks = [{name: 't1', namespace: 'default', taskId: 'id1'}];

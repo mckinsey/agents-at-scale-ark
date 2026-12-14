@@ -118,7 +118,7 @@ This is intended behavior, not truncation. `content` mirrors OpenAI chat-complet
 Choose the field to match what you need:
 
 - **One canonical answer**: read `status.response.content`. Correct for single-artifact agents and for agents whose last artifact is the summary.
-- **Every artifact**: read `status.response.raw` and iterate the message array. Required for agents that split their output across artifacts.
+- **Every artifact**: read `status.response.raw` and iterate the message array. Required for agents that split their output across artifacts. `raw` is capped at 512 KiB; for larger replies read the `messages` of `GET /v1/queries/{name}/trace` in ark-api, which holds the untruncated list.
 
 If your consumer needs a single string containing everything, join the `raw` messages yourself, or have the agent return one artifact whose text already combines the sections.
 

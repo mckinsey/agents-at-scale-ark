@@ -58,7 +58,6 @@ import {
 } from '@/lib/utils/chat-stream-turn';
 import {
   buildPollResultMessages,
-  convertResultMessage,
   loadApprovalRequestMessage,
   stripEmptyAssistantPlaceholder,
 } from '@/lib/utils/chat-turn';
@@ -533,8 +532,13 @@ export function useChatSession({
     async (turn: StreamTurnState, queryName: string) => {
       try {
         const result = await chatService.getQueryResult(namespace, queryName);
-        if (result.status === 'done' && result.messages?.length) {
+        if (result.status !== 'done') return;
+        if (result.messages?.length) {
           turn.completedQueryMessages = result.messages;
+        } else if (result.response) {
+          turn.completedQueryMessages = [
+            { role: 'assistant', content: result.response },
+          ];
         }
       } catch (err) {
         console.error('Failed to recover the query result:', err);
@@ -1001,10 +1005,11 @@ export function useChatSession({
       applyMemoryLookup(result.memoryLookup, queryName);
 
       if (result.status === 'done') {
-        if (result.messages && result.messages.length > 0) {
+        const messages = buildPollResultMessages(result, queryName);
+        if (messages.length > 0) {
           updateChatMessages(prev => [
             ...prev.slice(0, messageIndex),
-            ...result.messages!.map(convertResultMessage),
+            ...messages,
           ]);
         }
       } else if (result.notFound) {

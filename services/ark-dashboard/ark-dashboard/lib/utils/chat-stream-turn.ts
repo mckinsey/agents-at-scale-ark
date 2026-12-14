@@ -199,7 +199,8 @@ function applyErrorChunk(
 function parseRawMessages(raw: string | undefined): ResultMessage[] | null {
   if (!raw) return null;
   try {
-    return JSON.parse(raw);
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as ResultMessage[]) : null;
   } catch (e) {
     console.error('Failed to parse completed query messages:', e);
     return null;

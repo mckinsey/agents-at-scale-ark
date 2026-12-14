@@ -50,28 +50,17 @@ spec:
           status:
             (response != null): true
             (response.target.name): 'test-selector-team'
-    # Validate response contains invalid agent warning in raw field
-    - script:
-        content: |
-          RESPONSE=$(kubectl -n $NAMESPACE get query test-invalid-selector-query -o jsonpath='{.status.response.raw}')
-
-          echo "=== Query Response Raw ==="
-          echo "$RESPONSE"
-          echo "=========================="
-
-          # Check for invalid agent warning message
-          if echo "$RESPONSE" | grep -qi "Selector returned invalid agent name: invalid-agent-name"; then
-            echo "✓ Found invalid agent name warning"
-          else
-            echo "✗ Missing invalid agent name warning"
-            exit 1
-          fi
-
-          echo ""
-          echo "✓ Test passed: Selector returned invalid name and conversation ended correctly"
-        env:
-        - name: NAMESPACE
-          value: ($namespace)
+    - assert:
+        timeout: 5s
+        resource:
+          apiVersion: ark.mckinsey.com/v1alpha1
+          kind: Query
+          metadata:
+            name: test-invalid-selector-query
+          status:
+            (conditions[?type == 'TeamStoppedEarly'] | [0].status): 'True'
+            (conditions[?type == 'TeamStoppedEarly'] | [0].reason): InvalidSelection
+            (conditions[?type == 'TeamStoppedEarly'] | [0].message): 'Selector returned invalid agent name: invalid-agent-name'
     catch:
     - events: {}
     - describe:

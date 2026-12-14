@@ -60,10 +60,14 @@ describe('chatService', () => {
 
       const result = await chatService.createQuery('default', queryRequest);
 
-      expect(apiClient.post).toHaveBeenCalledWith(`/api/v1/queries/`, {
-        ...queryRequest,
-        target: { type: 'agent', name: 'agent1' },
-      }, { params: { namespace: 'default' } });
+      expect(apiClient.post).toHaveBeenCalledWith(
+        `/api/v1/queries/`,
+        {
+          ...queryRequest,
+          target: { type: 'agent', name: 'agent1' },
+        },
+        { params: { namespace: 'default' } },
+      );
       expect(result).toEqual(mockResponse);
     });
   });
@@ -80,7 +84,9 @@ describe('chatService', () => {
 
       const result = await chatService.getQuery('default', 'test-query');
 
-      expect(apiClient.get).toHaveBeenCalledWith(`/api/v1/queries/test-query`, { params: { namespace: 'default' } });
+      expect(apiClient.get).toHaveBeenCalledWith(`/api/v1/queries/test-query`, {
+        params: { namespace: 'default' },
+      });
       expect(result).toEqual(mockQuery);
     });
 
@@ -123,7 +129,9 @@ describe('chatService', () => {
           input: 'Hello',
           target: { type: 'agent', name: 'test-agent' },
           sessionId: 'session-123',
-        }), { params: { namespace: 'default' } });
+        }),
+        { params: { namespace: 'default' } },
+      );
       expect(result).toEqual(mockResponse);
     });
 
@@ -205,7 +213,9 @@ describe('chatService', () => {
         `/api/v1/queries/`,
         expect.objectContaining({
           parameters: [{ name: 'agent_name', value: 'Alice' }],
-        }), { params: { namespace: 'default' } });
+        }),
+        { params: { namespace: 'default' } },
+      );
     });
 
     it('should omit parameters when none are provided', async () => {
@@ -218,7 +228,12 @@ describe('chatService', () => {
 
       vi.mocked(apiClient.post).mockResolvedValueOnce(mockResponse);
 
-      await chatService.submitChatQuery('default', 'Hello', 'agent', 'test-agent');
+      await chatService.submitChatQuery(
+        'default',
+        'Hello',
+        'agent',
+        'test-agent',
+      );
 
       const callArgs = vi.mocked(apiClient.post).mock.calls[0][1] as Record<
         string,
@@ -318,6 +333,80 @@ describe('chatService', () => {
   });
 
   describe('getQueryResult', () => {
+    const toolTrace = [
+      { role: 'assistant', content: '', tool_calls: [{ id: 'call-1' }] },
+      { role: 'tool', tool_call_id: 'call-1', content: 'result' },
+      { role: 'assistant', content: 'answer' },
+    ];
+
+    it('reads the messages of a finished query from its trace', async () => {
+      vi.mocked(apiClient.get)
+        .mockResolvedValueOnce({
+          name: 'q1',
+          status: {
+            phase: 'done',
+            response: { content: 'answer', raw: '[]' },
+          },
+        })
+        .mockResolvedValueOnce({
+          name: 'q1',
+          namespace: 'team-a',
+          source: 'broker',
+          complete: true,
+          messages: toolTrace,
+        });
+
+      const result = await chatService.getQueryResult('team-a', 'q1');
+
+      expect(apiClient.get).toHaveBeenLastCalledWith(
+        '/api/v1/queries/q1/trace',
+        { params: { namespace: 'team-a' } },
+      );
+      expect(result.messages).toEqual(toolTrace);
+      expect(result.response).toBe('answer');
+    });
+
+    it('falls back to the status messages when the trace cannot be read', async () => {
+      vi.mocked(apiClient.get)
+        .mockResolvedValueOnce({
+          name: 'q1',
+          status: {
+            phase: 'done',
+            response: { content: 'answer', raw: JSON.stringify(toolTrace) },
+          },
+        })
+        .mockRejectedValueOnce(new APIError('Not found', 404));
+
+      const result = await chatService.getQueryResult('team-a', 'q1');
+
+      expect(result.messages).toEqual(toolTrace);
+    });
+
+    it('ignores a status raw that is not a message list', async () => {
+      vi.mocked(apiClient.get)
+        .mockResolvedValueOnce({
+          name: 'q1',
+          status: { phase: 'done', response: { content: 'answer', raw: '{}' } },
+        })
+        .mockRejectedValueOnce(new APIError('Not found', 404));
+
+      const result = await chatService.getQueryResult('team-a', 'q1');
+
+      expect(result.messages).toBeUndefined();
+      expect(result.response).toBe('answer');
+    });
+
+    it('does not read the trace of a query that is still running', async () => {
+      vi.mocked(apiClient.get).mockResolvedValueOnce({
+        name: 'q1',
+        status: { phase: 'running' },
+      });
+
+      await chatService.getQueryResult('team-a', 'q1');
+
+      expect(apiClient.get).toHaveBeenCalledTimes(1);
+    });
+
     it('reports a query that no longer exists', async () => {
       vi.mocked(apiClient.get).mockRejectedValueOnce(
         new APIError('Not found', 404),
@@ -580,7 +669,9 @@ describe('chatService', () => {
 
       const result = await chatService.listQueries('default');
 
-      expect(apiClient.get).toHaveBeenCalledWith(`/api/v1/queries/`, { params: { namespace: 'default' } });
+      expect(apiClient.get).toHaveBeenCalledWith(`/api/v1/queries/`, {
+        params: { namespace: 'default' },
+      });
       expect(result).toEqual(mockResponse);
     });
   });
@@ -596,11 +687,17 @@ describe('chatService', () => {
       vi.mocked(apiClient.put).mockResolvedValueOnce(mockResponse);
 
       const updates = { input: 'Updated input' };
-      const result = await chatService.updateQuery('default', 'test-query', updates);
+      const result = await chatService.updateQuery(
+        'default',
+        'test-query',
+        updates,
+      );
 
       expect(apiClient.put).toHaveBeenCalledWith(
         `/api/v1/queries/test-query`,
-        updates, { params: { namespace: 'default' } });
+        updates,
+        { params: { namespace: 'default' } },
+      );
       expect(result).toEqual(mockResponse);
     });
 
@@ -608,7 +705,11 @@ describe('chatService', () => {
       const error = new APIError('Not found', 404);
       vi.mocked(apiClient.put).mockRejectedValueOnce(error);
 
-      const result = await chatService.updateQuery('default', 'non-existent', {});
+      const result = await chatService.updateQuery(
+        'default',
+        'non-existent',
+        {},
+      );
 
       expect(result).toBeNull();
     });
@@ -621,7 +722,9 @@ describe('chatService', () => {
       const result = await chatService.deleteQuery('default', 'test-query');
 
       expect(apiClient.delete).toHaveBeenCalledWith(
-        `/api/v1/queries/test-query`, { params: { namespace: 'default' } });
+        `/api/v1/queries/test-query`,
+        { params: { namespace: 'default' } },
+      );
       expect(result).toBe(true);
     });
 

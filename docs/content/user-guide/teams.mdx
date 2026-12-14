@@ -310,7 +310,7 @@ EOF
 
 kubectl get query team-q1 -w
 kubectl get query team-q1 -o jsonpath='{.status.response.content}'   # final assistant message
-kubectl get query team-q1 -o jsonpath='{.status.response.raw}'       # full conversation (JSON array)
+kubectl get query team-q1 -o jsonpath='{.status.response.raw}'       # member messages (JSON array, capped at 512 KiB)
 ```
 
 In the dashboard, opening a team also opens an embedded chat panel on the right — type into it to query the team interactively. While a turn is in flight the **Send** button becomes a **Stop** button that cancels the conversation. The panel also surfaces selector decisions inline (`<selector-agent> chose <speaker>`) and a `Maximum turns reached (N)` badge when `maxTurns` is hit.

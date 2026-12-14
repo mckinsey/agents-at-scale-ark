@@ -5,7 +5,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { components } from '@/lib/api/generated/types';
 import { queriesService } from '@/lib/services/queries';
-import { useGetQuery, useListQueries } from '@/lib/services/queries-hooks';
+import {
+  useGetQuery,
+  useGetQueryTrace,
+  useListQueries,
+} from '@/lib/services/queries-hooks';
 
 vi.mock('@/providers/NamespaceProvider', () => ({
   useNamespace: () => ({
@@ -20,6 +24,7 @@ vi.mock('@/lib/services/queries', () => ({
   queriesService: {
     list: vi.fn(),
     get: vi.fn(),
+    getTrace: vi.fn(),
   },
 }));
 
@@ -123,21 +128,23 @@ describe('useListQueries', () => {
 
     const wrapper = createWrapper();
 
-    const { result: r1 } = renderHook(
-      () => useListQueries({ page: 1 }),
-      { wrapper },
-    );
-    const { result: r2 } = renderHook(
-      () => useListQueries({ page: 2 }),
-      { wrapper },
-    );
+    const { result: r1 } = renderHook(() => useListQueries({ page: 1 }), {
+      wrapper,
+    });
+    const { result: r2 } = renderHook(() => useListQueries({ page: 2 }), {
+      wrapper,
+    });
 
     await waitFor(() => expect(r1.current.isSuccess).toBe(true));
     await waitFor(() => expect(r2.current.isSuccess).toBe(true));
 
     expect(queriesService.list).toHaveBeenCalledTimes(2);
-    expect(queriesService.list).toHaveBeenNthCalledWith(1, 'default', { page: 1 });
-    expect(queriesService.list).toHaveBeenNthCalledWith(2, 'default', { page: 2 });
+    expect(queriesService.list).toHaveBeenNthCalledWith(1, 'default', {
+      page: 1,
+    });
+    expect(queriesService.list).toHaveBeenNthCalledWith(2, 'default', {
+      page: 2,
+    });
   });
 });
 
@@ -221,7 +228,11 @@ describe('useGetQuery', () => {
   });
 
   it('fetches a query by name and returns the data', async () => {
-    const mockQuery = { name: 'q-1', namespace: 'default', status: { phase: 'done' } };
+    const mockQuery = {
+      name: 'q-1',
+      namespace: 'default',
+      status: { phase: 'done' },
+    };
     vi.mocked(queriesService.get).mockResolvedValue(mockQuery as any);
 
     const { result } = renderHook(() => useGetQuery('q-1'), {
@@ -260,5 +271,37 @@ describe('useGetQuery', () => {
     });
 
     await waitFor(() => expect(result.current.isError).toBe(true));
+  });
+});
+
+describe('useGetQueryTrace', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('fetches the trace of a query in the current namespace', async () => {
+    const trace = {
+      name: 'q-1',
+      source: 'broker',
+      complete: true,
+      messages: [],
+    };
+    vi.mocked(queriesService.getTrace).mockResolvedValue(trace as any);
+
+    const { result } = renderHook(() => useGetQueryTrace('q-1'), {
+      wrapper: createWrapper(),
+    });
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(queriesService.getTrace).toHaveBeenCalledWith('default', 'q-1');
+    expect(result.current.data).toEqual(trace);
+  });
+
+  it('does not fetch while disabled', () => {
+    renderHook(() => useGetQueryTrace('q-1', false), {
+      wrapper: createWrapper(),
+    });
+
+    expect(queriesService.getTrace).not.toHaveBeenCalled();
   });
 });

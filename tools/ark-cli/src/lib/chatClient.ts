@@ -43,6 +43,23 @@ export interface ArkMetadata {
   completedQuery?: Record<string, unknown>;
 }
 
+type TraceMessage = {
+  tool_calls?: Array<{
+    id: string;
+    type: string;
+    function: {name: string; arguments: string};
+  }>;
+};
+
+function parseTraceMessages(raw: string | undefined): TraceMessage[] {
+  try {
+    const parsed: unknown = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? (parsed as TraceMessage[]) : [];
+  } catch {
+    return [];
+  }
+}
+
 export class ChatClient {
   private arkApiClient: ArkApiClient;
 
@@ -69,7 +86,7 @@ export class ChatClient {
     const targetType = parts[0] || 'agent';
     const targetName = parts.slice(1).join('/') || targetId;
 
-    const lastUserMessage = messages.filter(m => m.role === 'user').pop();
+    const lastUserMessage = messages.filter((m) => m.role === 'user').pop();
     const input = lastUserMessage?.content || '';
 
     const annotations: Record<string, string> = {};
@@ -83,9 +100,7 @@ export class ChatClient {
       conversationId: config.conversationId,
       timeout: config.queryTimeout,
       parameters: config.parameters,
-      ...(Object.keys(annotations).length > 0
-        ? {metadata: {annotations}}
-        : {}),
+      ...(Object.keys(annotations).length > 0 ? {metadata: {annotations}} : {}),
     });
 
     const queryName = (queryResult as {name?: string}).name;
@@ -104,6 +119,21 @@ export class ChatClient {
     } else {
       return await this.pollResponse(queryName, onChunk, signal);
     }
+  }
+
+  private async queryMessages(
+    queryName: string,
+    raw: string | undefined
+  ): Promise<TraceMessage[]> {
+    try {
+      const trace = await this.arkApiClient.getQueryTrace(queryName);
+      if (Array.isArray(trace.messages)) {
+        return trace.messages as TraceMessage[];
+      }
+    } catch {
+      return parseTraceMessages(raw);
+    }
+    return parseTraceMessages(raw);
   }
 
   private async pollResponse(
@@ -132,26 +162,17 @@ export class ChatClient {
         const content = query.status?.response?.content || '';
 
         let toolCalls: ToolCall[] | undefined;
-        if (query.status?.response?.raw) {
-          try {
-            const rawMessages = JSON.parse(query.status.response.raw) as Array<{
-              tool_calls?: Array<{
-                id: string;
-                type: string;
-                function: {name: string; arguments: string};
-              }>;
-            }>;
-            for (const msg of rawMessages) {
-              if (msg.tool_calls && msg.tool_calls.length > 0) {
-                toolCalls = msg.tool_calls.map(tc => ({
-                  id: tc.id,
-                  type: 'function' as const,
-                  function: tc.function,
-                }));
-              }
-            }
-          } catch {
-            // ignore parse errors
+        const messages = await this.queryMessages(
+          queryName,
+          query.status?.response?.raw
+        );
+        for (const msg of messages) {
+          if (msg.tool_calls && msg.tool_calls.length > 0) {
+            toolCalls = msg.tool_calls.map((tc) => ({
+              id: tc.id,
+              type: 'function' as const,
+              function: tc.function,
+            }));
           }
         }
 
@@ -169,7 +190,7 @@ export class ChatClient {
         return content;
       }
 
-      await new Promise(resolve => setTimeout(resolve, 1000));
+      await new Promise((resolve) => setTimeout(resolve, 1000));
     }
 
     return '';
@@ -231,7 +252,21 @@ export class ChatClient {
           }
 
           const arkMetadata = (chunk as {ark?: ArkMetadata}).ark;
-          const choices = (chunk as {choices?: Array<{delta?: {content?: string; tool_calls?: Array<{index: number; id?: string; type?: string; function?: {name?: string; arguments?: string}}>}}>}).choices;
+          const choices = (
+            chunk as {
+              choices?: Array<{
+                delta?: {
+                  content?: string;
+                  tool_calls?: Array<{
+                    index: number;
+                    id?: string;
+                    type?: string;
+                    function?: {name?: string; arguments?: string};
+                  }>;
+                };
+              }>;
+            }
+          ).choices;
           const delta = choices?.[0]?.delta;
 
           const content = delta?.content || '';
@@ -257,11 +292,10 @@ export class ChatClient {
             }
           }
 
-          if (
-            !fullResponse &&
-            arkMetadata?.completedQuery
-          ) {
-            const completed = arkMetadata.completedQuery as {status?: {response?: {content?: string}}};
+          if (!fullResponse && arkMetadata?.completedQuery) {
+            const completed = arkMetadata.completedQuery as {
+              status?: {response?: {content?: string}};
+            };
             const responseContent = completed?.status?.response?.content;
             if (responseContent) {
               fullResponse = responseContent;
@@ -280,11 +314,7 @@ export class ChatClient {
         | {status?: QueryStatus}
         | undefined;
       const phase = query?.status?.phase;
-      if (
-        phase === 'error' ||
-        phase === 'cancelled' ||
-        phase === 'canceled'
-      ) {
+      if (phase === 'error' || phase === 'cancelled' || phase === 'canceled') {
         throw new Error(extractQueryError(query?.status));
       }
     }
