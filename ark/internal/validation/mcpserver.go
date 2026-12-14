@@ -10,8 +10,12 @@ import (
 )
 
 func (v *Validator) ValidateMCPServer(ctx context.Context, mcpserver *arkv1alpha1.MCPServer) ([]string, error) {
-	if _, err := v.ResolveValueSource(ctx, mcpserver.Spec.Address, mcpserver.GetNamespace()); err != nil {
+	resolvedAddress, err := v.ResolveValueSource(ctx, mcpserver.Spec.Address, mcpserver.GetNamespace())
+	if err != nil {
 		return nil, fmt.Errorf("failed to resolve Address: %w", err)
+	}
+	if err := validateResolvedAddress(mcpserver.Spec.Address, resolvedAddress); err != nil {
+		return nil, err
 	}
 
 	for i, header := range mcpserver.Spec.Headers {

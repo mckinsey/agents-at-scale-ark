@@ -10,8 +10,12 @@ import (
 
 func (v *Validator) ValidateExecutionEngine(ctx context.Context, ee *arkv1prealpha1.ExecutionEngine) ([]string, error) {
 	converted := convertV1PreAlpha1ValueSource(ee.Spec.Address)
-	if _, err := v.ResolveValueSource(ctx, converted, ee.GetNamespace()); err != nil {
+	resolvedAddress, err := v.ResolveValueSource(ctx, converted, ee.GetNamespace())
+	if err != nil {
 		return nil, fmt.Errorf("failed to resolve Address: %w", err)
+	}
+	if err := validateResolvedAddress(converted, resolvedAddress); err != nil {
+		return nil, err
 	}
 
 	return nil, nil
