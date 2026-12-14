@@ -6,6 +6,7 @@ import {createMessageStream} from './brokers/stream/message-stream-factory.js';
 import {createChunkStream} from './brokers/stream/chunk-stream-factory.js';
 import {createEventStream} from './brokers/stream/event-stream-factory.js';
 import {createSessionsStorage} from './brokers/sessions/sessions-storage-factory.js';
+import {createQueryTraceStorage} from './brokers/query-traces/query-trace-storage-factory.js';
 import {createDb} from './db/db.js';
 import {createReaper} from './db/reaper.js';
 import {createRedis} from './redis/redis.js';
@@ -33,11 +34,13 @@ const main = async (): Promise<void> => {
   logger.info({backend: config.backends.chunk}, 'chunk backend');
   logger.info({backend: config.backends.event}, 'event backend');
   logger.info({backend: config.backends.sessions}, 'sessions backend');
+  logger.info({backend: config.backends.queryTrace}, 'query trace backend');
 
   const needsDb =
     config.backends.message === 'postgres' ||
     config.backends.event === 'postgres' ||
-    config.backends.sessions === 'postgres';
+    config.backends.sessions === 'postgres' ||
+    config.backends.queryTrace === 'postgres';
   const db = needsDb ? createDb(config, logger) : undefined;
 
   const redis =
@@ -47,6 +50,7 @@ const main = async (): Promise<void> => {
     ...(config.backends.message === 'postgres' ? ['messages'] : []),
     ...(config.backends.event === 'postgres' ? ['events'] : []),
     ...(config.backends.sessions === 'postgres' ? ['sessions'] : []),
+    ...(config.backends.queryTrace === 'postgres' ? ['query_traces'] : []),
   ];
   const reaper =
     db && config.database.reapIntervalSeconds > 0
@@ -64,6 +68,7 @@ const main = async (): Promise<void> => {
   const chunkStream = createChunkStream(config, logger, redis);
   const eventStream = createEventStream(config, logger, db);
   const sessionsStorage = createSessionsStorage(config, logger, db);
+  const queryTraceStorage = createQueryTraceStorage(config, logger, db);
 
   // Bounded streaming load off disk must finish before the server accepts
   // traffic, so replay cursors are correct from the first request.
@@ -71,6 +76,7 @@ const main = async (): Promise<void> => {
     messageStream.init?.(),
     chunkStream.init?.(),
     eventStream.init?.(),
+    queryTraceStorage.init?.(),
   ]);
 
   const {app, brokers} = buildApp({
@@ -81,6 +87,7 @@ const main = async (): Promise<void> => {
     chunkStream,
     eventStream,
     sessionsStorage,
+    queryTraceStorage,
     db,
     redis,
   });
@@ -114,6 +121,7 @@ const main = async (): Promise<void> => {
     messageStream.close?.();
     chunkStream.close?.();
     eventStream.close?.();
+    queryTraceStorage.close?.();
     traces.close();
     const results = await Promise.allSettled([
       memory.save(),
@@ -121,8 +129,16 @@ const main = async (): Promise<void> => {
       traces.save(),
       events.save(),
       sessions.save(),
+      queryTraceStorage.save(),
     ]);
-    const brokerNames = ['memory', 'chunks', 'traces', 'events', 'sessions'];
+    const brokerNames = [
+      'memory',
+      'chunks',
+      'traces',
+      'events',
+      'sessions',
+      'query-traces',
+    ];
     results.forEach((result, idx) => {
       if (result.status === 'rejected') {
         logger.error(

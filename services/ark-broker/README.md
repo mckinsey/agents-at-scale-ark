@@ -44,7 +44,11 @@ BROKER_MESSAGE_BACKEND=postgres BROKER_EVENT_BACKEND=postgres BROKER_SESSIONS_BA
 | `MESSAGE_BACKEND` | `memory` | Message storage backend: `memory` or `postgres` |
 | `EVENT_BACKEND` | `memory` | Event storage backend: `memory` or `postgres` |
 | `SESSIONS_BACKEND` | `memory` | Sessions storage backend: `memory` or `postgres`. `postgres` requires `MESSAGE_BACKEND=postgres` and `EVENT_BACKEND=postgres`. |
-| `DATABASE_URL` | — | Postgres connection string. Required when `MESSAGE_BACKEND=postgres`, `EVENT_BACKEND=postgres`, or `SESSIONS_BACKEND=postgres`. All three backends share the same pool. |
+| `QUERY_TRACE_BACKEND` | `memory` | Query trace storage backend: `memory` or `postgres` |
+| `QUERY_TRACE_MAX_BYTES` | `104857600` | Byte budget for the in-memory query trace store |
+| `QUERY_TRACE_MAX_BODY_BYTES` | `33554432` | Body limit for `PUT /query-traces/{queryUid}` |
+| `QUERY_TRACE_TTL_SECONDS` | `2592000` | Query trace TTL (30 days), on both backends |
+| `DATABASE_URL` | — | Postgres connection string. Required when `MESSAGE_BACKEND=postgres`, `EVENT_BACKEND=postgres`, `SESSIONS_BACKEND=postgres`, or `QUERY_TRACE_BACKEND=postgres`. All backends share the same pool. |
 | `DATABASE_POOL_MAX` | `10` | Max connections in the pool |
 | `DATABASE_CONNECT_TIMEOUT_MS` | `10000` | Connection timeout |
 | `DATABASE_STATEMENT_TIMEOUT_MS` | `30000` | Per-statement timeout |

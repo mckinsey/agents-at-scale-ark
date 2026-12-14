@@ -1129,6 +1129,7 @@ var dispatchConditionTypes = []arkv1alpha1.QueryConditionType{
 	arkv1alpha1.QueryMemoryUnavailable,
 	arkv1alpha1.QueryMemoryDegraded,
 	arkv1alpha1.QueryResponseTruncated,
+	arkv1alpha1.QueryTraceStored,
 }
 
 func dispatchConditionsFrom(query *arkv1alpha1.Query) []metav1.Condition {
@@ -1331,6 +1332,7 @@ func (r *QueryReconciler) finalize(ctx context.Context, query *arkv1alpha1.Query
 		r.deleteBrokerMessages(ctx, query),
 		r.deleteBrokerEvents(ctx, query),
 		r.deleteBrokerSessionQuery(ctx, query),
+		r.deleteBrokerQueryTrace(ctx, query),
 	)
 }
 
@@ -1845,6 +1847,8 @@ func (r *QueryReconciler) handleQueryDispatch(
 	// here silently loses the result. We surface it (the write itself already
 	// retries transient failures); we must not return it, or executeQueryAsync
 	// would flip this successful query to error.
+	r.storeQueryTrace(opCtx, obj)
+
 	if err := r.persistTerminalResult(opCtx, obj, queryStatus, duration); err != nil {
 		log.Error(err, "failed to persist terminal query status; query will be re-reconciled",
 			"query", obj.Name, "status", queryStatus)

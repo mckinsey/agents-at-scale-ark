@@ -7,6 +7,7 @@ import {createMessageStream} from '../src/brokers/stream/message-stream-factory.
 import {createChunkStream} from '../src/brokers/stream/chunk-stream-factory.js';
 import {createEventStream} from '../src/brokers/stream/event-stream-factory.js';
 import {createSessionsStorage} from '../src/brokers/sessions/sessions-storage-factory.js';
+import {createQueryTraceStorage} from '../src/brokers/query-traces/query-trace-storage-factory.js';
 
 class MemorySink extends Writable {
   public readonly lines: string[] = [];
@@ -29,6 +30,7 @@ describe('request-id middleware', () => {
       chunkStream: createChunkStream(config, logger),
       eventStream: createEventStream(config, logger),
       sessionsStorage: createSessionsStorage(config, logger),
+      queryTraceStorage: createQueryTraceStorage(config, logger),
     });
 
     const res = await request(app)
@@ -50,6 +52,7 @@ describe('request-id middleware', () => {
       chunkStream: createChunkStream(config, logger),
       eventStream: createEventStream(config, logger),
       sessionsStorage: createSessionsStorage(config, logger),
+      queryTraceStorage: createQueryTraceStorage(config, logger),
     });
 
     const res = await request(app).get('/health');
@@ -72,6 +75,7 @@ describe('request-id middleware', () => {
       chunkStream: createChunkStream(config, logger),
       eventStream: createEventStream(config, logger),
       sessionsStorage: createSessionsStorage(config, logger),
+      queryTraceStorage: createQueryTraceStorage(config, logger),
     });
 
     await request(app).get('/health').set('X-Request-ID', 'log-correlation-1');

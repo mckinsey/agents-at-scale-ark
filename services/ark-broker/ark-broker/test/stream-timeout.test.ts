@@ -6,6 +6,7 @@ import {createMessageStream} from '../src/brokers/stream/message-stream-factory.
 import {createChunkStream} from '../src/brokers/stream/chunk-stream-factory.js';
 import {createEventStream} from '../src/brokers/stream/event-stream-factory.js';
 import {createSessionsStorage} from '../src/brokers/sessions/sessions-storage-factory.js';
+import {createQueryTraceStorage} from '../src/brokers/query-traces/query-trace-storage-factory.js';
 
 const config = loadConfig({STREAM_IDLE_TIMEOUT_MS: '1000'});
 const logger = createLogger({level: 'silent', pretty: false});
@@ -17,6 +18,7 @@ const {app} = buildApp({
   chunkStream: createChunkStream(config, logger),
   eventStream: createEventStream(config, logger),
   sessionsStorage: createSessionsStorage(config, logger),
+  queryTraceStorage: createQueryTraceStorage(config, logger),
 });
 
 describe('Stream Timeout', () => {

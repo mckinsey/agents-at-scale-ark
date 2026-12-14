@@ -7,6 +7,7 @@ export type CacheSizeSources = {
   events?: () => number;
   sessions?: () => number;
   sessionQueries?: () => number;
+  queryTraces?: () => number;
 };
 
 const GAUGES: Record<keyof CacheSizeSources, {name: string; help: string}> = {
@@ -33,6 +34,10 @@ const GAUGES: Record<keyof CacheSizeSources, {name: string; help: string}> = {
   sessionQueries: {
     name: 'broker_session_queries_count',
     help: 'Queries held across all sessions in the in-process sessions index',
+  },
+  queryTraces: {
+    name: 'broker_query_traces_count',
+    help: 'Query traces currently held in the in-process query trace store',
   },
 };
 

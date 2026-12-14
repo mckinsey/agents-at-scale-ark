@@ -402,7 +402,7 @@ func TestFinalize_RunsEverySessionCleanupDespiteAFailure(t *testing.T) {
 	for p := range brokerPaths {
 		paths = append(paths, p)
 	}
-	assert.ElementsMatch(t, []string{"/events/query-uid-123", "/sessions/queries/my-query"}, paths)
+	assert.ElementsMatch(t, []string{"/events/query-uid-123", "/sessions/queries/my-query", "/query-traces/query-uid-123"}, paths)
 }
 
 func TestResolveBrokerEndpoint_DefaultUsesRoutingDiscovery(t *testing.T) {

@@ -260,6 +260,40 @@ curl "http://localhost:8080/sessions?limit=10&status=active"
 }
 ```
 
+## Query traces
+
+The full message trace of each finished Query — every assistant message, tool call and tool result — keyed by the Query UID. The controller writes it once when the query finishes, before `status.response.raw` is bounded, and sets the Query's `TraceStored` condition. Deleting the Query deletes its trace.
+
+Held in memory by default (`QUERY_TRACE_MAX_BYTES`, oldest evicted first). With `QUERY_TRACE_BACKEND=postgres` traces are stored in the `query_traces` table and survive restarts. Either way a trace expires after `QUERY_TRACE_TTL_SECONDS` (30 days).
+
+```
+PUT    /query-traces/{queryUid}
+GET    /query-traces/{queryUid}
+DELETE /query-traces/{queryUid}
+```
+
+`PUT` replaces the stored trace; its body limit is `QUERY_TRACE_MAX_BODY_BYTES` (32 MiB), not the 10 MB of the other routes. `GET` answers `404` when no trace is stored.
+
+```bash
+curl "http://localhost:8080/query-traces/0b4f6c1e-5d2a-4c7e-9a1b-3f8e2d6c4a10"
+```
+
+```json
+{
+  "query_uid": "0b4f6c1e-5d2a-4c7e-9a1b-3f8e2d6c4a10",
+  "namespace": "default",
+  "query_name": "my-query",
+  "conversation_id": "conv-1",
+  "message_count": 3,
+  "stored_at": "2026-12-14T10:00:00.000Z",
+  "messages": [
+    {"role": "assistant", "content": "", "tool_calls": [{"id": "call-1", "type": "function", "function": {"name": "get-catalog", "arguments": "{}"}}]},
+    {"role": "tool", "tool_call_id": "call-1", "content": "..."},
+    {"role": "assistant", "content": "Here is the catalog."}
+  ]
+}
+```
+
 ## Endpoint reference
 
 | Domain | Endpoints |
@@ -270,4 +304,5 @@ curl "http://localhost:8080/sessions?limit=10&status=active"
 | Traces | `POST /v1/traces` (OTLP), `GET /traces`, `GET /traces/{traceId}` |
 | Events | `GET`/`POST` `/events`, `GET`/`DELETE` `/events/{queryId}` |
 | Sessions | `GET`/`POST` `/sessions`, `GET /sessions/{sessionId}`, `DELETE /sessions/queries/{queryId}` |
+| Query traces | `PUT`/`GET`/`DELETE` `/query-traces/{queryUid}` |
 | Health | `GET /health` (liveness), `GET /readyz` (readiness) |

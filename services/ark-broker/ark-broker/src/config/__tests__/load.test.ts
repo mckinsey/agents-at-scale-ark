@@ -25,6 +25,11 @@ describe('loadConfig', () => {
     expect(cfg.backends.chunk).toBe('memory');
     expect(cfg.backends.sessions).toBe('memory');
     expect(cfg.backends.sessionsVisibilityTtlSeconds).toBe(2592000);
+    expect(cfg.backends.queryTrace).toBe('memory');
+    expect(cfg.limits.queryTraceTtlSeconds).toBe(2592000);
+    expect(cfg.limits.queryTraceMaxBytes).toBe(104857600);
+    expect(cfg.limits.queryTraceMaxBodyBytes).toBe(33554432);
+    expect(cfg.persistence.queryTraceFilePath).toBeUndefined();
     expect(cfg.database.url).toBeUndefined();
     expect(cfg.database.poolMax).toBe(10);
     expect(cfg.database.connectTimeoutMs).toBe(10000);
@@ -359,6 +364,31 @@ describe('loadConfig', () => {
     it('falls back to REDIS_STREAM_TTL_SECONDS when CHUNK_TTL_SECONDS is unset', () => {
       const cfg = loadConfig({REDIS_STREAM_TTL_SECONDS: '7200'});
       expect(cfg.limits.chunkTtlSeconds).toBe(7200);
+    });
+  });
+
+  describe('query trace store', () => {
+    it('reads the backend, limits, TTL and file path', () => {
+      const cfg = loadConfig({
+        QUERY_TRACE_BACKEND: 'postgres',
+        DATABASE_URL: 'postgres://localhost/ark',
+        QUERY_TRACE_MAX_BYTES: '2048',
+        QUERY_TRACE_MAX_BODY_BYTES: '1024',
+        QUERY_TRACE_TTL_SECONDS: '60',
+        QUERY_TRACE_FILE_PATH: '/tmp/qt.jsonl',
+      });
+
+      expect(cfg.backends.queryTrace).toBe('postgres');
+      expect(cfg.limits.queryTraceTtlSeconds).toBe(60);
+      expect(cfg.limits.queryTraceMaxBytes).toBe(2048);
+      expect(cfg.limits.queryTraceMaxBodyBytes).toBe(1024);
+      expect(cfg.persistence.queryTraceFilePath).toBe('/tmp/qt.jsonl');
+    });
+
+    it('requires DATABASE_URL for the postgres backend', () => {
+      expect(() => loadConfig({QUERY_TRACE_BACKEND: 'postgres'})).toThrow(
+        /QUERY_TRACE_BACKEND=postgres/
+      );
     });
   });
 });

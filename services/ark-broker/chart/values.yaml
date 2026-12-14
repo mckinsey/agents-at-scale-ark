@@ -6,14 +6,17 @@
 # backends.message and backends.event to also be postgres, since sessions
 # are materialized from both
 # Chunk backend: memory (default) or redis
+# Query trace backend: memory (default) or postgres — the full message trace
+# of each finished Query, written by the controller
 backends:
   message: memory
   event: memory
   sessions: memory
   chunk: memory
+  queryTrace: memory
 
 # PostgreSQL connection — required when backends.message=postgres,
-# backends.event=postgres or backends.sessions=postgres
+# backends.event=postgres, backends.sessions=postgres or backends.queryTrace=postgres
 database:
   # Plain connection URL. Avoid in production — use urlSecretRef instead.
   url: ""
@@ -182,6 +185,12 @@ limits:
   traceMaxBytes: 33554432 # 32 MiB — OTEL spans
   # Retention window for streaming chunks, in seconds.
   chunkTtlSeconds: 3600
+  queryTraceMaxBytes: 104857600 # 100 MiB — full message traces of finished queries
+  # Largest single trace the controller can write, in bytes.
+  queryTraceMaxBodyBytes: 33554432
+  # Retention window for query traces, in seconds. A trace is also deleted
+  # together with its Query.
+  queryTraceTtlSeconds: 2592000
 
 # Prometheus ServiceMonitor for the broker's GET /metrics endpoint.
 # Requires the Prometheus Operator (monitoring.coreos.com/v1) in the cluster.
@@ -215,6 +224,8 @@ persistence:
   eventFileName: events.jsonl
   # Filename for the sessions data (single JSON object, not JSONL)
   sessionsFileName: sessions.json
+  # Filename for the query trace data (JSONL)
+  queryTraceFileName: querytraces.jsonl
   # Use existing PVC instead of creating a new one
   existingClaim: ""
 
