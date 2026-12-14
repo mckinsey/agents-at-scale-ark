@@ -31,6 +31,22 @@ class TestValidateOutputSchema(unittest.TestCase):
     def test_rejects_invalid_json(self):
         self.assertEqual(validate_output_schema("{not json"), INVALID_JSON_MESSAGE)
 
+    def test_rejects_non_standard_constants(self):
+        for constant in ("NaN", "Infinity", "-Infinity"):
+            with self.subTest(constant=constant):
+                value = '{"type": "object", "default": ' + constant + "}"
+                self.assertEqual(validate_output_schema(value), INVALID_JSON_MESSAGE)
+
+    def test_rejects_overflowing_numbers(self):
+        for number in ("1e400", "-1e400"):
+            with self.subTest(number=number):
+                value = '{"type": "object", "default": ' + number + "}"
+                self.assertEqual(validate_output_schema(value), INVALID_JSON_MESSAGE)
+
+    def test_accepts_finite_floats(self):
+        value = '{"type": "object", "properties": {"a": {"type": "number", "maximum": 1.5e10}}}'
+        self.assertIsNone(validate_output_schema(value))
+
     def test_rejects_non_object(self):
         for value in ("[]", '"text"', "1", "null"):
             with self.subTest(value=value):

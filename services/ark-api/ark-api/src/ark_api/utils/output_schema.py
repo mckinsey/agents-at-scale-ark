@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 from typing import Any
 
 JSON_SCHEMA_TYPES = frozenset(
@@ -14,6 +15,17 @@ EMPTY_MESSAGE = "The schema must not be empty."
 INVALID_JSON_MESSAGE = "Enter valid JSON."
 NOT_OBJECT_MESSAGE = "The schema must be a JSON object."
 ROOT_TYPE_MESSAGE = 'The root schema must have "type": "object".'
+
+
+def _reject_constant(name: str) -> Any:
+    raise ValueError(f"Invalid JSON constant: {name}")
+
+
+def _parse_finite_float(text: str) -> float:
+    number = float(text)
+    if not math.isfinite(number):
+        raise ValueError(f"Number out of range: {text}")
+    return number
 
 
 def _find_type_error(schema_type: Any, path: str) -> str | None:
@@ -78,7 +90,11 @@ def validate_output_schema(value: str) -> str | None:
     if not value.strip():
         return EMPTY_MESSAGE
     try:
-        parsed = json.loads(value)
+        parsed = json.loads(
+            value,
+            parse_constant=_reject_constant,
+            parse_float=_parse_finite_float,
+        )
     except ValueError:
         return INVALID_JSON_MESSAGE
     if not isinstance(parsed, dict):
