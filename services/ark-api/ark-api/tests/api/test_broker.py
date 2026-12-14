@@ -791,6 +791,14 @@ class TestWatchChunksUntilTerminal(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(self.error_payload(events[0])["message"], "Query execution failed: No error details available")
 
+    async def test_cancelled_closes_with_done(self):
+        self.broker()
+        self.custom_api.get_namespaced_custom_object.return_value = query_object("cancelled")
+
+        events = await self.collect()
+
+        self.assertEqual(events, ["data: [DONE]\n\n"])
+
     async def test_canceled_closes_with_done(self):
         self.broker()
         self.custom_api.get_namespaced_custom_object.return_value = query_object("canceled")

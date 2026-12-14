@@ -175,3 +175,30 @@ describe('queriesService.cancel', () => {
       '/api/v1/queries/q-1/cancel', undefined, { params: { namespace: 'default' } });
   });
 });
+
+describe('queriesService.streamQueryStatus', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it.each(['done', 'error', 'cancelled', 'canceled'])(
+    'resolves as terminal on %s',
+    async phase => {
+      const query = { name: 'q-1', namespace: 'default', status: { phase } };
+      vi.mocked(apiClient.get).mockResolvedValueOnce(query);
+      const onUpdate = vi.fn();
+
+      const result = await queriesService.streamQueryStatus(
+        'default',
+        'q-1',
+        onUpdate,
+      );
+
+      expect(result).toEqual({ terminal: true, finalStatus: phase });
+      expect(onUpdate).toHaveBeenCalledWith(phase, query);
+      expect(apiClient.get).toHaveBeenCalledWith('/api/v1/queries/q-1', {
+        params: { namespace: 'default' },
+      });
+    },
+  );
+});
