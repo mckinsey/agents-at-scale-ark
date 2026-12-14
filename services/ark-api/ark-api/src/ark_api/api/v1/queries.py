@@ -21,7 +21,9 @@ from ...models.queries import (
     QueryCreateRequest,
     QueryUpdateRequest,
     QueryDetailResponse,
+    QueryTraceResponse,
 )
+from ...services.query_trace import read_query_trace
 from .exceptions import handle_k8s_errors
 
 router = APIRouter(
@@ -262,6 +264,16 @@ async def get_query(request: Request, query_name: str, namespace: Optional[str] 
         result = await ark_client.queries.a_get(query_name)
         
         return query_to_detail_response(result.to_dict())
+
+
+@router.get("/{query_name}/trace", response_model=QueryTraceResponse)
+@handle_k8s_errors(operation="get", resource_type="query")
+async def get_query_trace(request: Request, query_name: str, namespace: Optional[str] = Query(None, description=NAMESPACE_QUERY_DESCRIPTION), impersonation: Optional[ImpersonationConfig] = Depends(get_impersonation_config)) -> QueryTraceResponse:
+    """Get every message a query produced: the broker copy when one is stored, otherwise the bounded copy in the query status."""
+    async with with_ark_client(namespace, VERSION, impersonation=impersonation) as ark_client:
+        result = await ark_client.queries.a_get(query_name)
+
+        return await read_query_trace(ark_client, result.to_dict())
 
 
 @router.put("/{query_name}", response_model=QueryDetailResponse)

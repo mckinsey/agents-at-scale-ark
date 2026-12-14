@@ -664,6 +664,12 @@ func buildResponseMeta(state *executionState, execResult *ExecutionResult, respo
 			responseMeta["a2a"] = a2aMeta
 		}
 	}
+	if execResult != nil && execResult.TeamStop != nil {
+		responseMeta["teamStop"] = map[string]string{
+			"reason":  execResult.TeamStop.Reason,
+			"message": execResult.TeamStop.Message,
+		}
+	}
 	responseMeta["messages"] = json.RawMessage(serializeResponseMessages(responseMessages))
 	return responseMeta
 }

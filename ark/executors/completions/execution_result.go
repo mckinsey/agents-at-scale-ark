@@ -22,4 +22,5 @@ type ExecutionResult struct {
 	Messages    []Message
 	A2AResponse *arka2a.A2AResponse
 	Signal      Signal
+	TeamStop    *TeamStop
 }

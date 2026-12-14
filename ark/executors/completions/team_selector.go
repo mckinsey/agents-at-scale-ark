@@ -459,6 +459,7 @@ func (t *Team) handleMemberSelectionError(ctx context.Context, err error, newMes
 		warningContent := fmt.Sprintf("Selector returned invalid agent name: %s", invalidAgentErr.SelectedName)
 		warningMessage := NewSystemMessage(warningContent)
 		*newMessages = append(*newMessages, warningMessage)
+		t.stopWith(TeamStopInvalidSelection, warningContent)
 
 		StreamSystemMessage(ctx, t.eventStream, warningContent)
 		return true, nil
@@ -466,6 +467,7 @@ func (t *Team) handleMemberSelectionError(ctx context.Context, err error, newMes
 		warningContent := "Selector agent did not use the select-next-speaker tool"
 		warningMessage := NewSystemMessage(warningContent)
 		*newMessages = append(*newMessages, warningMessage)
+		t.stopWith(TeamStopNoSelection, warningContent)
 
 		StreamSystemMessage(ctx, t.eventStream, warningContent)
 		return true, nil
@@ -530,8 +532,9 @@ func (t *Team) completeTurnOnSuccess(ctx context.Context, tel turnTelemetry) {
 
 func (t *Team) checkAndHandleMaxTurns(turn int, newMessages *[]Message) bool {
 	if t.MaxTurns != nil && turn+1 >= *t.MaxTurns {
-		maxTurnsMessage := NewSystemMessage(fmt.Sprintf("Team conversation reached maximum turns limit (%d)", *t.MaxTurns))
-		*newMessages = append(*newMessages, maxTurnsMessage)
+		maxTurnsContent := fmt.Sprintf("Team conversation reached maximum turns limit (%d)", *t.MaxTurns)
+		*newMessages = append(*newMessages, NewSystemMessage(maxTurnsContent))
+		t.stopWith(TeamStopMaxTurnsReached, maxTurnsContent)
 		return true
 	}
 	return false

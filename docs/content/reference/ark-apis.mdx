@@ -149,6 +149,28 @@ The completed query looks like this (fields are flat, not nested under `spec`/`m
 | `timeout` | No | Query timeout, e.g. `"5m"` |
 | `metadata.annotations` | No | Custom Kubernetes annotations on the query |
 
+
+### Read every message of a query
+
+`GET /v1/queries/{name}/trace` returns every message the query produced — assistant messages, tool calls and tool results. It reads the full trace from the broker when the Query's `TraceStored` condition is `True`, and otherwise falls back to `status.response.raw`, which is capped at 512 KiB.
+
+```bash
+curl "http://localhost:8000/v1/queries/my-query/trace?namespace=default"
+```
+
+```json
+{
+  "name": "my-query",
+  "namespace": "default",
+  "source": "broker",
+  "complete": true,
+  "storedAt": "2026-12-14T10:00:00.000Z",
+  "messages": [{"role": "assistant", "content": "Here is the catalog."}]
+}
+```
+
+`source` is `broker` or `status`. `complete` is `false` when the messages come from a truncated status or only the final answer is available.
+
 ### Conversations
 
 Pass the `conversationId` returned in `status.conversationId` to a later query to continue the thread — the memory service manages history automatically.
@@ -226,7 +248,7 @@ Standard CRUD (`GET`/`POST` on the collection, `GET`/`PUT`/`DELETE` on the item)
 
 | Purpose | Endpoints |
 |---------|-----------|
-| Queries | `GET`/`POST` `/v1/queries`, `GET`/`PUT`/`DELETE` `/v1/queries/{name}`, `PATCH /v1/queries/{name}/cancel` |
+| Queries | `GET`/`POST` `/v1/queries`, `GET`/`PUT`/`DELETE` `/v1/queries/{name}`, `GET /v1/queries/{name}/trace`, `PATCH /v1/queries/{name}/cancel` |
 | Conversations | `GET`/`DELETE` `/v1/conversations`, `DELETE /v1/conversations/{id}`, `DELETE /v1/conversations/{id}/queries/{query_id}/messages` |
 | Memory messages | `GET /v1/memory-messages`, `GET /v1/memories/{name}/conversations/{id}/messages` |
 

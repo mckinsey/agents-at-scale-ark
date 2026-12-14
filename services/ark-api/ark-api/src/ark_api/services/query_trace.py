@@ -1,0 +1,92 @@
+"""Message trace of a Query, read from the broker when stored there and from the Query status otherwise."""
+import json
+import logging
+import os
+from typing import Any, Dict, List, Optional, Tuple
+
+import httpx
+
+from ..models.queries import QueryTraceResponse
+from ..utils.memory_client import get_all_memory_resources
+from ..utils.url_validation import build_safe_url
+
+logger = logging.getLogger(__name__)
+
+BROKER_TRACE_TIMEOUT_SECONDS = float(os.getenv("BROKER_TRACE_TIMEOUT_SECONDS", "10"))
+BROKER_MEMORY_NAME = "default"
+CONDITION_TRACE_STORED = "TraceStored"
+CONDITION_RESPONSE_TRUNCATED = "ResponseTruncated"
+
+
+def condition_is_true(status: Dict[str, Any], condition_type: str) -> bool:
+    return any(
+        condition.get("type") == condition_type and condition.get("status") == "True"
+        for condition in status.get("conditions") or []
+    )
+
+
+def trace_from_status(status: Dict[str, Any]) -> Tuple[List[Any], bool]:
+    response = status.get("response") or {}
+    raw = response.get("raw") or ""
+    try:
+        messages = json.loads(raw) if raw else None
+    except json.JSONDecodeError:
+        messages = None
+    if isinstance(messages, list):
+        return messages, not condition_is_true(status, CONDITION_RESPONSE_TRUNCATED)
+    content = response.get("content")
+    if content:
+        return [{"role": "assistant", "content": content}], False
+    return [], False
+
+
+async def broker_address(ark_client) -> Optional[str]:
+    memories = await get_all_memory_resources(ark_client, BROKER_MEMORY_NAME)
+    if not memories:
+        return None
+    address = (memories[0].get("status") or {}).get("lastResolvedAddress")
+    return address.rstrip("/") if address else None
+
+
+async def read_broker_trace(ark_client, query_uid: str) -> Optional[Dict[str, Any]]:
+    try:
+        address = await broker_address(ark_client)
+        if not address:
+            return None
+        async with httpx.AsyncClient(timeout=BROKER_TRACE_TIMEOUT_SECONDS) as http:
+            response = await http.get(build_safe_url(address, "query-traces", query_uid))
+        if response.status_code != 200:
+            logger.warning(f"Broker answered {response.status_code} for a query trace")
+            return None
+        trace = response.json()
+        return trace if isinstance(trace.get("messages"), list) else None
+    except Exception as e:
+        logger.warning(f"Failed to read a query trace from the broker: {type(e).__name__}")
+        return None
+
+
+async def read_query_trace(ark_client, query: Dict[str, Any]) -> QueryTraceResponse:
+    metadata = query["metadata"]
+    status = query.get("status") or {}
+    uid = metadata.get("uid")
+
+    if uid and condition_is_true(status, CONDITION_TRACE_STORED):
+        trace = await read_broker_trace(ark_client, uid)
+        if trace is not None:
+            return QueryTraceResponse(
+                name=metadata["name"],
+                namespace=metadata["namespace"],
+                source="broker",
+                complete=True,
+                messages=trace["messages"],
+                storedAt=trace.get("stored_at"),
+            )
+
+    messages, complete = trace_from_status(status)
+    return QueryTraceResponse(
+        name=metadata["name"],
+        namespace=metadata["namespace"],
+        source="status",
+        complete=complete,
+        messages=messages,
+    )

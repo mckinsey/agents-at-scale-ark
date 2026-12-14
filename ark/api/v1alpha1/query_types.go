@@ -26,6 +26,7 @@ const (
 	// before it was stored because it was too large for the Query object.
 	QueryResponseTruncated QueryConditionType = "ResponseTruncated"
 	QueryTraceStored       QueryConditionType = "TraceStored"
+	QueryTeamStoppedEarly  QueryConditionType = "TeamStoppedEarly"
 )
 
 const (

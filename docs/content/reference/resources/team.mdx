@@ -209,7 +209,20 @@ status:
 
 The `Available` condition flips to `False` when validation fails or a referenced member becomes unavailable. `kubectl describe team <name>` shows the underlying message.
 
-`maxTurns` reached during execution does **not** emit a Kubernetes event. Instead the runtime appends a system message to the conversation (`Team conversation reached maximum turns limit (N)`), the Query completes with `phase: done` (not an error), and the dashboard surfaces a `Maximum turns reached (N)` badge in the chat panel. To detect a maxTurns hit programmatically, parse `query.status.response.raw` (a JSON array of messages) and look for the marker string.
+`maxTurns` reached during execution does **not** emit a Kubernetes event. Instead the runtime appends a system message to the conversation (`Team conversation reached maximum turns limit (N)`), the Query completes with `phase: done` (not an error), and the dashboard surfaces a `Maximum turns reached (N)` badge in the chat panel. To detect a maxTurns hit programmatically, read the Query's `TeamStoppedEarly` condition:
+
+| Status | Reason | Meaning |
+|--------|--------|---------|
+| `True` | `MaxTurnsReached` | The team reached `maxTurns` |
+| `True` | `InvalidSelection` | The selector chose an agent that is not a member |
+| `True` | `NoSelection` | The selector did not call the select-next-speaker tool |
+| `False` | `Finished` | The team ended its conversation on its own |
+
+```bash
+kubectl get query team-q1 -o jsonpath='{.status.conditions[?(@.type=="TeamStoppedEarly")].reason}'
+```
+
+The condition is written for teams run by the default completions executor; teams on an external execution engine do not report it.
 
 ### Print columns
 
