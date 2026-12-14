@@ -21,7 +21,8 @@ const (
 	QueryMemoryUnavailable QueryConditionType = "MemoryUnavailable"
 	// QueryMemoryDegraded indicates that a Memory backend was reachable but
 	// reading the conversation history failed, so the query ran without it.
-	QueryMemoryDegraded QueryConditionType = "MemoryDegraded"
+	QueryMemoryDegraded    QueryConditionType = "MemoryDegraded"
+	QueryResponseTruncated QueryConditionType = "ResponseTruncated"
 )
 
 const (
