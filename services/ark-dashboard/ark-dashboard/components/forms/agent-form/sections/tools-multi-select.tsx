@@ -1,5 +1,6 @@
 'use client';
 
+import type { Combobox as ComboboxPrimitive } from '@base-ui/react';
 import { useMemo } from 'react';
 
 import { NumericBadge } from '@/components/ui/badge';
@@ -67,7 +68,11 @@ export function ToolsMultiSelect({
 
   // Combobox reports the full next selection; diff it against the current
   // selection and forward each change to the existing per-tool toggle handler.
-  const handleValueChange = (next: Tool[]) => {
+  const handleValueChange = (
+    next: Tool[],
+    eventDetails: ComboboxPrimitive.Root.ChangeEventDetails,
+  ) => {
+    if (eventDetails.reason === 'escape-key') return;
     const nextNames = new Set(next.map(tool => tool.name));
     const prevNames = new Set(selectedTools.map(tool => tool.name));
     next.forEach(tool => {
