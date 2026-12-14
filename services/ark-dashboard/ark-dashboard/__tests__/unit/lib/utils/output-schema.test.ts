@@ -121,30 +121,68 @@ describe('validateOutputSchema', () => {
   });
 });
 
-function nestedSchema(levels: number, leaf: string): string {
+function nestedProperties(levels: number): string {
+  const inner = levels - 1;
   return (
-    '{"type":"object","properties":{"a":'.repeat(levels) +
-    leaf +
-    '}}'.repeat(levels)
+    '{"type":"object","properties":{"a":'.repeat(inner) +
+    '{"type":"string"}' +
+    '}}'.repeat(inner)
+  );
+}
+
+function nestedItems(levels: number): string {
+  const inner = levels - 2;
+  return (
+    '{"type":"object","properties":{"a":' +
+    '{"type":"array","items":'.repeat(inner) +
+    '{"type":"string"}' +
+    '}'.repeat(inner) +
+    '}}'
   );
 }
 
 describe('validateOutputSchema nesting depth', () => {
-  it('rejects deeply nested schemas without throwing', () => {
-    expect(validateOutputSchema(nestedSchema(1500, '{"type":"string"}'))).toBe(
+  it('accepts a schema at the depth limit', () => {
+    expect(
+      validateOutputSchema(nestedProperties(OUTPUT_SCHEMA_MAX_NESTING_DEPTH)),
+    ).toBeNull();
+  });
+
+  it('rejects a schema past the depth limit', () => {
+    expect(
+      validateOutputSchema(
+        nestedProperties(OUTPUT_SCHEMA_MAX_NESTING_DEPTH + 1),
+      ),
+    ).toBe(OUTPUT_SCHEMA_TOO_DEEP_MESSAGE);
+  });
+
+  it('counts items levels like properties levels', () => {
+    expect(
+      validateOutputSchema(nestedItems(OUTPUT_SCHEMA_MAX_NESTING_DEPTH)),
+    ).toBeNull();
+    expect(
+      validateOutputSchema(nestedItems(OUTPUT_SCHEMA_MAX_NESTING_DEPTH + 1)),
+    ).toBe(OUTPUT_SCHEMA_TOO_DEEP_MESSAGE);
+  });
+
+  it('rejects very deep schemas without throwing', () => {
+    expect(validateOutputSchema(nestedProperties(1500))).toBe(
       OUTPUT_SCHEMA_TOO_DEEP_MESSAGE,
     );
   });
 
-  it('accepts schemas within the depth limit', () => {
-    const levels = OUTPUT_SCHEMA_MAX_NESTING_DEPTH / 2 - 1;
-    expect(
-      validateOutputSchema(nestedSchema(levels, '{"type":"object"}')),
-    ).toBeNull();
+  it('reports malformed deep JSON as invalid', () => {
+    const value = nestedProperties(OUTPUT_SCHEMA_MAX_NESTING_DEPTH + 1).slice(
+      0,
+      -1,
+    );
+    expect(validateOutputSchema(value)).toBe(
+      OUTPUT_SCHEMA_INVALID_JSON_MESSAGE,
+    );
   });
 
-  it('ignores brackets inside strings', () => {
-    const value = `{"type":"object","description":"${'{['.repeat(200)}\\""}`;
+  it('ignores the depth of non-schema values', () => {
+    const value = `{"type":"object","default":${'['.repeat(200)}${']'.repeat(200)}}`;
     expect(validateOutputSchema(value)).toBeNull();
   });
 });
@@ -159,6 +197,12 @@ describe('formatOutputSchema', () => {
   it('returns invalid or empty input unchanged', () => {
     expect(formatOutputSchema('{"type":')).toBe('{"type":');
     expect(formatOutputSchema('')).toBe('');
+  });
+
+  it('returns input unchanged when it is too deep to stringify', () => {
+    const depth = 10000;
+    const value = `{"type":"object","default":${'['.repeat(depth)}${']'.repeat(depth)}}`;
+    expect(formatOutputSchema(value)).toBe(value);
   });
 });
 

@@ -68,28 +68,51 @@ class TestValidateOutputSchema(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertEqual(validate_output_schema(value), expected)
 
-    def test_rejects_deeply_nested_schema(self):
-        depth = 1500
-        value = (
-            '{"type":"object","properties":{"a":' * depth
-            + '{"type":"string"}'
-            + "}}" * depth
-        )
-        self.assertEqual(validate_output_schema(value), TOO_DEEP_MESSAGE)
-
     def test_accepts_schema_at_depth_limit(self):
-        depth = MAX_NESTING_DEPTH // 2
-        value = (
-            '{"type":"object","properties":{"a":' * (depth - 1)
-            + '{"type":"object"}'
-            + "}}" * (depth - 1)
+        self.assertIsNone(validate_output_schema(_nested_properties(MAX_NESTING_DEPTH)))
+
+    def test_rejects_schema_past_depth_limit(self):
+        self.assertEqual(
+            validate_output_schema(_nested_properties(MAX_NESTING_DEPTH + 1)),
+            TOO_DEEP_MESSAGE,
         )
+
+    def test_counts_items_levels_like_properties_levels(self):
+        self.assertIsNone(validate_output_schema(_nested_items(MAX_NESTING_DEPTH)))
+        self.assertEqual(
+            validate_output_schema(_nested_items(MAX_NESTING_DEPTH + 1)),
+            TOO_DEEP_MESSAGE,
+        )
+
+    def test_rejects_schema_too_deep_to_parse(self):
+        self.assertEqual(
+            validate_output_schema(_nested_properties(1500)), TOO_DEEP_MESSAGE
+        )
+
+    def test_rejects_malformed_deep_json_as_invalid(self):
+        value = _nested_properties(MAX_NESTING_DEPTH + 1)[:-1]
+        self.assertEqual(validate_output_schema(value), INVALID_JSON_MESSAGE)
+
+    def test_ignores_depth_of_non_schema_values(self):
+        value = '{"type": "object", "default": ' + "[" * 200 + "]" * 200 + "}"
         self.assertIsNone(validate_output_schema(value))
 
-    def test_ignores_brackets_inside_strings(self):
-        value = '{"type": "object", "description": "' + "{[" * 200 + '\\"' + '"}'
-        self.assertIsNone(validate_output_schema(value))
+
+def _nested_properties(levels: int) -> str:
+    inner = levels - 1
+    return (
+        '{"type":"object","properties":{"a":' * inner
+        + '{"type":"string"}'
+        + "}}" * inner
+    )
 
 
-if __name__ == "__main__":
-    unittest.main()
+def _nested_items(levels: int) -> str:
+    inner = levels - 2
+    return (
+        '{"type":"object","properties":{"a":'
+        + '{"type":"array","items":' * inner
+        + '{"type":"string"}'
+        + "}" * inner
+        + "}}"
+    )
