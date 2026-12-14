@@ -146,8 +146,11 @@ type A2AMetadata struct {
 type Response struct {
 	Target  QueryTarget `json:"target,omitempty"`
 	Content string      `json:"content,omitempty"`
-	Raw     string      `json:"raw,omitempty"`
-	Phase   string      `json:"phase,omitempty"`
+	// Raw holds the messages of this run as a JSON array. When the TraceStored
+	// condition is True it holds only the final answer; read the full trace with
+	// GET /v1/queries/{name}/trace.
+	Raw   string `json:"raw,omitempty"`
+	Phase string `json:"phase,omitempty"`
 	// +kubebuilder:validation:Optional
 	// A2A contains optional A2A protocol metadata (contextId, taskId)
 	A2A *A2AMetadata `json:"a2a,omitempty"`

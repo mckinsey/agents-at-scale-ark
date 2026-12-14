@@ -107,6 +107,18 @@ class TestQueryTrace(unittest.TestCase):
         self.assertEqual(body["messages"], TOOL_TRACE)
 
     @patch("ark_api.services.query_trace.httpx.AsyncClient")
+    def test_marks_the_answer_only_status_as_incomplete_when_the_broker_lost_the_trace(self, async_client):
+        async_client.return_value = broker_client(status_code=404)
+        answer_only = json.dumps([{"role": "assistant", "content": "answer"}])
+        self.given_query(query_dict([condition("TraceStored")], raw=answer_only))
+
+        body = self.client.get("/v1/queries/q1/trace").json()
+
+        self.assertEqual(body["source"], "status")
+        self.assertFalse(body["complete"])
+        self.assertEqual(body["messages"], [{"role": "assistant", "content": "answer"}])
+
+    @patch("ark_api.services.query_trace.httpx.AsyncClient")
     def test_falls_back_to_the_status_when_the_broker_is_unreachable(self, async_client):
         http = broker_client()
         http.get = AsyncMock(side_effect=Exception("connection refused"))

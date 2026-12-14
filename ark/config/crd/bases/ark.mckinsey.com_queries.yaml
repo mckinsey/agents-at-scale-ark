@@ -506,6 +506,10 @@ spec:
                   phase:
                     type: string
                   raw:
+                    description: |-
+                      Raw holds the messages of this run as a JSON array. When the TraceStored
+                      condition is True it holds only the final answer; read the full trace with
+                      GET /v1/queries/{name}/trace.
                     type: string
                   target:
                     properties:

@@ -39,7 +39,8 @@ def trace_from_status(status: Dict[str, Any]) -> Tuple[List[Any], bool]:
     except json.JSONDecodeError:
         messages = None
     if isinstance(messages, list):
-        return messages, not condition_is_true(status, CONDITION_RESPONSE_TRUNCATED)
+        shortened = condition_is_true(status, CONDITION_RESPONSE_TRUNCATED) or condition_is_true(status, CONDITION_TRACE_STORED)
+        return messages, not shortened
     content = response.get("content")
     if content:
         return [{"role": "assistant", "content": content}], False

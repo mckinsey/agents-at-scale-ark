@@ -95,6 +95,8 @@ func TestStoreQueryTraceWritesTheFullTrace(t *testing.T) {
 	require.NotNil(t, cond)
 	assert.Equal(t, metav1.ConditionTrue, cond.Status)
 	assert.Equal(t, reasonTraceStored, cond.Reason)
+	assert.Equal(t, buildFallbackRaw("final answer"), q.Status.Response.Raw, "raw keeps only the answer once the trace is stored")
+	assert.Equal(t, "final answer", q.Status.Response.Content)
 }
 
 func TestStoreQueryTraceReportsAMissingBroker(t *testing.T) {
@@ -103,6 +105,7 @@ func TestStoreQueryTraceReportsAMissingBroker(t *testing.T) {
 
 	r.storeQueryTrace(context.Background(), q)
 
+	assert.Equal(t, toolTrace(10, 1), q.Status.Response.Raw)
 	cond := traceCondition(t, q)
 	require.NotNil(t, cond)
 	assert.Equal(t, metav1.ConditionFalse, cond.Status)
@@ -144,6 +147,7 @@ func TestStoreQueryTraceGivesUpAfterTheLastAttempt(t *testing.T) {
 	r.storeQueryTrace(context.Background(), q)
 
 	assert.Equal(t, queryTraceWriteAttempts, broker.calls())
+	assert.Equal(t, toolTrace(10, 1), q.Status.Response.Raw, "raw keeps the messages when the trace is not stored")
 	cond := traceCondition(t, q)
 	assert.Equal(t, metav1.ConditionFalse, cond.Status)
 	assert.Equal(t, reasonTraceWriteFailed, cond.Reason)
@@ -170,7 +174,7 @@ func TestStoreQueryTraceDoesNotRetryPermanentErrors(t *testing.T) {
 	}
 }
 
-func TestQueryTraceKeepsTheFullTraceWhileTheStatusIsBounded(t *testing.T) {
+func TestQueryTraceLeavesOnlyTheAnswerInTheStatus(t *testing.T) {
 	broker, url := newTraceBroker(t)
 	raw := toolTrace(200_000, 4)
 	q := traceQuery(raw)
@@ -187,7 +191,9 @@ func TestQueryTraceKeepsTheFullTraceWhileTheStatusIsBounded(t *testing.T) {
 	require.NoError(t, json.Unmarshal(broker.bodies[0], &sent))
 	assert.JSONEq(t, raw, string(sent.Messages))
 	got := getQuery(t, c)
-	assert.LessOrEqual(t, responseSize(got.Status.Response), 64*1024)
+	assert.Equal(t, buildFallbackRaw("final answer"), got.Status.Response.Raw)
+	assert.Nil(t, meta.FindStatusCondition(got.Status.Conditions, string(arkv1alpha1.QueryResponseTruncated)),
+		"an answer-only status needs no truncation")
 	stored := meta.FindStatusCondition(got.Status.Conditions, string(arkv1alpha1.QueryTraceStored))
 	require.NotNil(t, stored, "the condition must survive the status refetch")
 	assert.Equal(t, metav1.ConditionTrue, stored.Status)

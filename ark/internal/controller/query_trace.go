@@ -120,7 +120,10 @@ func (r *QueryReconciler) storeQueryTrace(ctx context.Context, query *arkv1alpha
 	}
 
 	r.setConditionTraceStored(query, true, reasonTraceStored,
-		fmt.Sprintf("the full message trace (%d bytes) is stored in the broker", len(messages)))
+		fmt.Sprintf("the full message trace (%d bytes) is stored in the broker; status.response.raw holds the final answer only", len(messages)))
+	answerOnly := *query.Status.Response
+	answerOnly.Raw = buildFallbackRaw(answerOnly.Content)
+	query.Status.Response = &answerOnly
 }
 
 func putQueryTrace(ctx context.Context, endpoint, queryUID string, body []byte) error {
