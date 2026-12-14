@@ -134,16 +134,30 @@ class TestLifecycle(PoolTestCase):
         jane.close.assert_not_awaited()
         self.assertIs(await self._async_client(pool, JANE), jane)
 
-    async def test_does_not_close_a_client_while_a_request_holds_it(self):
+    async def test_keeps_clients_in_use_when_the_pool_is_full(self):
         pool = KubernetesClientPool(max_identities=1, idle_seconds=300)
 
         async with pool.async_api_client(JANE) as held:
-            await self._async_client(pool, BOB)
+            bob = await self._async_client(pool, BOB)
             await asyncio.sleep(0)
             held.close.assert_not_awaited()
+            self.assertIs(await self._async_client(pool, JANE), held, "a busy client is still reused")
 
+        self.assertEqual(self.mock_async_factory.call_count, 2)
+        await self._async_client(pool, None)
         await asyncio.sleep(0)
         held.close.assert_awaited_once()
+        bob.close.assert_awaited_once()
+
+    async def test_shrinks_back_to_the_cap_once_clients_are_idle(self):
+        pool = KubernetesClientPool(max_identities=2, idle_seconds=300)
+        async with pool.async_api_client(JANE), pool.async_api_client(BOB):
+            await self._async_client(pool, None)
+        self.assertEqual(len(pool._entries), 3)
+
+        await self._async_client(pool, ImpersonationConfig(username="carol@acme.com", groups=[]))
+
+        self.assertEqual(len(pool._entries), 2)
 
     async def test_does_not_expire_a_client_in_use(self):
         pool = KubernetesClientPool(max_identities=10, idle_seconds=300)
@@ -271,6 +285,38 @@ class TestConfiguration(unittest.TestCase):
                 k8s_clients._pool = None
                 with self.assertRaises(ValueError):
                     get_client_pool()
+
+
+class TestPoolStartup(unittest.IsolatedAsyncioTestCase):
+
+    def setUp(self):
+        self.addCleanup(setattr, k8s_clients, "_pool", None)
+        k8s_clients._pool = None
+        manager = MagicMock()
+        manager.initialize = AsyncMock()
+        manager.shutdown = AsyncMock()
+        for patcher in (
+            patch("ark_api.main.init_k8s", AsyncMock()),
+            patch("ark_api.main.setup_telemetry"),
+            patch("ark_api.main.start_api_key_reaper", return_value=None),
+            patch("ark_api.main.get_a2a_manager", return_value=manager),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    async def test_builds_the_pool_at_startup(self):
+        from ark_api.main import app, lifespan
+
+        async with lifespan(app):
+            self.assertIsNotNone(k8s_clients._pool)
+
+    async def test_invalid_configuration_fails_startup(self):
+        from ark_api.main import app, lifespan
+
+        with patch.dict(os.environ, {"ARK_API_K8S_CLIENT_MAX_IDENTITIES": "zero"}):
+            with self.assertRaises(ValueError):
+                async with lifespan(app):
+                    pass
 
 
 if __name__ == "__main__":

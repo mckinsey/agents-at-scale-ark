@@ -105,8 +105,9 @@ class KubernetesClientPool:
     def _make_room(self) -> None:
         while len(self._entries) >= self.max_identities:
             idle = next((k for k, e in self._entries.items() if e.leases == 0), None)
-            key = idle if idle is not None else next(iter(self._entries))
-            self._retire(self._entries.pop(key))
+            if idle is None:
+                return
+            self._retire(self._entries.pop(idle))
 
     def _retire(self, entry: _Entry) -> None:
         entry.retired = True
