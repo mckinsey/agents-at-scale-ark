@@ -14,7 +14,7 @@ name: Hotfix Release
 #
 # This workflow:
 #   1. tags v<version> at source_ref and creates the GitHub Release
-#   2. builds wheels, charts, ark-cli and fark FROM source_ref (stamped as the
+#   2. builds wheels, charts and ark-cli FROM source_ref (stamped as the
 #      stable version) and attaches them to the release
 #   3. triggers deploy.yml to build/publish containers from source_ref and push
 #      charts/npm/PyPI/pages + run installation verification
@@ -34,6 +34,30 @@ on:
         required: false
         default: ''
         type: string
+      deploy_containers:
+        description: 'Build & publish containers'
+        type: boolean
+        default: true
+      deploy_containers_to_latest:
+        description: 'Also tag published containers as latest'
+        type: boolean
+        default: true
+      deploy_helm_chart:
+        description: 'Publish Helm charts'
+        type: boolean
+        default: true
+      deploy_to_npm:
+        description: 'Publish ark-cli to npm'
+        type: boolean
+        default: true
+      deploy_to_pypi:
+        description: 'Publish wheels to PyPI'
+        type: boolean
+        default: true
+      deploy_to_pages:
+        description: 'Publish docs to GitHub Pages'
+        type: boolean
+        default: true
 
 permissions: {}
 
@@ -192,43 +216,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "${{ needs.tag-and-release.outputs.tag }}" out/ark-cli.tgz --clobber
 
-  release-fark:
-    needs: [tag-and-release]
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          ref: ${{ needs.tag-and-release.outputs.rc_sha }}
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-go@v5
-        with:
-          go-version: "1.26.9"
-          cache-dependency-path: tools/fark/go.sum
-      - name: Stamp stable version
-        run: bash scripts/stamp-version.sh "${{ needs.tag-and-release.outputs.stable }}"
-      - name: Run GoReleaser
-        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
-        with:
-          distribution: goreleaser
-          version: latest
-          args: release --clean --skip=publish
-          workdir: ./tools/fark
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GORELEASER_CURRENT_TAG: ${{ needs.tag-and-release.outputs.tag }}
-      - name: Attach fark binaries to release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          find ./tools/fark/dist -name "*.tar.gz" -o -name "*.zip" | while read -r a; do
-            gh release upload "${{ needs.tag-and-release.outputs.tag }}" "$a" --clobber
-          done
-          [ -f ./tools/fark/dist/checksums.txt ] && gh release upload "${{ needs.tag-and-release.outputs.tag }}" ./tools/fark/dist/checksums.txt --clobber || true
-
   # ---- Publish via the existing deploy pipeline, building images from source_ref ----
 
   trigger-deploy:
@@ -244,16 +231,31 @@ jobs:
       - name: Trigger Deploy (build from source_ref, publish as stable)
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.tag-and-release.outputs.tag }}
+          SOURCE_SHA: ${{ needs.tag-and-release.outputs.rc_sha }}
+          DEPLOY_CONTAINERS: ${{ inputs.deploy_containers }}
+          DEPLOY_CONTAINERS_TO_LATEST: ${{ inputs.deploy_containers_to_latest }}
+          DEPLOY_HELM_CHART: ${{ inputs.deploy_helm_chart }}
+          DEPLOY_TO_NPM: ${{ inputs.deploy_to_npm }}
+          DEPLOY_TO_PYPI: ${{ inputs.deploy_to_pypi }}
+          DEPLOY_TO_PAGES: ${{ inputs.deploy_to_pages }}
         run: |
+          # Run deploy.yml AS DEFINED AT THE HOTFIX TAG, not main's version. The
+          # build matrix lives in deploy.yml; main's may list images that do not
+          # exist in the hotfix tree (cut from an older stable), which would fail.
+          # Using the tag's deploy.yml keeps the matrix in step with source_ref.
+          # Context values are passed via env (not inlined into the command) to
+          # avoid interpolating expressions directly into the shell.
           gh workflow run deploy.yml \
-            --field ark_version="${{ needs.tag-and-release.outputs.tag }}" \
-            --field source_ref="${{ needs.tag-and-release.outputs.rc_sha }}" \
-            --field deploy_containers=true \
-            --field deploy_containers_to_latest=true \
-            --field deploy_helm_chart=true \
-            --field deploy_to_npm=true \
-            --field deploy_to_pypi=true \
-            --field deploy_to_pages=true
+            --ref "$TAG" \
+            --field ark_version="$TAG" \
+            --field source_ref="$SOURCE_SHA" \
+            --field deploy_containers="$DEPLOY_CONTAINERS" \
+            --field deploy_containers_to_latest="$DEPLOY_CONTAINERS_TO_LATEST" \
+            --field deploy_helm_chart="$DEPLOY_HELM_CHART" \
+            --field deploy_to_npm="$DEPLOY_TO_NPM" \
+            --field deploy_to_pypi="$DEPLOY_TO_PYPI" \
+            --field deploy_to_pages="$DEPLOY_TO_PAGES"
 
   # ---- Keep main's version past the hotfix so release-please never reuses it ----
 
