@@ -306,7 +306,7 @@ async def _query_status_events(
                 yield _sse_event("error", {"code": "query_deleted", "message": "Query was deleted"})
                 return
             except ApiException as e:
-                logger.warning(f"Stopped watching Query {query_name}: {e.status} {e.reason}")
+                logger.warning(f"Stopped watching a query: {e.status} {e.reason}")
                 yield _sse_event("error", {"code": "watch_failed", "status": e.status, "message": e.reason})
                 return
             terminal = is_terminal(query)

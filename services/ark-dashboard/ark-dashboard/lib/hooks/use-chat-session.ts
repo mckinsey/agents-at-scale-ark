@@ -1043,42 +1043,44 @@ export function useChatSession({
     const startTime = Date.now();
     const timeoutMs = 120000;
 
-    while (!pollingStopped) {
-      if (Date.now() - startTime > timeoutMs) {
-        updateChatMessages(prev => [
-          ...prev,
-          {
-            role: 'system',
-            content: 'Query timed out waiting for response after approval',
-          } as ExtendedChatMessage,
-        ]);
-        setIsProcessing(false);
-        break;
-      }
-
-      await changes.wait(2000);
-
-      try {
-        const result = await chatService.getQueryResult(namespace, queryName);
-
-        if (
-          result.status === 'input-required' &&
-          (await handleCascadingApproval(queryName))
-        ) {
+    try {
+      while (!pollingStopped) {
+        if (Date.now() - startTime > timeoutMs) {
+          updateChatMessages(prev => [
+            ...prev,
+            {
+              role: 'system',
+              content: 'Query timed out waiting for response after approval',
+            } as ExtendedChatMessage,
+          ]);
+          setIsProcessing(false);
           break;
         }
 
-        if (result.terminal) {
-          applyTerminalResult(result, messageIndex, queryName);
-          break;
+        await changes.wait(2000);
+
+        try {
+          const result = await chatService.getQueryResult(namespace, queryName);
+
+          if (
+            result.status === 'input-required' &&
+            (await handleCascadingApproval(queryName))
+          ) {
+            break;
+          }
+
+          if (result.terminal) {
+            applyTerminalResult(result, messageIndex, queryName);
+            break;
+          }
+        } catch (err) {
+          console.error('[HITL Debug] Error polling after approval:', err);
         }
-      } catch (err) {
-        console.error('[HITL Debug] Error polling after approval:', err);
       }
+    } finally {
+      changes.close();
+      setIsWaitingForApprovalResponse(false);
     }
-
-    changes.close();
-    setIsWaitingForApprovalResponse(false);
   }, [
     namespace,
     updateChatMessages,

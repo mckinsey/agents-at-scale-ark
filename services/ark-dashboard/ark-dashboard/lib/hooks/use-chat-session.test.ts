@@ -6,7 +6,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 import { chatHistoryAtom } from '@/atoms/chat-history';
 import { CHAT_STREAMING_FEATURE_KEY } from '@/atoms/experimental-features';
-import { agentsService, chatService } from '@/lib/services';
+import { agentsService, chatService, queryWatchService } from '@/lib/services';
 import { BrokerUnavailableError, type ChatResponse } from '@/lib/services/chat';
 import { QUERY_NOT_FOUND_MESSAGE } from '@/lib/utils/chat-turn';
 import { trackEvent } from '@/lib/analytics/singleton';
@@ -40,14 +40,14 @@ vi.mock('@/lib/services/agents', async () => ({
 
 vi.mock('@/lib/services', () => ({
   queryWatchService: {
-    open: () => ({
+    open: vi.fn(() => ({
       wait: (fallbackMs: number) =>
         new Promise<boolean>(resolve =>
           setTimeout(() => resolve(false), fallbackMs),
         ),
       isLive: () => false,
       close: vi.fn(),
-    }),
+    })),
   },
   chatService: {
     startStreamChatResponse: vi.fn(),
@@ -293,6 +293,45 @@ describe('useChatSession - Approval Handling', () => {
           'test-query-poll',
         );
       });
+    });
+
+    it('closes the watch stream when waiting after approval throws', async () => {
+      vi.mocked(chatService.startStreamChatResponse).mockResolvedValueOnce({
+        queryName: 'test-query-throw',
+        chunks: toAsyncIterable([
+          {
+            type: 'tool_approval_request',
+            toolCalls: [
+              {
+                id: 'call-1',
+                type: 'function',
+                function: { name: 'test-tool', arguments: '{}' },
+              },
+            ],
+          },
+        ]),
+      });
+
+      const { result } = renderHook(() =>
+        useChatSession({ name: 'test-agent', type: 'agent' }),
+        { wrapper: createWrapper() },
+      );
+      await act(async () => {
+        await result.current.sendMessage('test message');
+      });
+
+      const close = vi.fn();
+      vi.mocked(queryWatchService.open).mockReturnValueOnce({
+        wait: vi.fn().mockRejectedValue(new Error('stream failed')),
+        isLive: () => false,
+        close,
+      });
+      await act(async () => {
+        await result.current.pollAfterApproval().catch(() => {});
+      });
+
+      expect(close).toHaveBeenCalled();
+      expect(result.current.isWaitingForApprovalResponse).toBe(false);
     });
 
     // applyTerminalResult is the third and least-travelled place the banner is

@@ -416,19 +416,30 @@ describe('app/api/v1/[...proxy]/route', () => {
       delete process.env.ARK_API_PROXY_TIMEOUT_MS;
     });
 
-    it('still bounds a non-stream response with ARK_API_PROXY_TIMEOUT_MS', async () => {
+    it('delivers a JSON body that streams past ARK_API_PROXY_TIMEOUT_MS', async () => {
       process.env.ARK_API_PROXY_TIMEOUT_MS = '20';
+      const encoder = new TextEncoder();
       let backendSignal: AbortSignal | undefined;
       mockFetch.mockImplementationOnce((_url: string, init: RequestInit) => {
         backendSignal = init.signal ?? undefined;
-        return Promise.resolve(makeBackendResponse());
+        const body = new ReadableStream<Uint8Array>({
+          async start(controller) {
+            controller.enqueue(encoder.encode('{"items":['));
+            await new Promise(resolve => setTimeout(resolve, 60));
+            controller.enqueue(encoder.encode(']}'));
+            controller.close();
+          },
+        });
+        return Promise.resolve(makeBackendResponse({ body }));
       });
 
-      await GET(makeRequest('/api/v1/agents'), makeContext(['agents']));
-      await new Promise(resolve => setTimeout(resolve, 60));
+      const response = await GET(
+        makeRequest('/api/v1/queries'),
+        makeContext(['queries']),
+      );
 
-      expect(backendSignal?.aborted).toBe(true);
-      expect((backendSignal?.reason as DOMException).name).toBe('TimeoutError');
+      expect(await response.text()).toBe('{"items":[]}');
+      expect(backendSignal?.aborted).toBe(false);
       delete process.env.ARK_API_PROXY_TIMEOUT_MS;
     });
 

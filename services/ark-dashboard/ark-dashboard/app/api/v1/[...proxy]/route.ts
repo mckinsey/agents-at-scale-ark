@@ -108,12 +108,6 @@ function backendBaseUrl(): string {
   return `${protocol}://${host}:${port}`;
 }
 
-function isEventStream(response: Response): boolean {
-  return (response.headers.get('content-type') ?? '').startsWith(
-    'text/event-stream',
-  );
-}
-
 function proxyTimeoutMs(): number {
   const parsed = Number(process.env.ARK_API_PROXY_TIMEOUT_MS);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : 30_000;
@@ -149,9 +143,9 @@ async function proxyToArkApi(
 
   // Bound the backend call so a hung ark-api can't pile requests up in Node's
   // queue and exhaust the dashboard process. Abort on either a client
-  // disconnect (request.signal) or the timeout, whichever fires first. An
-  // event stream is meant to stay open, so its timeout stops once the headers
-  // arrive; aborting later would cut the stream mid-body.
+  // disconnect (request.signal) or the timeout, whichever fires first. The
+  // timeout only covers waiting for the response headers: once they arrive it
+  // stops, so a slow body or an event stream is never cut mid-body.
   const timeout = new AbortController();
   const timer = setTimeout(
     () =>
@@ -196,9 +190,7 @@ async function proxyToArkApi(
     );
   }
 
-  if (isEventStream(backendResponse)) {
-    clearTimeout(timer);
-  }
+  clearTimeout(timer);
 
   const responseHeaders = new Headers(backendResponse.headers);
   // Hop-by-hop and content-length headers can confuse Next.js's response

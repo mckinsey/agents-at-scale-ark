@@ -11,6 +11,7 @@ from kubernetes_asyncio.client.rest import ApiException
 
 os.environ["AUTH_MODE"] = "open"
 
+import ark_api.main  # noqa: F401
 from ark_api.utils.query_watch import QueryDeletedError
 
 
