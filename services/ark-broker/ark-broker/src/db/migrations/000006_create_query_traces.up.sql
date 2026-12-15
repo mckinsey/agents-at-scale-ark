@@ -8,4 +8,4 @@ CREATE TABLE IF NOT EXISTS query_traces (
   expires_at      TIMESTAMPTZ NOT NULL
 );
 
-CREATE INDEX query_traces_expires_at_idx ON query_traces (expires_at);
+CREATE INDEX IF NOT EXISTS query_traces_expires_at_idx ON query_traces (expires_at);

@@ -56,4 +56,20 @@ describe('PostgresQueryTraceStorage', () => {
 
     await expect(store.get('uid-1')).resolves.toBeUndefined();
   });
+
+  it('is durable', () => {
+    expect(new PostgresQueryTraceStorage(db(), 3600).durable).toBe(true);
+  });
+
+  it('stores tool output that contains NUL characters', async () => {
+    const store = new PostgresQueryTraceStorage(db(), 3600);
+
+    await store.put(
+      trace({messages: [{role: 'tool', content: 'binary\u0000output'}]})
+    );
+
+    expect((await store.get('uid-1'))?.messages).toEqual([
+      {role: 'tool', content: 'binaryoutput'},
+    ]);
+  });
 });

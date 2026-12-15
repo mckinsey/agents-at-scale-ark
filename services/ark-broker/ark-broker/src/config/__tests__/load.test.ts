@@ -27,8 +27,8 @@ describe('loadConfig', () => {
     expect(cfg.backends.sessionsVisibilityTtlSeconds).toBe(2592000);
     expect(cfg.backends.queryTrace).toBe('memory');
     expect(cfg.limits.queryTraceTtlSeconds).toBe(2592000);
-    expect(cfg.limits.queryTraceMaxBytes).toBe(104857600);
-    expect(cfg.limits.queryTraceMaxBodyBytes).toBe(33554432);
+    expect(cfg.limits.queryTraceMaxBytes).toBe(67108864);
+    expect(cfg.limits.queryTraceMaxBodyBytes).toBe(16777216);
     expect(cfg.persistence.queryTraceFilePath).toBeUndefined();
     expect(cfg.database.url).toBeUndefined();
     expect(cfg.database.poolMax).toBe(10);

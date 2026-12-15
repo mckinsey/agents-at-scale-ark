@@ -185,9 +185,9 @@ limits:
   traceMaxBytes: 33554432 # 32 MiB — OTEL spans
   # Retention window for streaming chunks, in seconds.
   chunkTtlSeconds: 3600
-  queryTraceMaxBytes: 104857600 # 100 MiB — full message traces of finished queries
+  queryTraceMaxBytes: 67108864 # 64 MiB — full message traces of finished queries
   # Largest single trace the controller can write, in bytes.
-  queryTraceMaxBodyBytes: 33554432
+  queryTraceMaxBodyBytes: 16777216
   # Retention window for query traces, in seconds. A trace is also deleted
   # together with its Query.
   queryTraceTtlSeconds: 2592000

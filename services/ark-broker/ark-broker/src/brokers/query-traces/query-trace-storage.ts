@@ -11,6 +11,7 @@ export type QueryTrace = QueryTraceInput & {
 };
 
 export interface QueryTraceStorage {
+  readonly durable: boolean;
   init?(): Promise<void>;
   close?(): void;
   put(trace: QueryTraceInput): Promise<QueryTrace>;

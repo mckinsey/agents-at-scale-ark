@@ -1842,13 +1842,13 @@ func (r *QueryReconciler) handleQueryDispatch(
 	operationData := buildOperationData(target, queryInput)
 	r.Eventing.QueryRecorder().Complete(opCtx, "QueryExecution", "Query execution completed", operationData)
 
+	r.storeQueryTrace(opCtx, obj)
+
 	// Persist the terminal result. This is the only place .status.response,
 	// .status.tokenUsage and .status.duration are written, so a dropped error
 	// here silently loses the result. We surface it (the write itself already
 	// retries transient failures); we must not return it, or executeQueryAsync
 	// would flip this successful query to error.
-	r.storeQueryTrace(opCtx, obj)
-
 	if err := r.persistTerminalResult(opCtx, obj, queryStatus, duration); err != nil {
 		log.Error(err, "failed to persist terminal query status; query will be re-reconciled",
 			"query", obj.Name, "status", queryStatus)

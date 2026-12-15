@@ -95,6 +95,8 @@ export function buildApp(deps: {
   logger.info('brokers initialized');
 
   app.use(cors());
+  app.use(requestId);
+  app.use(createHttpLogger(logger));
   app.use(
     '/query-traces',
     express.json({
@@ -102,8 +104,6 @@ export function buildApp(deps: {
     }) as express.RequestHandler
   );
   app.use(express.json({limit: '10mb'}) as express.RequestHandler);
-  app.use(requestId);
-  app.use(createHttpLogger(logger));
 
   app.get('/health', (_req, res) => {
     res.status(200).send('OK');

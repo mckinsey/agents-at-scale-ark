@@ -7,13 +7,22 @@ import type {
 } from './query-trace-storage.js';
 
 export class InMemoryQueryTraceStorage implements QueryTraceStorage {
+  readonly durable: boolean;
   private readonly stream: InMemoryStream<QueryTrace>;
+  private tail: Promise<unknown> = Promise.resolve();
 
   constructor(
     logger: Logger,
     opts: {path?: string; maxBytes: number; ttlSeconds: number}
   ) {
+    this.durable = opts.path !== undefined;
     this.stream = new InMemoryStream<QueryTrace>(logger, 'QueryTraces', opts);
+  }
+
+  private serialize<T>(operation: () => Promise<T>): Promise<T> {
+    const result = this.tail.then(operation, operation);
+    this.tail = result.catch(() => undefined);
+    return result;
   }
 
   async init(): Promise<void> {
@@ -24,7 +33,11 @@ export class InMemoryQueryTraceStorage implements QueryTraceStorage {
     this.stream.close();
   }
 
-  async put(input: QueryTraceInput): Promise<QueryTrace> {
+  put(input: QueryTraceInput): Promise<QueryTrace> {
+    return this.serialize(() => this.replace(input));
+  }
+
+  private async replace(input: QueryTraceInput): Promise<QueryTrace> {
     if (await this.get(input.queryUid)) {
       await this.stream.delete((item) => item.data.queryUid === input.queryUid);
     }
@@ -41,10 +54,12 @@ export class InMemoryQueryTraceStorage implements QueryTraceStorage {
     return items.at(-1)?.data;
   }
 
-  async delete(queryUid: string): Promise<boolean> {
-    if (!(await this.get(queryUid))) return false;
-    await this.stream.delete((item) => item.data.queryUid === queryUid);
-    return true;
+  delete(queryUid: string): Promise<boolean> {
+    return this.serialize(async () => {
+      if (!(await this.get(queryUid))) return false;
+      await this.stream.delete((item) => item.data.queryUid === queryUid);
+      return true;
+    });
   }
 
   async save(): Promise<void> {

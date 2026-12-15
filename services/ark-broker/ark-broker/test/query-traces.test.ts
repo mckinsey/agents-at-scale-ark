@@ -9,6 +9,7 @@ import {createSessionsStorage} from '../src/brokers/sessions/sessions-storage-fa
 import {createQueryTraceStorage} from '../src/brokers/query-traces/query-trace-storage-factory.js';
 
 const config = loadConfig({QUERY_TRACE_MAX_BODY_BYTES: '20971520'});
+const smallBodyConfig = loadConfig({QUERY_TRACE_MAX_BODY_BYTES: '1024'});
 const logger = createLogger({level: 'silent', pretty: false});
 const queryTraceStorage = createQueryTraceStorage(config, logger);
 const {app} = buildApp({
@@ -50,6 +51,7 @@ describe('/query-traces', () => {
       message_count: 3,
     });
     expect(put.body.messages).toBeUndefined();
+    expect(put.body.durable).toBe(false);
 
     const get = await request(app).get('/query-traces/uid-1').expect(200);
 
@@ -94,5 +96,39 @@ describe('/query-traces', () => {
     expect(first.body.removed).toBe(true);
     expect(second.body.removed).toBe(false);
     await request(app).get('/query-traces/uid-1').expect(404);
+  });
+
+  test('answers 413 in the JSON error shape for a trace over the body limit', async () => {
+    const {app: smallApp} = buildApp({
+      config: smallBodyConfig,
+      logger,
+      version: 'test',
+      messageStream: createMessageStream(smallBodyConfig, logger),
+      chunkStream: createChunkStream(smallBodyConfig, logger),
+      eventStream: createEventStream(smallBodyConfig, logger),
+      sessionsStorage: createSessionsStorage(smallBodyConfig, logger),
+      queryTraceStorage: createQueryTraceStorage(smallBodyConfig, logger),
+    });
+    const large = {...body, messages: [{content: 'x'.repeat(4096)}]};
+
+    const res = await request(smallApp)
+      .put('/query-traces/uid-1')
+      .send(large)
+      .expect(413)
+      .expect('Content-Type', /json/);
+
+    expect(res.body.error.code).toBe('REQUEST_ERROR');
+    expect(res.body.error.requestId).toEqual(expect.any(String));
+  });
+
+  test('answers 400 in the JSON error shape for a malformed body', async () => {
+    const res = await request(app)
+      .put('/query-traces/uid-1')
+      .set('Content-Type', 'application/json')
+      .send('{"messages": [')
+      .expect(400)
+      .expect('Content-Type', /json/);
+
+    expect(res.body.error.code).toBe('REQUEST_ERROR');
   });
 });

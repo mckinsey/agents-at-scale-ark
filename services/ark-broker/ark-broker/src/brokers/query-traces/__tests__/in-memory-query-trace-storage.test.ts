@@ -113,4 +113,51 @@ describe('InMemoryQueryTraceStorage', () => {
       rmSync(dir, {recursive: true, force: true});
     }
   });
+
+  it('is durable only when it persists to a file', () => {
+    expect(storage().durable).toBe(false);
+    expect(storage({path: '/tmp/never-written.jsonl'}).durable).toBe(true);
+  });
+
+  it('applies a delete issued during a write after that write', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'query-traces-'));
+    try {
+      const store = storage({path: join(dir, 'query-traces.jsonl')});
+      await store.init();
+      await store.put(trace({messages: [{content: 'first'}]}));
+
+      const [, removed] = await Promise.all([
+        store.put(trace({messages: [{content: 'second'}]})),
+        store.delete('uid-1'),
+      ]);
+
+      expect(removed).toBe(true);
+      await expect(store.get('uid-1')).resolves.toBeUndefined();
+      store.close();
+    } finally {
+      rmSync(dir, {recursive: true, force: true});
+    }
+  });
+
+  it('keeps one trace per query when writes overlap', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'query-traces-'));
+    try {
+      const store = storage({path: join(dir, 'query-traces.jsonl')});
+      await store.init();
+      await store.put(trace({messages: [{content: 'first'}]}));
+
+      await Promise.all([
+        store.put(trace({messages: [{content: 'second'}]})),
+        store.put(trace({messages: [{content: 'third'}]})),
+      ]);
+
+      expect(store.cachedItemCount()).toBe(1);
+      expect((await store.get('uid-1'))?.messages).toEqual([
+        {content: 'third'},
+      ]);
+      store.close();
+    } finally {
+      rmSync(dir, {recursive: true, force: true});
+    }
+  });
 });

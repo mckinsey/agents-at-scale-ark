@@ -26,7 +26,23 @@ function rowToTrace(row: QueryTraceRow): QueryTrace {
   };
 }
 
+function withoutNulCharacters(value: unknown): unknown {
+  if (typeof value === 'string') return value.replaceAll('\u0000', '');
+  if (Array.isArray(value)) return value.map(withoutNulCharacters);
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, entry]) => [
+        withoutNulCharacters(key),
+        withoutNulCharacters(entry),
+      ])
+    );
+  }
+  return value;
+}
+
 export class PostgresQueryTraceStorage implements QueryTraceStorage {
+  readonly durable = true;
+
   constructor(
     private readonly db: Db,
     private readonly ttlSeconds: number
@@ -40,7 +56,7 @@ export class PostgresQueryTraceStorage implements QueryTraceStorage {
         ${input.namespace},
         ${input.queryName},
         ${input.conversationId ?? null},
-        ${this.db.json(input.messages as postgres.JSONValue)},
+        ${this.db.json(withoutNulCharacters(input.messages) as postgres.JSONValue)},
         now() + make_interval(secs => ${this.ttlSeconds})
       )
       ON CONFLICT (query_uid) DO UPDATE SET

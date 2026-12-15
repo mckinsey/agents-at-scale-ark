@@ -6,7 +6,10 @@ import type {
 import {sendInternalError} from '@ark-broker/http/routes/errors.js';
 import type {PutQueryTraceBody} from './schemas.js';
 
-function traceSummary(trace: QueryTrace): Record<string, unknown> {
+function traceSummary(
+  trace: QueryTrace,
+  durable: boolean
+): Record<string, unknown> {
   return {
     query_uid: trace.queryUid,
     namespace: trace.namespace,
@@ -14,6 +17,7 @@ function traceSummary(trace: QueryTrace): Record<string, unknown> {
     conversation_id: trace.conversationId,
     message_count: trace.messages.length,
     stored_at: trace.storedAt,
+    durable,
   };
 }
 
@@ -33,7 +37,7 @@ export async function handlePutQueryTrace(
       messages: body.messages,
     });
     await storage.save();
-    res.json(traceSummary(trace));
+    res.json(traceSummary(trace, storage.durable));
   } catch (error) {
     req.log.error({err: error, queryUid}, 'failed to store query trace');
     sendInternalError(res, req.id);
@@ -58,7 +62,10 @@ export async function handleGetQueryTrace(
       });
       return;
     }
-    res.json({...traceSummary(trace), messages: trace.messages});
+    res.json({
+      ...traceSummary(trace, storage.durable),
+      messages: trace.messages,
+    });
   } catch (error) {
     req.log.error({err: error, queryUid}, 'failed to read query trace');
     sendInternalError(res, req.id);

@@ -21,16 +21,12 @@ export const envSchema = z
     EVENT_MAX_BYTES: z.coerce.number().int().positive().default(104857600),
     CHUNK_MAX_BYTES: z.coerce.number().int().positive().default(33554432),
     TRACE_MAX_BYTES: z.coerce.number().int().positive().default(33554432),
-    QUERY_TRACE_MAX_BYTES: z.coerce
-      .number()
-      .int()
-      .positive()
-      .default(104857600),
+    QUERY_TRACE_MAX_BYTES: z.coerce.number().int().positive().default(67108864),
     QUERY_TRACE_MAX_BODY_BYTES: z.coerce
       .number()
       .int()
       .positive()
-      .default(33554432),
+      .default(16777216),
     CHUNK_TTL_SECONDS: z.coerce.number().int().positive().optional(),
     MEMORY_FILE_PATH: z.string().min(1).optional(),
     STREAM_FILE_PATH: z.string().min(1).optional(),
