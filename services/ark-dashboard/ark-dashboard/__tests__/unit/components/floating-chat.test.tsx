@@ -123,7 +123,6 @@ function renderFloatingChat(
   );
 }
 
-
 function emitPhaseFromStream(phase: string) {
   const start = vi.mocked(chatService.startStreamChatResponse);
   const streamImplementation = start.getMockImplementation();
@@ -564,18 +563,7 @@ describe('FloatingChat', () => {
           });
         },
       );
-      vi.mocked(chatService.streamQueryStatus).mockImplementation(
-        async (
-          _namespace,
-          _queryName,
-          _onUpdate,
-          _pollInterval,
-          onTerminal,
-        ) => {
-          onTerminal?.('cancelled');
-          return () => {};
-        },
-      );
+      emitPhaseFromStream('cancelled');
 
       renderFloatingChat(defaultProps);
       const input = screen.getByPlaceholderText(MESSAGE_PLACEHOLDER);
