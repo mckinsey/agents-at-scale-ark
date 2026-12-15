@@ -1601,6 +1601,26 @@ export interface paths {
         patch: operations["cancel_query_v1_queries__query_name__cancel_patch"];
         trace?: never;
     };
+    "/v1/queries/{query_name}/trace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Query Trace
+         * @description Get every message a query produced: the broker copy when one is stored, otherwise the bounded copy in the query status.
+         */
+        get: operations["get_query_trace_v1_queries__query_name__trace_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/resources/access-review": {
         parameters: {
             query?: never;
@@ -4956,6 +4976,27 @@ export interface components {
             name: string;
             /** Optional */
             optional?: boolean | null;
+        };
+        /**
+         * QueryTraceResponse
+         * @description Message trace of a query.
+         */
+        QueryTraceResponse: {
+            /** Complete */
+            complete: boolean;
+            /** Messages */
+            messages: unknown[];
+            /** Name */
+            name: string;
+            /** Namespace */
+            namespace: string;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "broker" | "status";
+            /** Storedat */
+            storedAt?: string | null;
         };
         /**
          * QueryUpdateRequest
@@ -8709,6 +8750,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["QueryDetailResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_query_trace_v1_queries__query_name__trace_get: {
+        parameters: {
+            query?: {
+                /** @description Namespace for this request (defaults to current context) */
+                namespace?: string | null;
+            };
+            header?: never;
+            path: {
+                query_name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QueryTraceResponse"];
                 };
             };
             /** @description Validation Error */

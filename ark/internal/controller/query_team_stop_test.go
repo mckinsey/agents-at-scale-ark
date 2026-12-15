@@ -28,13 +28,13 @@ func teamStopResult(teamStop map[string]any) *protocol.MessageResult {
 }
 
 func TestExtractEngineResponseMetaReadsTheTeamStop(t *testing.T) {
-	meta := extractEngineResponseMeta(teamStopResult(map[string]any{
+	engineMeta := extractEngineResponseMeta(teamStopResult(map[string]any{
 		"reason":  "MaxTurnsReached",
 		"message": "Team conversation reached maximum turns limit (3)",
 	}))
 
-	assert.Equal(t, "MaxTurnsReached", meta.TeamStopReason)
-	assert.Equal(t, "Team conversation reached maximum turns limit (3)", meta.TeamStopMessage)
+	assert.Equal(t, "MaxTurnsReached", engineMeta.TeamStopReason)
+	assert.Equal(t, "Team conversation reached maximum turns limit (3)", engineMeta.TeamStopMessage)
 }
 
 func TestSetConditionTeamStoppedEarly(t *testing.T) {
