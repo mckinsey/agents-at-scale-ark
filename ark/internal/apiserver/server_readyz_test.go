@@ -228,7 +228,7 @@ func TestResourceStorageWithCaches_AttachesCache(t *testing.T) {
 	}
 	t.Cleanup(s.stopCaches)
 
-	out := resourceStorageWithCaches(unreachableBackend{}, NewRegistryTypeConverter(), V1PreAlpha1Resources, nil, nil, caches)
+	out := resourceStorageWithCaches(unreachableBackend{}, NewRegistryTypeConverter(), V1PreAlpha1Resources, mustResourceSchemas(V1PreAlpha1Resources), nil, nil, caches)
 	if len(out) != 2*len(V1PreAlpha1Resources) {
 		t.Fatalf("expected %d storages, got %d", 2*len(V1PreAlpha1Resources), len(out))
 	}

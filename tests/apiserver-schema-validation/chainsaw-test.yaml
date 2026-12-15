@@ -1,0 +1,111 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: apiserver-schema-validation
+spec:
+  description: >
+    CRD schema enums and defaults apply on both storage backends: out-of-enum
+    values are rejected with the upstream "Unsupported value" signature and
+    omitted fields get their schema default, on etcd through kube-apiserver and
+    on postgresql through the Ark apiserver.
+
+  steps:
+  - name: reject-out-of-enum-values
+    try:
+    - script:
+        content: |
+          reject() {
+            label=$1
+            path=$2
+            if OUTPUT=$(kubectl apply -f - --namespace $NAMESPACE 2>&1); then
+              echo "FAIL: $label was accepted"
+              echo "$OUTPUT"
+              exit 1
+            fi
+            echo "$OUTPUT"
+            if echo "$OUTPUT" | grep -q "$path" && echo "$OUTPUT" | grep -q "Unsupported value"; then
+              echo "PASS: schema rejected $label"
+            else
+              echo "FAIL: $label rejected, but not by the schema enum at $path"
+              exit 1
+            fi
+          }
+          for transport in SSE websocket; do
+            reject "mcpserver transport $transport" spec.transport <<EOF
+          apiVersion: ark.mckinsey.com/v1alpha1
+          kind: MCPServer
+          metadata:
+            name: mcp-$(echo $transport | tr '[:upper:]' '[:lower:]')
+          spec:
+            address:
+              value: http://mcp.invalid:8080/mcp
+            transport: $transport
+          EOF
+          done
+          reject "agent tool type" "spec.tools\[0\].type" <<EOF
+          apiVersion: ark.mckinsey.com/v1alpha1
+          kind: Agent
+          metadata:
+            name: bad-tool-agent
+          spec:
+            prompt: test
+            tools:
+            - type: robot
+              name: t1
+          EOF
+          reject "query target type" spec.target.type <<EOF
+          apiVersion: ark.mckinsey.com/v1alpha1
+          kind: Query
+          metadata:
+            name: bad-target-query
+          spec:
+            input: hello
+            target:
+              type: robot
+              name: anything
+          EOF
+        env:
+        - name: NAMESPACE
+          value: ($namespace)
+
+  - name: apply-objects-without-defaulted-fields
+    try:
+    - apply:
+        resource:
+          apiVersion: ark.mckinsey.com/v1alpha1
+          kind: MCPServer
+          metadata:
+            name: mcp-missing-transport
+          spec:
+            address:
+              value: http://mcp.invalid:8080/mcp
+    - apply:
+        resource:
+          apiVersion: ark.mckinsey.com/v1alpha1
+          kind: Tool
+          metadata:
+            name: http-tool-default-method
+          spec:
+            type: http
+            http:
+              url: https://api.invalid/v1
+
+  - name: assert-schema-defaults
+    try:
+    - assert:
+        resource:
+          apiVersion: ark.mckinsey.com/v1alpha1
+          kind: MCPServer
+          metadata:
+            name: mcp-missing-transport
+          spec:
+            transport: http
+    - assert:
+        resource:
+          apiVersion: ark.mckinsey.com/v1alpha1
+          kind: Tool
+          metadata:
+            name: http-tool-default-method
+          spec:
+            http:
+              method: GET

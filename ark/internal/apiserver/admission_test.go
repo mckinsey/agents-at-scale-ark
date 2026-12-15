@@ -62,7 +62,8 @@ func (f *fakeBackend) List(context.Context, string, string, storage.ListOptions)
 	return nil, "", 0, nil
 }
 
-func (f *fakeBackend) UpdateStatus(context.Context, string, string, string, runtime.Object) error {
+func (f *fakeBackend) UpdateStatus(_ context.Context, kind, ns, name string, obj runtime.Object) error {
+	f.objects[f.key(kind, ns, name)] = obj.DeepCopyObject()
 	return nil
 }
 
@@ -117,7 +118,7 @@ func newAgentAdmissionStorage(backend storage.Backend) *AdmissionStorage {
 		NewListFunc: func() runtime.Object { return &arkv1alpha1.AgentList{} },
 	}
 	inner := registry.NewGenericStorage(backend, NewRegistryTypeConverter(), cfg, GetPrinterColumnRegistry())
-	return NewAdmissionStorage(inner, validation.NewValidator(&nopLookup{}), nil)
+	return NewAdmissionStorage(inner, validation.NewValidator(&nopLookup{}), nil, mustCRDSchema("Agent"))
 }
 
 func agent(name string) *arkv1alpha1.Agent {
@@ -370,11 +371,11 @@ func TestPrepareForCreate_DoesNotOverrideExplicitNamespace(t *testing.T) {
 	}
 }
 
-// agentWithUnsupportedTool fails Ark's own validator, so it exercises the paths where admission
+// agentWithUnknownBuiltinTool fails Ark's own validator, so it exercises the paths where admission
 // is refused before the generic chain is consulted.
-func agentWithUnsupportedTool(name string) *arkv1alpha1.Agent {
+func agentWithUnknownBuiltinTool(name string) *arkv1alpha1.Agent {
 	a := agent(name)
-	a.Spec.Tools = []arkv1alpha1.AgentTool{{Type: "not-a-tool-type", Name: "t1"}}
+	a.Spec.Tools = []arkv1alpha1.AgentTool{{Type: "built-in", Name: "not-a-builtin"}}
 	return a
 }
 
@@ -437,7 +438,7 @@ func TestAdmissionStorage_Update_UpsertRejectedByArkValidation(t *testing.T) {
 		return nil
 	})
 
-	_, _, err := s.Update(ctx, "fresh", rest.DefaultUpdatedObjectInfo(agentWithUnsupportedTool("fresh")), createValidation, nil, true, &metav1.UpdateOptions{})
+	_, _, err := s.Update(ctx, "fresh", rest.DefaultUpdatedObjectInfo(agentWithUnknownBuiltinTool("fresh")), createValidation, nil, true, &metav1.UpdateOptions{})
 	if err == nil {
 		t.Fatal("expected Ark validation to reject the upsert")
 	}
@@ -468,7 +469,7 @@ func TestAdmissionStorage_Update_RejectedByArkValidation(t *testing.T) {
 		return nil
 	})
 
-	next := agentWithUnsupportedTool("a1")
+	next := agentWithUnknownBuiltinTool("a1")
 	next.Namespace = nsTeamA
 	next.ResourceVersion = createdAcc.GetResourceVersion()
 
@@ -489,14 +490,14 @@ func TestAdmissionStorage_Create_RejectionReturns4xxStatus(t *testing.T) {
 	s := newAgentAdmissionStorage(newFakeBackend())
 	ctx := contextForNamespace(nsTeamA)
 
-	_, err := s.Create(ctx, agentWithUnsupportedTool("a1"), nil, &metav1.CreateOptions{})
+	_, err := s.Create(ctx, agentWithUnknownBuiltinTool("a1"), nil, &metav1.CreateOptions{})
 	if err == nil {
 		t.Fatal("expected Ark validation to reject the create")
 	}
 	if !apierrors.IsBadRequest(err) {
 		t.Fatalf("want a BadRequest status (apiserver reports a bare error as 500): %v", err)
 	}
-	if !strings.Contains(err.Error(), "unsupported tool type") {
+	if !strings.Contains(err.Error(), "unsupported built-in tool") {
 		t.Errorf("validator message not preserved verbatim: %q", err.Error())
 	}
 }
@@ -514,7 +515,7 @@ func TestAdmissionStorage_Update_RejectionReturns4xxStatus(t *testing.T) {
 	}
 	createdAcc, _ := meta.Accessor(created)
 
-	next := agentWithUnsupportedTool("a1")
+	next := agentWithUnknownBuiltinTool("a1")
 	next.Namespace = nsTeamA
 	next.ResourceVersion = createdAcc.GetResourceVersion()
 
@@ -525,7 +526,7 @@ func TestAdmissionStorage_Update_RejectionReturns4xxStatus(t *testing.T) {
 	if !apierrors.IsBadRequest(err) {
 		t.Fatalf("want a BadRequest status (apiserver reports a bare error as 500): %v", err)
 	}
-	if !strings.Contains(err.Error(), "unsupported tool type") {
+	if !strings.Contains(err.Error(), "unsupported built-in tool") {
 		t.Errorf("validator message not preserved verbatim: %q", err.Error())
 	}
 }
@@ -557,13 +558,16 @@ func newQueryAdmissionStorage(backend storage.Backend, lookup validation.Default
 		NewListFunc: func() runtime.Object { return &arkv1alpha1.QueryList{} },
 	}
 	inner := registry.NewGenericStorage(backend, NewRegistryTypeConverter(), cfg, GetPrinterColumnRegistry())
-	return NewAdmissionStorage(inner, validation.NewValidator(&nopLookup{}), lookup)
+	return NewAdmissionStorage(inner, validation.NewValidator(&nopLookup{}), lookup, mustCRDSchema("Query"))
 }
 
 func query(name string) *arkv1alpha1.Query {
 	return &arkv1alpha1.Query{
 		ObjectMeta: metav1.ObjectMeta{Name: name},
-		Spec:       arkv1alpha1.QuerySpec{Selector: &metav1.LabelSelector{}},
+		Spec: arkv1alpha1.QuerySpec{
+			Input:    runtime.RawExtension{Raw: []byte(`"hello"`)},
+			Selector: &metav1.LabelSelector{},
+		},
 	}
 }
 
@@ -616,7 +620,7 @@ func newArkConfigAdmissionStorage(backend storage.Backend) *AdmissionStorage {
 		NewListFunc: func() runtime.Object { return &arkv1alpha1.ArkConfigList{} },
 	}
 	inner := registry.NewGenericStorage(backend, NewRegistryTypeConverter(), cfg, GetPrinterColumnRegistry())
-	return NewAdmissionStorage(inner, validation.NewValidator(&nopLookup{}), nil)
+	return NewAdmissionStorage(inner, validation.NewValidator(&nopLookup{}), nil, mustCRDSchema("ArkConfig"))
 }
 
 func clusterScopedContext() context.Context {

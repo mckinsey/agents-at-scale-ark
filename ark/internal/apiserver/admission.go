@@ -33,10 +33,11 @@ type AdmissionStorage struct {
 	*registry.GenericStorage
 	validator *validation.Validator
 	lookup    validation.DefaultsLookup
+	schema    *crdSchema
 }
 
-func NewAdmissionStorage(inner *registry.GenericStorage, validator *validation.Validator, lookup validation.DefaultsLookup) *AdmissionStorage {
-	return &AdmissionStorage{GenericStorage: inner, validator: validator, lookup: lookup}
+func NewAdmissionStorage(inner *registry.GenericStorage, validator *validation.Validator, lookup validation.DefaultsLookup, schema *crdSchema) *AdmissionStorage {
+	return &AdmissionStorage{GenericStorage: inner, validator: validator, lookup: lookup, schema: schema}
 }
 
 // Create order matters: PrepareForCreate, then Ark defaulting/validation, then the generic
@@ -46,7 +47,13 @@ func (s *AdmissionStorage) Create(ctx context.Context, obj runtime.Object, creat
 	if err := registry.PrepareForCreate(ctx, obj); err != nil {
 		return nil, err
 	}
+	if err := s.schema.applyDefaults(obj); err != nil {
+		return nil, err
+	}
 	validation.ApplyDefaults(ctx, obj, s.lookup)
+	if err := s.schema.validateCreate(ctx, obj); err != nil {
+		return nil, err
+	}
 	warnings, err := s.validator.Validate(ctx, obj)
 	if err != nil {
 		return nil, validationStatusError(err)
@@ -62,7 +69,13 @@ func (s *AdmissionStorage) Update(ctx context.Context, name string, objInfo rest
 	// Each closure runs Ark's defaulting/validation, then chains to the generic
 	// validating-admission callback.
 	admissionCreate := func(ctx context.Context, obj runtime.Object) error {
+		if err := s.schema.applyDefaults(obj); err != nil {
+			return err
+		}
 		validation.ApplyDefaults(ctx, obj, s.lookup)
+		if err := s.schema.validateCreate(ctx, obj); err != nil {
+			return err
+		}
 		warnings, err := s.validator.Validate(ctx, obj)
 		for _, w := range warnings {
 			warning.AddWarning(ctx, "", w)
@@ -76,7 +89,13 @@ func (s *AdmissionStorage) Update(ctx context.Context, name string, objInfo rest
 		return nil
 	}
 	admissionUpdate := func(ctx context.Context, obj, old runtime.Object) error {
+		if err := s.schema.applyDefaults(obj); err != nil {
+			return err
+		}
 		validation.ApplyDefaults(ctx, obj, s.lookup)
+		if err := s.schema.validateUpdate(ctx, obj, old); err != nil {
+			return err
+		}
 		ctx = validation.ServiceAccountAuthzContextForUpdate(ctx, old, obj)
 		ctx = validation.CrossNamespaceRefContextForUpdate(ctx, old, obj)
 		warnings, err := s.validator.Validate(ctx, obj)
