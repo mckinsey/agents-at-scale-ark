@@ -479,13 +479,14 @@ export const chatService = {
           ? phase
           : 'unknown';
 
-        const messages = isTerminalPhase(validatedPhase)
-          ? await this.getQueryMessages(
-              namespace,
-              queryName,
-              statusWithPhase.response?.raw,
-            )
-          : undefined;
+        const messages =
+          validatedPhase === 'done'
+            ? await this.getQueryMessages(
+                namespace,
+                queryName,
+                statusWithPhase.response?.raw,
+              )
+            : undefined;
 
         return {
           terminal: isTerminalPhase(validatedPhase),

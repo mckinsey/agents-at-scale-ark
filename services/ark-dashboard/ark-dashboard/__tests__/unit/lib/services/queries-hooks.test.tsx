@@ -3,6 +3,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { APIError } from '@/lib/api/errors';
 import type { components } from '@/lib/api/generated/types';
 import { queriesService } from '@/lib/services/queries';
 import {
@@ -295,6 +296,19 @@ describe('useGetQueryTrace', () => {
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(queriesService.getTrace).toHaveBeenCalledWith('default', 'q-1');
     expect(result.current.data).toEqual(trace);
+  });
+
+  it('does not retry when the API has no trace endpoint', async () => {
+    vi.mocked(queriesService.getTrace).mockRejectedValue(
+      new APIError('Not found', 404),
+    );
+
+    const { result } = renderHook(() => useGetQueryTrace('q-1'), {
+      wrapper: createWrapper(),
+    });
+
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    expect(queriesService.getTrace).toHaveBeenCalledTimes(1);
   });
 
   it('does not fetch while disabled', () => {

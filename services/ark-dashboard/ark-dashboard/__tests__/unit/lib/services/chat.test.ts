@@ -396,6 +396,17 @@ describe('chatService', () => {
       expect(result.response).toBe('answer');
     });
 
+    it('does not read the trace of a query that failed', async () => {
+      vi.mocked(apiClient.get).mockResolvedValueOnce({
+        name: 'q1',
+        status: { phase: 'error', response: { content: 'boom' } },
+      });
+
+      await chatService.getQueryResult('team-a', 'q1');
+
+      expect(apiClient.get).toHaveBeenCalledTimes(1);
+    });
+
     it('does not read the trace of a query that is still running', async () => {
       vi.mocked(apiClient.get).mockResolvedValueOnce({
         name: 'q1',

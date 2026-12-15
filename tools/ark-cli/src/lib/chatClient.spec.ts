@@ -18,6 +18,10 @@ const {ChatClient} = await import('./chatClient.js');
 describe('ChatClient', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockGetQueryTrace.mockReset();
+    mockGetQueryTrace.mockRejectedValue(
+      new Error('Failed to get query trace: 404')
+    );
   });
 
   describe('sendMessage', () => {

@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback } from 'react';
 
+import { isNotFoundError } from '@/lib/api/errors';
 import type { components } from '@/lib/api/generated/types';
 import { NON_TERMINAL_QUERY_STATUS_PHASES } from '@/lib/services/chat';
 import { useNamespace } from '@/providers/NamespaceProvider';
@@ -78,6 +79,7 @@ export function useGetQueryTrace(
       return queriesService.getTrace(namespace, queryName);
     },
     enabled: enabled && !!queryName && Boolean(namespace),
+    retry: (failureCount, error) => !isNotFoundError(error) && failureCount < 3,
   });
 }
 
