@@ -1105,21 +1105,36 @@ func (r *QueryReconciler) setConditionMemoryDegraded(query *arkv1alpha1.Query, d
 	})
 }
 
-const teamStopFinished = "Finished"
+const (
+	teamStopFinished    = "Finished"
+	teamStopUnknown     = "Unknown"
+	teamStopMessageSize = 1024
+)
+
+var teamStopReasons = map[string]bool{
+	teamStopFinished:   true,
+	"MaxTurnsReached":  true,
+	"InvalidSelection": true,
+	"NoSelection":      true,
+}
 
 func (r *QueryReconciler) setConditionTeamStoppedEarly(query *arkv1alpha1.Query, engineMeta engineResponseMeta) {
 	if engineMeta.TeamStopReason == "" {
 		return
 	}
+	reason := engineMeta.TeamStopReason
+	if !teamStopReasons[reason] {
+		reason = teamStopUnknown
+	}
 	status := metav1.ConditionTrue
-	if engineMeta.TeamStopReason == teamStopFinished {
+	if reason == teamStopFinished {
 		status = metav1.ConditionFalse
 	}
 	meta.SetStatusCondition(&query.Status.Conditions, metav1.Condition{
 		Type:               string(arkv1alpha1.QueryTeamStoppedEarly),
 		Status:             status,
-		Reason:             engineMeta.TeamStopReason,
-		Message:            engineMeta.TeamStopMessage,
+		Reason:             reason,
+		Message:            truncateUTF8(engineMeta.TeamStopMessage, teamStopMessageSize),
 		LastTransitionTime: metav1.Now(),
 		ObservedGeneration: query.Generation,
 	})

@@ -30,7 +30,10 @@ def condition(condition_type, status="True"):
     return {"type": condition_type, "status": status, "reason": "x", "message": "", "lastTransitionTime": "2026-01-01T00:00:00Z"}
 
 
-def memory(address="http://ark-broker.team-a.svc.cluster.local"):
+BROKER = "http://ark-broker.team-a.svc.cluster.local:80"
+
+
+def memory(address="http://memory.team-a.svc.cluster.local"):
     m = Mock()
     m.to_dict.return_value = {"metadata": {"name": "default"}, "status": {"lastResolvedAddress": address}}
     return m
@@ -53,7 +56,10 @@ class TestQueryTrace(unittest.TestCase):
         self.addCleanup(patcher.stop)
         self.ark = AsyncMock()
         patcher.start().return_value.__aenter__.return_value = self.ark
-        self.ark.memories.a_list = AsyncMock(return_value=[memory()])
+        self.ark.memories.a_get = AsyncMock(return_value=memory())
+        configured = patch("ark_api.services.query_trace.configured_broker_address", AsyncMock(return_value=BROKER))
+        self.addCleanup(configured.stop)
+        self.configured = configured.start()
 
     def given_query(self, query):
         result = Mock()
@@ -75,7 +81,8 @@ class TestQueryTrace(unittest.TestCase):
         self.assertTrue(body["complete"])
         self.assertEqual(body["messages"], full)
         self.assertEqual(body["storedAt"], "2026-12-14T10:00:00Z")
-        http.get.assert_awaited_once_with("http://ark-broker.team-a.svc.cluster.local/query-traces/uid-1")
+        http.get.assert_awaited_once_with(f"{BROKER}/query-traces/uid-1")
+        self.configured.assert_awaited_once_with("team-a")
 
     @patch("ark_api.services.query_trace.httpx.AsyncClient")
     def test_does_not_call_the_broker_without_a_stored_trace(self, async_client):
@@ -112,8 +119,21 @@ class TestQueryTrace(unittest.TestCase):
         self.assertEqual(body["messages"], TOOL_TRACE)
 
     @patch("ark_api.services.query_trace.httpx.AsyncClient")
-    def test_falls_back_when_no_memory_points_at_the_broker(self, async_client):
-        self.ark.memories.a_list = AsyncMock(return_value=[])
+    def test_reads_the_memory_broker_when_the_namespace_has_no_broker_config(self, async_client):
+        http = broker_client(body={"messages": TOOL_TRACE})
+        async_client.return_value = http
+        self.configured.return_value = None
+        self.given_query(query_dict([condition("TraceStored")]))
+
+        body = self.client.get("/v1/queries/q1/trace").json()
+
+        self.assertEqual(body["source"], "broker")
+        http.get.assert_awaited_once_with("http://memory.team-a.svc.cluster.local/query-traces/uid-1")
+
+    @patch("ark_api.services.query_trace.httpx.AsyncClient")
+    def test_falls_back_when_no_broker_can_be_found(self, async_client):
+        self.configured.return_value = None
+        self.ark.memories.a_get = AsyncMock(side_effect=Exception("not found"))
         self.given_query(query_dict([condition("TraceStored")]))
 
         body = self.client.get("/v1/queries/q1/trace").json()
@@ -147,3 +167,63 @@ class TestQueryTrace(unittest.TestCase):
         response = self.client.get("/v1/queries/missing/trace")
 
         self.assertEqual(response.status_code, 404)
+
+
+class TestBrokerEndpointFromConfigMap(unittest.TestCase):
+    def endpoint(self, data, namespace="team-a"):
+        from ark_api.services.query_trace import broker_endpoint_from_config_map
+
+        return broker_endpoint_from_config_map(data, namespace)
+
+    def test_uses_the_service_in_the_config_map_namespace(self):
+        self.assertEqual(
+            self.endpoint({"enabled": "true", "serviceRef": "name: ark-broker\nport: \"http\"\n"}),
+            "http://ark-broker.team-a.svc.cluster.local:80",
+        )
+
+    def test_honours_an_explicit_namespace_and_port(self):
+        self.assertEqual(
+            self.endpoint({"enabled": "true", "serviceRef": "name: ark-broker\nnamespace: shared\nport: 8080"}),
+            "http://ark-broker.shared.svc.cluster.local:8080",
+        )
+
+    def test_maps_https_to_443(self):
+        self.assertEqual(
+            self.endpoint({"enabled": "true", "serviceRef": "name: ark-broker\nport: https"}),
+            "http://ark-broker.team-a.svc.cluster.local:443",
+        )
+
+    def test_ignores_a_disabled_config(self):
+        self.assertIsNone(self.endpoint({"enabled": "false", "serviceRef": "name: ark-broker"}))
+
+    def test_rejects_a_service_name_that_is_not_a_dns_label(self):
+        self.assertIsNone(self.endpoint({"enabled": "true", "serviceRef": "name: evil.example.com/x"}))
+        self.assertIsNone(self.endpoint({"enabled": "true", "serviceRef": "port: http"}))
+
+
+class TestConfiguredBrokerAddress(unittest.IsolatedAsyncioTestCase):
+    async def address(self, read):
+        from ark_api.services import query_trace
+
+        api_context = MagicMock()
+        api_context.__aenter__ = AsyncMock(return_value=Mock())
+        api_context.__aexit__ = AsyncMock(return_value=False)
+        core = Mock(read_namespaced_config_map=read)
+        with patch.object(query_trace, "create_api_client", return_value=api_context), \
+                patch.object(query_trace.client, "CoreV1Api", return_value=core):
+            return await query_trace.configured_broker_address("team-a"), read
+
+    async def test_reads_ark_config_broker_in_the_query_namespace(self):
+        config_map = Mock(data={"enabled": "true", "serviceRef": "name: ark-broker\nport: http"})
+
+        address, read = await self.address(AsyncMock(return_value=config_map))
+
+        self.assertEqual(address, "http://ark-broker.team-a.svc.cluster.local:80")
+        read.assert_awaited_once_with("ark-config-broker", "team-a")
+
+    async def test_answers_none_when_the_config_map_is_missing_or_forbidden(self):
+        from kubernetes_asyncio.client.rest import ApiException
+
+        for status in (404, 403):
+            address, _ = await self.address(AsyncMock(side_effect=ApiException(status=status)))
+            self.assertIsNone(address, status)

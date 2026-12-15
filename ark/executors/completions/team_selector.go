@@ -459,7 +459,7 @@ func (t *Team) handleMemberSelectionError(ctx context.Context, err error, newMes
 		warningContent := fmt.Sprintf("Selector returned invalid agent name: %s", invalidAgentErr.SelectedName)
 		warningMessage := NewSystemMessage(warningContent)
 		*newMessages = append(*newMessages, warningMessage)
-		t.stopWith(TeamStopInvalidSelection, warningContent)
+		t.stopWith(TeamStopInvalidSelection, truncateTeamStopMessage(warningContent))
 
 		StreamSystemMessage(ctx, t.eventStream, warningContent)
 		return true, nil

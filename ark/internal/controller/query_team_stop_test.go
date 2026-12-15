@@ -4,7 +4,9 @@ package controller
 
 import (
 	"context"
+	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -86,4 +88,29 @@ func TestTeamStoppedEarlySurvivesTheStatusRefetch(t *testing.T) {
 	cond := meta.FindStatusCondition(got.Status.Conditions, string(arkv1alpha1.QueryTeamStoppedEarly))
 	require.NotNil(t, cond)
 	assert.Equal(t, "MaxTurnsReached", cond.Reason)
+}
+
+func TestSetConditionTeamStoppedEarlyAcceptsOnlyKnownReasons(t *testing.T) {
+	q := newRetryTestQuery()
+
+	(&QueryReconciler{}).setConditionTeamStoppedEarly(q, engineResponseMeta{TeamStopReason: "max turns!", TeamStopMessage: "why"})
+
+	cond := meta.FindStatusCondition(q.Status.Conditions, string(arkv1alpha1.QueryTeamStoppedEarly))
+	require.NotNil(t, cond)
+	assert.Equal(t, teamStopUnknown, cond.Reason)
+	assert.Equal(t, metav1.ConditionTrue, cond.Status)
+}
+
+func TestSetConditionTeamStoppedEarlyBoundsTheMessage(t *testing.T) {
+	q := newRetryTestQuery()
+
+	(&QueryReconciler{}).setConditionTeamStoppedEarly(q, engineResponseMeta{
+		TeamStopReason:  "InvalidSelection",
+		TeamStopMessage: strings.Repeat("é", 40_000),
+	})
+
+	cond := meta.FindStatusCondition(q.Status.Conditions, string(arkv1alpha1.QueryTeamStoppedEarly))
+	require.NotNil(t, cond)
+	assert.LessOrEqual(t, len(cond.Message), teamStopMessageSize)
+	assert.True(t, utf8.ValidString(cond.Message))
 }

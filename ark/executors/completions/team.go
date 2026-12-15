@@ -57,6 +57,16 @@ type TeamStop struct {
 	Message string
 }
 
+const teamStopMessageMaxRunes = 512
+
+func truncateTeamStopMessage(message string) string {
+	runes := []rune(message)
+	if len(runes) <= teamStopMessageMaxRunes {
+		return message
+	}
+	return string(runes[:teamStopMessageMaxRunes]) + "…"
+}
+
 func (t *Team) stopWith(reason, message string) {
 	t.stop = &TeamStop{Reason: reason, Message: message}
 }
@@ -98,7 +108,7 @@ func (t *Team) Execute(ctx context.Context, userInput Message, history []Message
 	}
 
 	messages, err := t.executeWithTracking(execFunc, ctx, userInput, history)
-	if t.stop == nil {
+	if err == nil && t.stop == nil {
 		t.stopWith(TeamStopFinished, "The team finished its conversation")
 	}
 	return &ExecutionResult{Messages: messages, TeamStop: t.stop}, err
