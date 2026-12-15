@@ -95,9 +95,9 @@ Exports created by older Ark CLI versions may contain stale `metadata.resourceVe
 
 ## Unreleased
 
-### `status.response.raw` Holds Only the Answer When the Trace Is Stored
+### `status.response.raw` Holds Only the Answer When the Trace Is Stored Durably
 
-The controller now stores the full message trace of each Query in the broker of its namespace and sets the `TraceStored` condition. When `TraceStored` is `True`, `status.response.raw` holds only the final answer (`[{"role":"assistant","content":"..."}]`) instead of every message. In namespaces without a broker, `raw` keeps the messages of the run, capped at 512 KiB.
+The controller now stores the full message trace of each Query in the broker of its namespace and sets the `TraceStored` condition. When the broker keeps traces durably — `backends.queryTrace: postgres`, or file persistence (`persistence.enabled`) — the reason is `Stored` and `status.response.raw` holds only the final answer (`[{"role":"assistant","content":"..."}]`) instead of every message. With the default in-memory broker the reason is `StoredInMemory` and `raw` keeps the messages of the run, capped at 512 KiB, because a broker restart would lose the trace. The same applies in namespaces without a broker.
 
 `raw` is deprecated. Anything that reads tool calls, tool results or intermediate team messages from it should call `GET /v1/queries/{name}/trace` in ark-api, which returns the broker trace or falls back to `raw`. To detect `maxTurns` or a failed selector, read the `TeamStoppedEarly` condition.
 

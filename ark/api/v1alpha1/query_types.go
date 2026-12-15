@@ -147,7 +147,8 @@ type Response struct {
 	Target  QueryTarget `json:"target,omitempty"`
 	Content string      `json:"content,omitempty"`
 	// Raw holds the messages of this run as a JSON array. When the TraceStored
-	// condition is True it holds only the final answer; read the full trace with
+	// condition has reason Stored, the broker keeps the full trace durably and raw
+	// holds only the final answer; read the full trace with
 	// GET /v1/queries/{name}/trace.
 	Raw   string `json:"raw,omitempty"`
 	Phase string `json:"phase,omitempty"`

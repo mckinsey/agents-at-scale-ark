@@ -26,8 +26,8 @@ def query_dict(conditions=None, raw=json.dumps(TOOL_TRACE), content="answer"):
     }
 
 
-def condition(condition_type, status="True"):
-    return {"type": condition_type, "status": status, "reason": "x", "message": "", "lastTransitionTime": "2026-01-01T00:00:00Z"}
+def condition(condition_type, status="True", reason="x"):
+    return {"type": condition_type, "status": status, "reason": reason, "message": "", "lastTransitionTime": "2026-01-01T00:00:00Z"}
 
 
 BROKER = "http://ark-broker.team-a.svc.cluster.local:80"
@@ -110,13 +110,24 @@ class TestQueryTrace(unittest.TestCase):
     def test_marks_the_answer_only_status_as_incomplete_when_the_broker_lost_the_trace(self, async_client):
         async_client.return_value = broker_client(status_code=404)
         answer_only = json.dumps([{"role": "assistant", "content": "answer"}])
-        self.given_query(query_dict([condition("TraceStored")], raw=answer_only))
+        self.given_query(query_dict([condition("TraceStored", reason="Stored")], raw=answer_only))
 
         body = self.client.get("/v1/queries/q1/trace").json()
 
         self.assertEqual(body["source"], "status")
         self.assertFalse(body["complete"])
         self.assertEqual(body["messages"], [{"role": "assistant", "content": "answer"}])
+
+    @patch("ark_api.services.query_trace.httpx.AsyncClient")
+    def test_keeps_the_status_copy_complete_when_the_trace_was_only_in_memory(self, async_client):
+        async_client.return_value = broker_client(status_code=404)
+        self.given_query(query_dict([condition("TraceStored", reason="StoredInMemory")]))
+
+        body = self.client.get("/v1/queries/q1/trace").json()
+
+        self.assertEqual(body["source"], "status")
+        self.assertTrue(body["complete"])
+        self.assertEqual(body["messages"], TOOL_TRACE)
 
     @patch("ark_api.services.query_trace.httpx.AsyncClient")
     def test_falls_back_to_the_status_when_the_broker_is_unreachable(self, async_client):

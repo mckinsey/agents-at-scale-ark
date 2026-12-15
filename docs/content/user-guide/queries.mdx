@@ -105,7 +105,7 @@ kubectl get query hello-q1 -o jsonpath='{.status.response.content}'
 
 ```
 
-To read every message of the run — tool calls, tool results, team member messages — use `GET /v1/queries/{name}/trace`; see [Read every message of a query](/reference/ark-apis#read-every-message-of-a-query). `status.response.raw` is deprecated: when the trace is stored in the broker it holds only the final answer.
+To read every message of the run — tool calls, tool results, team member messages — use `GET /v1/queries/{name}/trace`; see [Read every message of a query](/reference/ark-apis#read-every-message-of-a-query). `status.response.raw` is deprecated: when the broker stores the trace durably it holds only the final answer.
 
 `kubectl get queries` shows `Type` / `Phase` / `Duration` / `Age` columns.
 

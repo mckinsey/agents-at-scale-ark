@@ -23,6 +23,7 @@ import (
 
 type traceBroker struct {
 	mu       sync.Mutex
+	durable  bool
 	statuses []int
 	requests []*http.Request
 	bodies   [][]byte
@@ -43,8 +44,10 @@ func newTraceBroker(t *testing.T, statuses ...int) (*traceBroker, string) {
 				b.statuses = b.statuses[1:]
 			}
 		}
+		durable := b.durable
 		b.mu.Unlock()
 		w.WriteHeader(status)
+		_ = json.NewEncoder(w).Encode(map[string]any{"durable": durable})
 	}))
 	t.Cleanup(srv.Close)
 	return b, srv.URL
@@ -76,6 +79,7 @@ func traceCondition(t *testing.T, q *arkv1alpha1.Query) *metav1.Condition {
 
 func TestStoreQueryTraceWritesTheFullTrace(t *testing.T) {
 	broker, url := newTraceBroker(t)
+	broker.durable = true
 	raw := toolTrace(1000, 2)
 	q := traceQuery(raw)
 	r := &QueryReconciler{brokerEndpoint: brokerAt(url)}
@@ -97,6 +101,35 @@ func TestStoreQueryTraceWritesTheFullTrace(t *testing.T) {
 	assert.Equal(t, reasonTraceStored, cond.Reason)
 	assert.Equal(t, buildFallbackRaw("final answer"), q.Status.Response.Raw, "raw keeps only the answer once the trace is stored")
 	assert.Equal(t, "final answer", q.Status.Response.Content)
+}
+
+func TestStoreQueryTraceKeepsRawWhenTheBrokerIsNotDurable(t *testing.T) {
+	_, url := newTraceBroker(t)
+	raw := toolTrace(1000, 2)
+	q := traceQuery(raw)
+	r := &QueryReconciler{brokerEndpoint: brokerAt(url)}
+
+	r.storeQueryTrace(context.Background(), q)
+
+	cond := traceCondition(t, q)
+	require.NotNil(t, cond)
+	assert.Equal(t, metav1.ConditionTrue, cond.Status)
+	assert.Equal(t, reasonTraceStoredInMemory, cond.Reason)
+	assert.Equal(t, raw, q.Status.Response.Raw, "raw stays the copy of record while the broker keeps traces in memory")
+}
+
+func TestStoreQueryTraceTreatsAnUnreadableAnswerAsNotDurable(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("OK"))
+	}))
+	t.Cleanup(srv.Close)
+	raw := toolTrace(10, 1)
+	q := traceQuery(raw)
+
+	(&QueryReconciler{brokerEndpoint: brokerAt(srv.URL)}).storeQueryTrace(context.Background(), q)
+
+	assert.Equal(t, reasonTraceStoredInMemory, traceCondition(t, q).Reason)
+	assert.Equal(t, raw, q.Status.Response.Raw)
 }
 
 func TestStoreQueryTraceReportsAMissingBroker(t *testing.T) {
@@ -176,6 +209,7 @@ func TestStoreQueryTraceDoesNotRetryPermanentErrors(t *testing.T) {
 
 func TestQueryTraceLeavesOnlyTheAnswerInTheStatus(t *testing.T) {
 	broker, url := newTraceBroker(t)
+	broker.durable = true
 	raw := toolTrace(200_000, 4)
 	q := traceQuery(raw)
 	c := fake.NewClientBuilder().WithScheme(newTestScheme()).
