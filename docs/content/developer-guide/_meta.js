@@ -1,5 +1,6 @@
 export default {
   '---contributing': { type: 'separator', title: 'Contributing and development' },
+  'contributor-standards': 'Contributor Standards',
   build: 'Build System and Makefile Overview',
   'local-development': 'Local Development',
   'logging-and-events': 'Logging and Events',
