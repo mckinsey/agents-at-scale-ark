@@ -67,7 +67,7 @@ func cacheError(err error) error {
 
 func (s *GenericStorage) getFromCache(ctx context.Context, name string, options *metav1.GetOptions) (runtime.Object, error) {
 	start := time.Now()
-	sctx, cancel := storageContext(ctx)
+	sctx, cancel := s.config.storageContext(ctx)
 	defer cancel()
 	opts := k8sstorage.GetOptions{}
 	if options != nil {
@@ -108,7 +108,7 @@ func cachePredicate(options *metainternalversion.ListOptions) k8sstorage.Selecti
 
 func (s *GenericStorage) listFromCache(ctx context.Context, options *metainternalversion.ListOptions) (runtime.Object, error) {
 	start := time.Now()
-	sctx, cancel := storageContext(ctx)
+	sctx, cancel := s.config.storageContext(ctx)
 	defer cancel()
 	opts := k8sstorage.ListOptions{Recursive: true, Predicate: cachePredicate(options)}
 	if options != nil {

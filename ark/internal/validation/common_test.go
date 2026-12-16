@@ -15,6 +15,24 @@ import (
 	"mckinsey.com/ark/internal/secretscope"
 )
 
+func TestValidateResolvedAddress(t *testing.T) {
+	serviceRef := arkv1alpha1.ValueSource{ValueFrom: &arkv1alpha1.ValueFromSource{
+		ServiceRef: &arkv1alpha1.ServiceReference{Name: "mock-llm", Port: "http", Path: "/mcp"},
+	}}
+	resolved, err := resolveServiceURL(serviceRef.ValueFrom.ServiceRef, "ns")
+	if err != nil {
+		t.Fatalf("resolveServiceURL: %v", err)
+	}
+	if err := validateResolvedAddress(serviceRef, resolved); err != nil {
+		t.Errorf("serviceRef with named port %q rejected: %v", resolved, err)
+	}
+
+	literal := arkv1alpha1.ValueSource{Value: "http://169.254.169.254/latest/meta-data/"}
+	if err := validateResolvedAddress(literal, literal.Value); err == nil {
+		t.Error("literal metadata address accepted, want rejection")
+	}
+}
+
 func TestCommonValidateParameters(t *testing.T) { //nolint:gocognit
 	lookup := newMockLookup()
 	lookup.addSecret("default", "s1", map[string][]byte{"key": []byte("val")})

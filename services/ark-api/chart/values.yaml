@@ -246,6 +246,8 @@ configMapPolicy:
 networkPolicy:
   enabled: false
   allowNamespaces: []
+  # Also block egress to the cloud metadata endpoints (169.254.169.254 and fd00:ec2::254).
+  blockMetadataEgress: false
 
 # Service account configuration
 serviceAccount:
