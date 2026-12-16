@@ -1,5 +1,32 @@
 # Changelog
 
+## [0.3.0-rc.1](https://github.com/mckinsey/agents-at-scale-ark/compare/v0.3.0-rc...v0.3.0-rc.1) (2026-12-16)
+
+
+### Features
+
+* add optional in-memory watch cache for ARK resources ([#4092](https://github.com/mckinsey/agents-at-scale-ark/issues/4092)) ([ed998d4](https://github.com/mckinsey/agents-at-scale-ark/commit/ed998d487c968cded4d35e15f77a16b03e569534))
+* resolve watch resume point to a timestamp ([#4101](https://github.com/mckinsey/agents-at-scale-ark/issues/4101)) ([cbf8c1a](https://github.com/mckinsey/agents-at-scale-ark/commit/cbf8c1a4b255fac5e15cec4cae147959813ee734))
+
+
+### Bug Fixes
+
+* accept the cancelled Query phase spelling ([#3688](https://github.com/mckinsey/agents-at-scale-ark/issues/3688)) ([2fe2680](https://github.com/mckinsey/agents-at-scale-ark/commit/2fe26808d4b5c19f865b9b53cfc4baf7573fd649))
+* **apiserver:** apply model URL allowlists at admission on the PostgreSQL backend ([#4164](https://github.com/mckinsey/agents-at-scale-ark/issues/4164)) ([f1bb85d](https://github.com/mckinsey/agents-at-scale-ark/commit/f1bb85da41c227235dff6f09d48d94eea7e2eecb)), closes [#4010](https://github.com/mckinsey/agents-at-scale-ark/issues/4010)
+* **apiserver:** never advertise a WatchList bookmark older than the requested resourceVersion ([#4163](https://github.com/mckinsey/agents-at-scale-ark/issues/4163)) ([7497b72](https://github.com/mckinsey/agents-at-scale-ark/commit/7497b7224ac27c03f0ef69a08d3ffb53ebfa1d2f))
+* **ark-api:** reject NaN and Infinity in output schema ([#4151](https://github.com/mckinsey/agents-at-scale-ark/issues/4151)) ([9447da7](https://github.com/mckinsey/agents-at-scale-ark/commit/9447da719c4981657e4b5ea725dff9278f6f6c11))
+* **ark:** extend SSRF protection to all server-side-fetched URLs ([#4119](https://github.com/mckinsey/agents-at-scale-ark/issues/4119)) ([6da8b0c](https://github.com/mckinsey/agents-at-scale-ark/commit/6da8b0ca8184e612e76df103bda7289cc5492c21))
+* **completions:** stream tool answers and send [DONE] after the final chunk ([#4135](https://github.com/mckinsey/agents-at-scale-ark/issues/4135)) ([b49f6d0](https://github.com/mckinsey/agents-at-scale-ark/commit/b49f6d0d5d163f790b1c9c8058419c019f14edfb)), closes [#1602](https://github.com/mckinsey/agents-at-scale-ark/issues/1602)
+* **output-schema:** reject deeply nested output schemas ([#4155](https://github.com/mckinsey/agents-at-scale-ark/issues/4155)) ([6815ad0](https://github.com/mckinsey/agents-at-scale-ark/commit/6815ad0afdf1e853abcd5341a2eceece5b4685da))
+* **release:** run hotfix deploy from the hotfix tag, not main ([#4169](https://github.com/mckinsey/agents-at-scale-ark/issues/4169)) ([b8df498](https://github.com/mckinsey/agents-at-scale-ark/commit/b8df498b70d9ed5f0a6a0767a63f3c77c074c224))
+* **release:** stamp only ARK-owned version fields, not dependencies ([#4168](https://github.com/mckinsey/agents-at-scale-ark/issues/4168)) ([3604bbd](https://github.com/mckinsey/agents-at-scale-ark/commit/3604bbdd3141359326c669d05f3a8153e3135552))
+* retry apiserver merge patches on conflict ([#4129](https://github.com/mckinsey/agents-at-scale-ark/issues/4129)) ([20d0060](https://github.com/mckinsey/agents-at-scale-ark/commit/20d00602acc136953462186bbbc92c22cf81974b))
+
+
+### Documentation
+
+* add contributor guide, standards, and issue templates ([#4128](https://github.com/mckinsey/agents-at-scale-ark/issues/4128)) ([81f25e1](https://github.com/mckinsey/agents-at-scale-ark/commit/81f25e12d69b7087b35889d55b73aef997bf294b))
+
 ## [0.3.0-rc](https://github.com/mckinsey/agents-at-scale-ark/compare/v0.2.0...v0.3.0-rc) (2026-12-09)
 
 
