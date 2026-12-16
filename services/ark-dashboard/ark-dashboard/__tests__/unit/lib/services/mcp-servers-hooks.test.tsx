@@ -73,6 +73,32 @@ describe('mcp-servers-hooks', () => {
         client.getQueryData([GET_ALL_MCP_SERVERS_QUERY_KEY, NAMESPACE]),
       ).toEqual([SERVER]);
     });
+
+    it('polls so a status change after the initial fetch appears without user action', async () => {
+      vi.useFakeTimers();
+      try {
+        const expired = { ...SERVER, available: false };
+        const recovered = { ...SERVER, available: true };
+        vi.mocked(mcpServersService.getAll)
+          .mockResolvedValueOnce([expired])
+          .mockResolvedValue([recovered]);
+        const client = createQueryClient();
+
+        const { result } = renderHook(() => useGetAllMcpServers(), {
+          wrapper: withClient(client),
+        });
+
+        await vi.waitFor(() => expect(result.current.data).toEqual([expired]));
+
+        await vi.advanceTimersByTimeAsync(5000);
+
+        await vi.waitFor(() =>
+          expect(result.current.data).toEqual([recovered]),
+        );
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 
   describe('useDeleteMcpServer', () => {

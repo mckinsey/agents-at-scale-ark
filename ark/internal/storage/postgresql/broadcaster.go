@@ -55,11 +55,12 @@ func newKindBroadcaster(backend *PostgreSQLBackend, kind string) *kindBroadcaste
 // changeRow is one relisted row, reconstructed once and shared read-only across
 // subscribers (each deep-copies obj before emitting).
 type changeRow struct {
-	rv      int64
-	uid     string
-	ns      string
-	obj     runtime.Object
-	deleted bool
+	rv        int64
+	uid       string
+	ns        string
+	obj       runtime.Object
+	deleted   bool
+	createdAt time.Time
 }
 
 func (b *kindBroadcaster) nudge() {
@@ -104,7 +105,9 @@ func (b *kindBroadcaster) unsubscribe(w *postgresWatcher) {
 
 // relistInterval is the safety-net cadence for the per-kind relist ticker. A var,
 // not a const, so integration tests can shorten it; production keeps 120s.
-var relistInterval = 120 * time.Second
+const RelistBackstop = 120 * time.Second
+
+var relistInterval = RelistBackstop
 
 func (b *kindBroadcaster) run() {
 	relistTicker := time.NewTicker(relistInterval)
@@ -223,7 +226,7 @@ func (b *kindBroadcaster) fanoutRows(ctx context.Context, rvs []int64) error {
 		if rErr != nil {
 			continue
 		}
-		b.fanout(&changeRow{rv: r.rv, uid: r.uid, ns: r.ns, obj: obj, deleted: r.deletedAt.Valid})
+		b.fanout(&changeRow{rv: r.rv, uid: r.uid, ns: r.ns, obj: obj, deleted: r.deletedAt.Valid, createdAt: r.createdAt})
 	}
 	return rows.Err()
 }

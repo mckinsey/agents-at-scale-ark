@@ -28,6 +28,7 @@ from .middleware import CacheControlMiddleware, ReadOnlyMiddleware
 from .openapi.security import add_security_to_openapi
 from .api.v1.a2a_gateway import get_a2a_manager
 from .services.api_keys import start_api_key_reaper
+from .services.readiness import start_readiness_monitor
 from ark_sdk.k8s import init_k8s
 
 # Emit one Impersonate-Group header per group so group-based RBAC works for
@@ -102,6 +103,7 @@ async def lifespan(app: FastAPI):
     await init_k8s()
     logger.info("Kubernetes clients initialized")
 
+    readiness_task = start_readiness_monitor()
     api_key_reaper = start_api_key_reaper()
     
     # Initialize A2A manager and mount dynamic agent routes under /a2a
@@ -113,6 +115,10 @@ async def lifespan(app: FastAPI):
     yield
     # Shutdown
     logger.info("Shutting down ARK API...")
+
+    readiness_task.cancel()
+    with suppress(asyncio.CancelledError):
+        await readiness_task
 
     if api_key_reaper:
         api_key_reaper.cancel()

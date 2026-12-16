@@ -265,3 +265,96 @@ func TestValidateToolURL(t *testing.T) {
 		}
 	}
 }
+
+func TestDialControl(t *testing.T) {
+	allowed := []string{
+		"93.184.216.34:443", // public
+		"10.96.0.1:443",     // cluster service IP (private, must stay reachable)
+		"172.17.0.5:8080",   // cluster pod IP
+	}
+	for _, addr := range allowed {
+		if err := DialControl("tcp", addr, nil); err != nil {
+			t.Errorf("DialControl(%q) = %v, want nil", addr, err)
+		}
+	}
+
+	rejected := []struct {
+		addr string
+		rule Rule
+	}{
+		{"127.0.0.1:80", RuleLoopback},
+		{"[::1]:80", RuleLoopback},
+		{"169.254.169.254:80", RuleLinkLocal},
+	}
+	for _, tt := range rejected {
+		err := DialControl("tcp", tt.addr, nil)
+		if err == nil {
+			t.Errorf("DialControl(%q) = nil, want error", tt.addr)
+			continue
+		}
+		if rule, ok := RuleOf(err); !ok || rule != tt.rule {
+			t.Errorf("DialControl(%q) rule = %q, want %q", tt.addr, rule, tt.rule)
+		}
+	}
+}
+
+func TestDialControlMetadataOnly(t *testing.T) {
+	// Permits loopback (A2A/MCP dial localhost in dev and tests) but still
+	// blocks the metadata/link-local range.
+	allowed := []string{
+		"93.184.216.34:443",
+		"10.96.0.1:443",
+		"127.0.0.1:80",
+		"[::1]:80",
+	}
+	for _, addr := range allowed {
+		if err := DialControlMetadataOnly("tcp", addr, nil); err != nil {
+			t.Errorf("DialControlMetadataOnly(%q) = %v, want nil", addr, err)
+		}
+	}
+
+	err := DialControlMetadataOnly("tcp", "169.254.169.254:80", nil)
+	if rule, ok := RuleOf(err); !ok || rule != RuleLinkLocal {
+		t.Errorf("DialControlMetadataOnly(metadata) rule = %q, want %q", rule, RuleLinkLocal)
+	}
+}
+
+func TestValidateServiceURL(t *testing.T) {
+	// Unlike ValidateToolURL, service addresses (A2AServer/MCPServer/
+	// ExecutionEngine) permit loopback, since they are legitimately served on
+	// localhost in development and tests.
+	allowed := []string{
+		"https://api.example.com/mcp",
+		"http://mcp.default.svc.cluster.local:8000/mcp",
+		"http://localhost:8000/mcp",
+		"http://127.0.0.1:54099/mcp",
+		"http://[::1]:8000/mcp",
+		"http://127.0.0.1.nip.io:8080/api/v1/proxy/a2a/simple-agent",
+	}
+	for _, u := range allowed {
+		if err := ValidateServiceURL(u); err != nil {
+			t.Errorf("ValidateServiceURL(%q) = %v, want nil", u, err)
+		}
+	}
+
+	rejected := []struct {
+		url  string
+		rule Rule
+	}{
+		{"file:///etc/passwd", RuleScheme},
+		{"mcp.example.com/mcp", RuleScheme},
+		{"http://169.254.169.254/latest/meta-data/", RuleLinkLocal},
+		{"http://10.0.0.1/mcp", RulePrivateIP},
+		{"http://192.168.1.1/mcp", RulePrivateIP},
+	}
+	for _, tt := range rejected {
+		err := ValidateServiceURL(tt.url)
+		if err == nil {
+			t.Errorf("ValidateServiceURL(%q) = nil, want error", tt.url)
+			continue
+		}
+		if rule, ok := RuleOf(err); !ok || rule != tt.rule {
+			t.Errorf("ValidateServiceURL(%q) rule = %q, want %q", tt.url, rule, tt.rule)
+		}
+	}
+}

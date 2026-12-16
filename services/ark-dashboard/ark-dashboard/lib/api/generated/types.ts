@@ -55,11 +55,12 @@ export interface paths {
         };
         /**
          * Readiness Check
-         * @description Verifies that the ARK API service is ready to handle requests by testing
-         *     connectivity to the Kubernetes API.
+         * @description Reports the result of the background Kubernetes connectivity check
+         *     without calling Kubernetes, so the probe stays fast under load.
          *
-         *     Returns HTTP 200 when ready and HTTP 503 when the Kubernetes API is
-         *     unreachable, so a Kubernetes readiness probe can gate traffic correctly.
+         *     Returns HTTP 200 when the last check reached the Kubernetes API and HTTP 503
+         *     before the first check completes or when the last check failed, so a
+         *     Kubernetes readiness probe can gate traffic.
          *
          *     Returns: ReadinessResponse: Readiness status with Kubernetes connectivity check
          */

@@ -13,6 +13,12 @@ export const GET_ALL_MCP_SERVERS_QUERY_KEY = 'get-all-mcp-servers';
 export const GET_MCP_SERVER_QUERY_KEY = 'get-mcp-server';
 export const DELETE_MCP_SERVER_MUTATION_KEY = 'delete-mcp-server';
 
+// MCP server status is controller-driven and can change in either direction at
+// any time (token expiry, recovery, the server going down). There is no
+// terminal state to stop at, so poll while the page is open to pick up changes
+// without a reload.
+const MCP_SERVERS_POLL_INTERVAL_MS = 5000;
+
 export const useGetAllMcpServers = () => {
   const { namespace } = useNamespace();
 
@@ -20,6 +26,7 @@ export const useGetAllMcpServers = () => {
     queryKey: [GET_ALL_MCP_SERVERS_QUERY_KEY, namespace],
     queryFn: () => mcpServersService.getAll(namespace),
     enabled: Boolean(namespace),
+    refetchInterval: MCP_SERVERS_POLL_INTERVAL_MS,
   });
 };
 

@@ -40,6 +40,7 @@ import (
 	"mckinsey.com/ark/internal/cachetransform"
 	"mckinsey.com/ark/internal/controller"
 	eventingconfig "mckinsey.com/ark/internal/eventing/config"
+	"mckinsey.com/ark/internal/modelurl"
 	"mckinsey.com/ark/internal/storage/postgresql"
 	telemetryconfig "mckinsey.com/ark/internal/telemetry/config"
 	webhookv1 "mckinsey.com/ark/internal/webhook/v1"
@@ -585,6 +586,9 @@ func apiserverConfigFromEnv() (apiserver.Config, error) {
 	if err := envBool("ARK_APISERVER_POLICY_THIRD_PARTY_WEBHOOKS_REQUIRED", &cfg.ThirdPartyWebhooksRequired); err != nil {
 		return cfg, err
 	}
+	if err := envBool("ARK_APISERVER_WATCH_CACHE_ENABLED", &cfg.WatchCache); err != nil {
+		return cfg, err
+	}
 	return cfg, nil
 }
 
@@ -594,6 +598,9 @@ func setupEmbeddedApiserver(mgr ctrl.Manager) {
 		setupLog.Error(fmt.Errorf("--role=apiserver requires ARK_STORAGE_BACKEND=postgresql (got %q)", backend), "invalid configuration")
 		os.Exit(1)
 	}
+
+	allowedDomains, allowedPrivateRanges := modelurl.ConfiguredAllowlists()
+	setupLog.Info("model URL policy", "allowedDomains", allowedDomains, "allowedPrivateIPRanges", allowedPrivateRanges)
 
 	cfg, err := apiserverConfigFromEnv()
 	if err != nil {
