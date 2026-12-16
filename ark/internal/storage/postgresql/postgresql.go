@@ -584,16 +584,14 @@ func (p *PostgreSQLBackend) Create(ctx context.Context, kind, namespace, name st
 
 	var rv, generation int64
 	var createdAt time.Time
-	err = p.db.QueryRowContext(ctx, `
-		INSERT INTO resources (kind, namespace, name, uid, spec, status, labels, annotations, finalizers, owner_references, api_version)
-		VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7::jsonb, $8::jsonb, $9::jsonb, $10::jsonb, $11)
-		RETURNING resource_version, generation, created_at
-	`, kind, namespace, name, resource.Metadata.UID, specJSON, statusJSON, string(labelsJSON), string(annotationsJSON), string(finalizersJSON), ownerRefsJSON, p.converter.APIVersion(kind)).Scan(&rv, &generation, &createdAt)
+	err = retryLockTimeout(ctx, kind, func() error {
+		return p.db.QueryRowContext(ctx, insertResourceSQL, kind, namespace, name, resource.Metadata.UID, specJSON, statusJSON, string(labelsJSON), string(annotationsJSON), string(finalizersJSON), ownerRefsJSON, p.converter.APIVersion(kind)).Scan(&rv, &generation, &createdAt)
+	})
 	if err != nil {
 		if pgErr, ok := err.(*pq.Error); ok && pgErr.Code == "23505" {
 			return storage.ErrAlreadyExists
 		}
-		return fmt.Errorf("failed to insert resource: %w", err)
+		return wrapWriteError(err, "insert resource")
 	}
 
 	return nil
@@ -875,20 +873,11 @@ func (p *PostgreSQLBackend) Update(ctx context.Context, kind, namespace, name st
 	// so `deletion_timestamp IS NULL` detects the marking transition; a reconcile
 	// that re-sends an existing timestamp does not bump. jsonb equality is
 	// structural, so re-marshalled specs with reordered keys don't false-bump.
-	err = p.db.QueryRowContext(ctx, `
-		UPDATE resources
-		SET spec = $1::jsonb, status = $2::jsonb, labels = $3::jsonb, annotations = $4::jsonb,
-		    finalizers = $5::jsonb, owner_references = $6::jsonb,
-		    deletion_timestamp = COALESCE($7::timestamptz, deletion_timestamp),
-		    generation = CASE WHEN spec IS DISTINCT FROM $1::jsonb
-		                       OR ($7::timestamptz IS NOT NULL AND deletion_timestamp IS NULL)
-		                      THEN generation + 1 ELSE generation END,
-		    resource_version = nextval('resources_resource_version_seq'), updated_at = NOW()
-		WHERE kind = $8 AND namespace = $9 AND name = $10 AND resource_version = $11 AND deleted_at IS NULL
-		RETURNING resource_version, generation, uid, created_at
-	`, specJSON, statusJSON, string(labelsJSON), string(annotationsJSON), string(finalizersJSON), ownerRefsJSON, deletionTS, kind, namespace, name, rv).Scan(&newRV, &newGen, &uid, &createdAt)
+	err = retryLockTimeout(ctx, kind, func() error {
+		return p.db.QueryRowContext(ctx, updateResourceSQL, specJSON, statusJSON, string(labelsJSON), string(annotationsJSON), string(finalizersJSON), ownerRefsJSON, deletionTS, kind, namespace, name, rv).Scan(&newRV, &newGen, &uid, &createdAt)
+	})
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return fmt.Errorf("failed to update resource: %w", err)
+		return wrapWriteError(err, "update resource")
 	}
 
 	if errors.Is(err, sql.ErrNoRows) {
@@ -935,14 +924,11 @@ func (p *PostgreSQLBackend) UpdateStatus(ctx context.Context, kind, namespace, n
 	}
 
 	var newRV int64
-	err = p.db.QueryRowContext(ctx, `
-		UPDATE resources
-		SET status = $1::jsonb, resource_version = nextval('resources_resource_version_seq'), updated_at = NOW()
-		WHERE kind = $2 AND namespace = $3 AND name = $4 AND resource_version = $5 AND deleted_at IS NULL
-		RETURNING resource_version
-	`, statusJSON, kind, namespace, name, rv).Scan(&newRV)
+	err = retryLockTimeout(ctx, kind, func() error {
+		return p.db.QueryRowContext(ctx, updateStatusSQL, statusJSON, kind, namespace, name, rv).Scan(&newRV)
+	})
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return fmt.Errorf("failed to update resource status: %w", err)
+		return wrapWriteError(err, "update resource status")
 	}
 
 	if errors.Is(err, sql.ErrNoRows) {
@@ -959,17 +945,14 @@ func (p *PostgreSQLBackend) UpdateStatus(ctx context.Context, kind, namespace, n
 
 func (p *PostgreSQLBackend) Delete(ctx context.Context, kind, namespace, name string) error {
 	var rv int64
-	err := p.db.QueryRowContext(ctx, `
-		UPDATE resources
-		SET deleted_at = NOW(), resource_version = nextval('resources_resource_version_seq'), updated_at = NOW()
-		WHERE kind = $1 AND namespace = $2 AND name = $3 AND deleted_at IS NULL
-		RETURNING resource_version
-	`, kind, namespace, name).Scan(&rv)
+	err := retryLockTimeout(ctx, kind, func() error {
+		return p.db.QueryRowContext(ctx, deleteResourceSQL, kind, namespace, name).Scan(&rv)
+	})
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return storage.ErrNotFound
 		}
-		return fmt.Errorf("failed to delete resource: %w", err)
+		return wrapWriteError(err, "delete resource")
 	}
 
 	return nil
@@ -1033,6 +1016,11 @@ func (p *PostgreSQLBackend) Watch(ctx context.Context, kind, namespace string, o
 		allowBookmarks:    opts.AllowWatchBookmarks,
 	}
 	w.lastSeenRV.Store(startRV)
+	w.replayFloor = p.resumeReplayFloor(ctx, startRV)
+	if at, ok := p.resumeTime(ctx, startRV); ok {
+		w.resumeAt = at.Add(resumeTimeSlack)
+		w.resumeAtKnown = true
+	}
 
 	// The broadcaster is a shared per-kind singleton that outlives any single
 	// Watch request; its relist deliberately uses the backend lifetime context
@@ -1206,7 +1194,10 @@ type postgresWatcher struct {
 	// startRV is the client-supplied resume point. Relists floor at resumeFloor()
 	// (a lookback window below it) so out-of-order commits are recovered; seenRVs
 	// then dedups within the session. Zero means replay all current state.
-	startRV int64
+	startRV       int64
+	resumeAt      time.Time
+	resumeAtKnown bool
+	replayFloor   int64
 	// behind is set by the broadcaster when this watcher's inputCh is full and a row
 	// was dropped; run() then does a private catch-up relist to recover it.
 	behind atomic.Bool
@@ -1336,7 +1327,7 @@ func (w *postgresWatcher) forwardRow(row *changeRow) bool {
 	if w.markSeen(row.uid, row.rv) {
 		return true
 	}
-	eventType := w.resumeEventType(row.rv, row.deleted, uidNew)
+	eventType := w.resumeEventType(row.rv, row.deleted, uidNew, row.createdAt)
 	w.advanceRV(row.rv)
 	select {
 	case w.outCh <- watch.Event{Type: eventType, Object: row.obj.DeepCopyObject()}:
@@ -1438,28 +1429,26 @@ func (w *postgresWatcher) hasSeenUID(uid string) bool {
 // resyncs state it already holds instead of seeing phantom creations; a genuinely
 // missed row here is still delivered (an informer applies Modified as an add), so
 // nothing is lost. startRV is 0 when replaying all state. See #3246.
-func (w *postgresWatcher) resumeEventType(rv int64, deleted, uidNew bool) watch.EventType {
+func (w *postgresWatcher) resumeEventType(rv int64, deleted, uidNew bool, createdAt time.Time) watch.EventType {
 	switch {
 	case deleted:
 		return watch.Deleted
 	case rv <= w.startRV:
 		return watch.Modified
-	case uidNew:
+	case uidNew && (!w.resumeAtKnown || !createdAt.Before(w.resumeAt)):
 		return watch.Added
 	default:
 		return watch.Modified
 	}
 }
 
-// resumeFloor is the lowest resource_version this watcher will (re-)emit: a full
-// lookback window below the client's resume point. forwardRow and buildRelistQuery
-// share it so their boundaries can't drift. Zero (no resume) leaves the floor at 0,
-// preserving replay-all.
+// resumeFloor is the lowest resource_version this watcher will (re-)emit. It is
+// fixed at Watch time from a time window below the client's resume point, so rows
+// that committed late are still recovered while old state is not replayed.
+// forwardRow and buildRelistQuery share it so their boundaries can't drift. Zero
+// (no resume) leaves the floor at 0, preserving replay-all.
 func (w *postgresWatcher) resumeFloor() int64 {
-	if floor := w.startRV - relistLookbackRVs; floor > 0 {
-		return floor
-	}
-	return 0
+	return w.replayFloor
 }
 
 // pruneSeen drops seenRVs entries far below the current cursor, bounding memory.
@@ -1483,7 +1472,10 @@ func (w *postgresWatcher) buildRelistQuery() (string, []interface{}) {
 	// resume floor — that is the lowest rv this watcher will (re-)emit. On the first
 	// relist lastSeenRV == startRV, so this already resolves to resumeFloor().
 	queryFromRV := w.lastSeenRV.Load() - relistLookbackRVs
-	if floor := w.resumeFloor(); queryFromRV < floor {
+	floor := w.resumeFloor()
+	if !w.initialSynced && w.startRV > 0 {
+		queryFromRV = floor
+	} else if queryFromRV < floor {
 		queryFromRV = floor
 	}
 
@@ -1535,7 +1527,7 @@ func (w *postgresWatcher) emitRow(rv, generation int64, ns, name, uid string, sp
 	if err != nil {
 		return true
 	}
-	eventType := w.resumeEventType(rv, deletedAt.Valid, uidNew)
+	eventType := w.resumeEventType(rv, deletedAt.Valid, uidNew, createdAt)
 	w.advanceRV(rv)
 	select {
 	case w.outCh <- watch.Event{Type: eventType, Object: obj}:

@@ -9,6 +9,7 @@ import (
 
 	arkv1alpha1 "mckinsey.com/ark/api/v1alpha1"
 	"mckinsey.com/ark/internal/annotations"
+	"mckinsey.com/ark/internal/modelurl"
 	"mckinsey.com/ark/internal/secretscope"
 )
 
@@ -113,6 +114,16 @@ func (v *Validator) resolveConfigMapRef(ctx context.Context, namespace, name, ke
 		return "", fmt.Errorf("key %s not found in configMap %s/%s", key, namespace, name)
 	}
 	return val, nil
+}
+
+func validateResolvedAddress(vs arkv1alpha1.ValueSource, resolved string) error {
+	if vs.ValueFrom != nil && vs.ValueFrom.ServiceRef != nil {
+		return nil
+	}
+	if err := modelurl.ValidateServiceURL(resolved); err != nil {
+		return fmt.Errorf("invalid address: %w", err)
+	}
+	return nil
 }
 
 func resolveServiceURL(ref *arkv1alpha1.ServiceReference, defaultNamespace string) (string, error) {

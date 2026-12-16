@@ -17,12 +17,14 @@ const JSON_SCHEMA_TYPES = new Set([
 const SUBSCHEMA_KEYWORDS = ['items', 'additionalProperties', 'not'];
 const SUBSCHEMA_LIST_KEYWORDS = ['anyOf', 'allOf', 'oneOf', 'prefixItems'];
 const SUBSCHEMA_MAP_KEYWORDS = ['properties', '$defs', 'definitions'];
+export const OUTPUT_SCHEMA_MAX_NESTING_DEPTH = 100;
 
 export const OUTPUT_SCHEMA_INVALID_JSON_MESSAGE = 'Enter valid JSON.';
 export const OUTPUT_SCHEMA_NOT_OBJECT_MESSAGE =
   'The schema must be a JSON object.';
 export const OUTPUT_SCHEMA_ROOT_TYPE_MESSAGE =
   'The root schema must have "type": "object".';
+export const OUTPUT_SCHEMA_TOO_DEEP_MESSAGE = `The schema must not nest subschemas more than ${OUTPUT_SCHEMA_MAX_NESTING_DEPTH} levels deep.`;
 
 export function supportsOutputSchema(
   executionEngineName: string | null | undefined,
@@ -76,6 +78,7 @@ function findTypeError(type: unknown, path: string): string | null {
 function findListError(
   schema: Record<string, unknown>,
   path: string,
+  depth: number,
 ): string | null {
   for (const keyword of SUBSCHEMA_LIST_KEYWORDS) {
     if (!(keyword in schema)) {
@@ -86,7 +89,7 @@ function findListError(
       return `"${keyword}" at ${path} must be an array.`;
     }
     const error = firstError(entries, (entry, index) =>
-      findSubschemaError(entry, `${path}.${keyword}[${index}]`),
+      findSubschemaError(entry, `${path}.${keyword}[${index}]`, depth + 1),
     );
     if (error) {
       return error;
@@ -98,6 +101,7 @@ function findListError(
 function findMapError(
   schema: Record<string, unknown>,
   path: string,
+  depth: number,
 ): string | null {
   for (const keyword of SUBSCHEMA_MAP_KEYWORDS) {
     if (!(keyword in schema)) {
@@ -108,7 +112,7 @@ function findMapError(
       return `"${keyword}" at ${path} must be an object.`;
     }
     const error = firstError(Object.entries(entries), ([name, entry]) =>
-      findSubschemaError(entry, `${path}.${keyword}.${name}`),
+      findSubschemaError(entry, `${path}.${keyword}.${name}`, depth + 1),
     );
     if (error) {
       return error;
@@ -130,7 +134,14 @@ function firstError<T>(
   return null;
 }
 
-function findSubschemaError(schema: unknown, path: string): string | null {
+function findSubschemaError(
+  schema: unknown,
+  path: string,
+  depth: number,
+): string | null {
+  if (depth > OUTPUT_SCHEMA_MAX_NESTING_DEPTH) {
+    return OUTPUT_SCHEMA_TOO_DEEP_MESSAGE;
+  }
   if (typeof schema === 'boolean') {
     return null;
   }
@@ -140,13 +151,14 @@ function findSubschemaError(schema: unknown, path: string): string | null {
   const typeError = 'type' in schema ? findTypeError(schema.type, path) : null;
   const keywordError = firstError(
     SUBSCHEMA_KEYWORDS.filter(keyword => keyword in schema),
-    keyword => findSubschemaError(schema[keyword], `${path}.${keyword}`),
+    keyword =>
+      findSubschemaError(schema[keyword], `${path}.${keyword}`, depth + 1),
   );
   return (
     typeError ??
     keywordError ??
-    findListError(schema, path) ??
-    findMapError(schema, path)
+    findListError(schema, path, depth) ??
+    findMapError(schema, path, depth)
   );
 }
 
@@ -164,7 +176,7 @@ export function validateOutputSchema(value: string): string | null {
   if (parsed.value.type !== 'object') {
     return OUTPUT_SCHEMA_ROOT_TYPE_MESSAGE;
   }
-  return findSubschemaError(parsed.value, 'root');
+  return findSubschemaError(parsed.value, 'root', 1);
 }
 
 export function formatOutputSchema(value: string): string {
@@ -172,7 +184,11 @@ export function formatOutputSchema(value: string): string {
   if (!parsed.ok || !isPlainObject(parsed.value)) {
     return value;
   }
-  return JSON.stringify(parsed.value, null, 2);
+  try {
+    return JSON.stringify(parsed.value, null, 2);
+  } catch {
+    return value;
+  }
 }
 
 export function toOutputSchemaAnnotations(

@@ -38,13 +38,14 @@ const (
 	QueryPhaseDone          = "done"
 	QueryPhaseError         = "error"
 	QueryPhaseCanceled      = "canceled"
+	QueryPhaseCancelled     = "cancelled"
 )
 
 // IsTerminalPhase reports whether a Query phase is terminal: the reconcile has
 // finished and no further status write is expected.
 func IsTerminalPhase(phase string) bool {
 	switch phase {
-	case QueryPhaseDone, QueryPhaseError, QueryPhaseCanceled:
+	case QueryPhaseDone, QueryPhaseError, QueryPhaseCanceled, QueryPhaseCancelled:
 		return true
 	}
 	return false
@@ -171,7 +172,7 @@ type TokenUsage struct {
 
 type QueryStatus struct {
 	// +kubebuilder:default="pending"
-	// +kubebuilder:validation:Enum=pending;provisioning;running;queued;input-required;error;done;canceled
+	// +kubebuilder:validation:Enum=pending;provisioning;running;queued;input-required;error;done;cancelled;canceled
 	Phase string `json:"phase,omitempty"`
 	// +kubebuilder:validation:Optional
 	// Conditions represent the latest available observations of a query's state

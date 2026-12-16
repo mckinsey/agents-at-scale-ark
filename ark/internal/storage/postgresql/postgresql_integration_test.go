@@ -852,13 +852,13 @@ func TestWatchResumeFromResourceVersion_Integration(t *testing.T) {
 		}
 	}
 
-	// Advance the global rv sequence past a full lookback window, then create an
-	// anchor. The pre-existing objects now sit more than relistLookbackRVs below the
-	// anchor's rv, so resuming from the anchor must not reach back to them.
+	// Age the pre-existing objects past the replay window, then create an anchor.
+	// They now sit more than resumeReplayWindow before the anchor's time, so
+	// resuming from the anchor must not reach back to them.
 	if _, err := backend.db.ExecContext(ctx,
-		"SELECT nextval('resources_resource_version_seq') FROM generate_series(1, $1)",
-		relistLookbackRVs+100); err != nil {
-		t.Fatalf("advance rv sequence: %v", err)
+		"UPDATE resources SET updated_at = NOW() - $3 * interval '1 second' WHERE kind = $1 AND namespace = $2",
+		testKind, testNS, int(resumeReplayWindow.Seconds())*4); err != nil {
+		t.Fatalf("age pre-existing rows: %v", err)
 	}
 	if err := backend.Create(ctx, testKind, testNS, "resume-anchor", mkObj("resume-anchor", "uid-anchor")); err != nil {
 		t.Fatalf("Create anchor failed: %v", err)
@@ -980,7 +980,7 @@ func TestWatchResumeOverlapEmitsModifiedNotAdded_Integration(t *testing.T) {
 	}
 	defer w.Stop()
 
-	time.Sleep(500 * time.Millisecond)
+	time.Sleep(resumeTimeSlack + 500*time.Millisecond)
 
 	// A genuine change above the resume point. Relist/stream emit ascending by rv, so
 	// overlap-1 (rv == baselineRV) arrives no later than this sentinel — making the

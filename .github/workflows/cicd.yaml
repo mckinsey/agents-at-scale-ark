@@ -54,120 +54,14 @@ jobs:
         uses: ./.github/actions/setup-container-cache-registry
         with:
           docker-cicd-cache-registry: ${{ vars.DOCKER_CICD_CACHE_REGISTRY }}
-  # Code quality scan with SonarQube
-  sonar_scan:
-    needs: [build-and-test-ark, build-and-test-services]
-    uses: ./.github/workflows/sonar_scan.yaml
-    secrets: inherit
 
-  # Security scan with JFrog Xray
-  jfrog-xray-scan:
-    runs-on: ubuntu-latest
-    env:
-      XRAY_WATCH_NAME: 'ark-20863-security-watch'
-      SCAN_JSON: "xray-scan-agents-at-scale-${{ github.run_number }}.json"
-    steps:
-      - uses: actions/checkout@v6
-
-      - name: Materialize embedded CRDs for Go scan
-        shell: bash
-        run: |
-          mkdir -p ark/internal/apiserver/crds
-          cp ark/config/crd/bases/*.yaml ark/internal/apiserver/crds/
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@v7
-        with:
-          version: "0.11.21"
-
-      - name: Export uv lockfiles to requirements.txt for Xray
-        shell: bash
-        run: |
-          # jf audit only reads requirements.txt for Python; without this it
-          # resolves uv projects fresh from PyPI and misses the locked versions.
-          # --no-sources skips [tool.uv.sources] overrides (e.g. local ark-sdk
-          # wheels built later in the pipeline) so the export works at checkout.
-          # Failures fall back to jf audit's pre-existing pyproject.toml mode
-          # for that one project — no worse than today — so don't fail the job.
-          set +e
-          for dir in services/ark-api/ark-api \
-                     services/ark-mcp/ark-mcp \
-                     services/argo-workflows/exporter \
-                     lib/ark-sdk \
-                     lib/ark-sdk/gen_sdk/overlay/python \
-                     templates/tool; do
-            if [ ! -f "$dir/uv.lock" ]; then
-              echo "Skipping $dir (no uv.lock)"
-              continue
-            fi
-            echo "Exporting $dir"
-            err=$( (cd "$dir" && uv export --format requirements-txt --no-hashes --no-dev --no-sources > requirements.txt) 2>&1 )
-            if [ $? -ne 0 ]; then
-              echo "::warning::uv export failed for $dir, jf audit will fall back to scanning pyproject.toml as pip: ${err//$'\n'/ | }"
-            fi
-          done
-          exit 0
-
-      - name: Run JFrog Xray scan
-        id: xray-scan
-        uses: ./.github/actions/jfrog-xray-scan
-        with:
-          github_repo: ${{ github.repository }}
-          build_name: 'agents-at-scale'
-          build_number: ${{ github.run_number }}
-          watch_name: ${{ env.XRAY_WATCH_NAME }}
-          jfrog_user: ${{ secrets.DOCKER_CICD_CACHE_REGISTRY_USERNAME }}
-          jfrog_password: ${{ secrets.DOCKER_CICD_CACHE_REGISTRY_PASSWORD }}
-          jfrog_url: ${{ vars.JFROG_PLATFORM_URL }}
-        
-      - name: Detect new violations
-        if: always()
-        shell: bash
-        run: |
-          WHITELIST=".github/actions/jfrog-xray-scan/tolerated_violations.txt"
-
-          NEW_VIOLATIONS=$(jq -r '.[].violations[]?.issue_id' "$SCAN_JSON" | sort -u)
-
-          FAIL=0
-
-          if [ -n "$NEW_VIOLATIONS" ]; then
-            echo "Violations found:"
-            echo "$NEW_VIOLATIONS"
-
-            echo "Checking violations against whitelist..."
-            FILTERED_VIOLATIONS=""
-            while read -r violation; do
-              if grep -q "$violation" "$WHITELIST"; then
-                echo "Whitelisted violation (skipping): $violation"
-              else
-                echo "Violation not whitelisted: $violation"
-                FILTERED_VIOLATIONS="${FILTERED_VIOLATIONS}${violation}"$'\n'
-                FAIL=1
-              fi
-            done <<< "$NEW_VIOLATIONS"
-            NEW_VIOLATIONS="$FILTERED_VIOLATIONS"
-
-            # Export only unwhitelisted violations for use in next step
-            if [ -n "$NEW_VIOLATIONS" ]; then
-              echo "NEW_VIOLATIONS<<EOF" >> $GITHUB_ENV
-              printf '%s' "$NEW_VIOLATIONS" >> $GITHUB_ENV
-              echo "EOF" >> $GITHUB_ENV
-            fi
-
-            if [ "$FAIL" -eq 1 ]; then
-              echo "❌ Failing due to unwhitelisted violations."
-              exit 1
-            fi
-          else
-            echo "No violations found."
-          fi
-
-      - name: Create GitHub issue for new CVE violations
-        if: always() && env.NEW_VIOLATIONS != ''
-        uses: ./.github/actions/create-cve-issues
-        with:
-          new_violations: ${{ env.NEW_VIOLATIONS }}
-          scan_json: ${{ env.SCAN_JSON }}  
+  # Security scan with Aikido
+  #
+  # Source and dependency PR gating is handled by Aikido's connected GitHub App
+  # (the "PR checks app"), which posts a status check directly on pull requests.
+  # Aikido's API rejects running the github-actions-workflow Action on a repo
+  # that is already protected by the PR checks app, so there is no CI job for it
+  # here. Container images are still scanned in CI via aikido-container-scan.
 
   # Build and test Ark itself.
   build-and-test-ark:
@@ -475,7 +369,7 @@ jobs:
           prebuild: ${{ matrix.prebuild }}
           dockerfile: ${{ matrix.dockerfile || 'Dockerfile' }}
 
-  xray-container-scan:
+  aikido-container-scan:
     needs: [setup-container-cache-registry, build-containers]
     if: ${{ needs.setup-container-cache-registry.outputs.is-fork-pr == 'false' }}
     runs-on: ubuntu-24.04
@@ -504,13 +398,117 @@ jobs:
           username: ${{ secrets.DOCKER_CICD_CACHE_REGISTRY_USERNAME || github.actor }}
           password: ${{ secrets.DOCKER_CICD_CACHE_REGISTRY_PASSWORD || secrets.GITHUB_TOKEN }}
 
-      - uses: ./.github/actions/jfrog-xray-container-scan
+      - name: Aikido image scan
+        env:
+          IMAGE: ${{ needs.setup-container-cache-registry.outputs.ci-cache-registry }}/${{ matrix.image }}:${{ github.sha }}
+        run: |
+          docker pull "$IMAGE"
+          docker run --rm \
+            -v /var/run/docker.sock:/var/run/docker.sock \
+            -v "$PWD":/scan -w /scan \
+            aikidosecurity/local-scanner \
+            image-scan "$IMAGE" \
+            --apikey ${{ secrets.AIKIDO_API_KEY }} \
+            --fail-on critical \
+            --gating-result-output "aikido-findings-${{ matrix.image }}.json"
+
+      - name: Show findings
+        if: always()
+        run: |
+          f="aikido-findings-${{ matrix.image }}.json"
+          [ -f "$f" ] || { echo "No findings file produced."; exit 0; }
+          {
+            echo "### Aikido findings: ${{ matrix.image }}"
+            echo '```json'
+            cat "$f"
+            echo
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          cat "$f"
+
+      - name: Upload findings
+        if: always()
+        uses: actions/upload-artifact@v7
         with:
-          image: ${{ needs.setup-container-cache-registry.outputs.ci-cache-registry }}/${{ matrix.image }}:${{ github.sha }}
-          image_name: ${{ matrix.image }}
-          jfrog_user: ${{ secrets.DOCKER_CICD_CACHE_REGISTRY_USERNAME }}
-          jfrog_password: ${{ secrets.DOCKER_CICD_CACHE_REGISTRY_PASSWORD }}
-          jfrog_url: ${{ vars.JFROG_PLATFORM_URL }}
+          name: aikido-findings-${{ matrix.image }}
+          path: "aikido-findings-${{ matrix.image }}.json"
+          if-no-files-found: ignore
+          retention-days: 30
+
+      - name: Cleanup local image
+        if: always()
+        env:
+          IMAGE: ${{ needs.setup-container-cache-registry.outputs.ci-cache-registry }}/${{ matrix.image }}:${{ github.sha }}
+        run: docker rmi "$IMAGE" 2>/dev/null || true
+
+  # Raise a GitHub issue per new critical container finding (create-or-dedup),
+  # replacing the old jFrog create-cve-issues flow. Runs on main pushes and all
+  # non-fork PRs so PR-introduced CVEs are tracked.
+  aikido-container-issues:
+    needs: [setup-container-cache-registry, aikido-container-scan]
+    if: always() && needs.setup-container-cache-registry.outputs.is-fork-pr == 'false'
+    runs-on: ubuntu-24.04
+    permissions:
+      issues: write
+      contents: read
+    steps:
+      - name: Download Aikido findings
+        uses: actions/download-artifact@v8
+        with:
+          pattern: aikido-findings-*
+          path: aikido-findings
+          merge-multiple: true
+
+      - name: Create issues for new critical findings
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SOURCE_REF: ${{ github.head_ref || github.ref_name }}
+        shell: bash
+        run: |
+          shopt -s nullglob
+          files=(aikido-findings/*.json)
+          if [ ${#files[@]} -eq 0 ]; then
+            echo "No findings artifacts; nothing to do."
+            exit 0
+          fi
+
+          gh label create security --color d73a4a --description "Security issue" 2>/dev/null || true
+          gh label create CVE --color b60205 --description "CVE / vulnerability" 2>/dev/null || true
+
+          declare -A SUMMARY IMAGES
+          for f in "${files[@]}"; do
+            img=$(basename "$f" .json | sed 's/^aikido-findings-//')
+            while IFS=$'\t' read -r sev summary; do
+              [ "$sev" = "CRITICAL" ] || continue
+              id=$(printf '%s' "$summary" | grep -oE 'CVE-[0-9]{4}-[0-9]+|GHSA-[0-9a-z]{4}-[0-9a-z]{4}-[0-9a-z]{4}|AIKIDO-[0-9]+-[0-9]+' | head -1)
+              [ -n "$id" ] || id="$summary"
+              SUMMARY["$id"]="$summary"
+              IMAGES["$id"]="${IMAGES[$id]} $img"
+            done < <(jq -r '.issue_details[]? | [.aikido_severity, .summary] | @tsv' "$f")
+          done
+
+          if [ ${#SUMMARY[@]} -eq 0 ]; then
+            echo "No critical findings; nothing to do."
+            exit 0
+          fi
+
+          for id in "${!SUMMARY[@]}"; do
+            summary="${SUMMARY[$id]}"
+            images=$(printf '%s' "${IMAGES[$id]}" | tr ' ' '\n' | sort -u | grep -v '^$' | paste -sd ', ' -)
+            existing=$(gh issue list --state open --label CVE --search "in:title \"$id\"" --json number --jq '.[0].number // empty')
+            if [ -n "$existing" ]; then
+              echo "Issue #$existing already open for $id — skipping"
+              continue
+            fi
+            body=$(printf 'Aikido detected a critical container vulnerability.\n\n**Finding:** %s\n**Severity:** CRITICAL\n**Affected image(s):** %s\n**Source ref:** %s\n**Detected by:** %s\n\nFix the dependency/base image, or triage the finding in the Aikido dashboard.' "$summary" "$images" "$SOURCE_REF" "$RUN_URL")
+            if gh issue create --title "[container-cve] $id" --label "security,CVE" --body "$body" >/dev/null; then
+              echo "Created issue for $id"
+            else
+              echo "Failed to create issue for $id"
+            fi
+          done
 
   build-libs:
     runs-on: ubuntu-24.04
@@ -1483,8 +1481,7 @@ jobs:
         e2e-ark-cli,
         e2e-tests-llm,
         e2e-tests-third-party-webhooks,
-        jfrog-xray-scan,
-        xray-container-scan,
+        aikido-container-scan,
         build-and-test-ark,
         build-and-test-services,
         integration-test-postgresql,

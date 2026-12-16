@@ -323,7 +323,7 @@ func (r *QueryReconciler) handleQueryExecution(ctx context.Context, req ctrl.Req
 	}
 
 	switch obj.Status.Phase {
-	case statusDone, statusError, statusCanceled:
+	case statusDone, statusError, statusCanceled, arkv1alpha1.QueryPhaseCancelled:
 		remaining := ttlRemaining(&obj)
 		if remaining == 0 {
 			return ctrl.Result{}, nil

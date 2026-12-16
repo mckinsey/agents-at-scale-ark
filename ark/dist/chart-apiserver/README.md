@@ -98,6 +98,10 @@ SELECT pg_drop_replication_slot('ark_cdc');
 The chart defaults to two replicas, a PodDisruptionBudget (`minAvailable: 1`) and a `topologySpread` rule that prefers different nodes (`ScheduleAnyway`, so single-node clusters still schedule both pods). An unavailable aggregated apiserver degrades kube-apiserver discovery and garbage collection cluster-wide, so a single replica is a cluster-wide single point of failure. The PodDisruptionBudget is only rendered when `replicas` is greater than 1, so `replicas: 1` does not block `kubectl drain`.
 All replicas serve API traffic and each one streams WAL through its own slot, so a watch served by any replica sees writes taken by any other typically well under a second. Writes do not call `pg_notify`. The periodic relist (~120s) remains as the backstop. No leader election is used.
 
+### Watch cache
+
+`watchCache.enabled=true` serves GET, LIST and WATCH from an in-memory cache in each replica, fed by that replica's WAL stream. Reads without a `resourceVersion`, writes, and requests that use field selectors other than `metadata.name` and `metadata.namespace` still go to PostgreSQL. WatchList requests (`sendInitialEvents=true`) are served by PostgreSQL. A replica reports not ready until every cache has loaded, for up to 60 seconds; after that it reports ready and reads from kinds whose cache has not loaded go to PostgreSQL. Each cache holds every object of every kind, so raise the memory limit to fit the whole data set. Off by default.
+
 ### Required PostgreSQL configuration
 
 The database must allow logical replication. Typical settings:
