@@ -6,7 +6,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from ark_sdk.impersonation import ImpersonationConfig
 
-from ark_sdk.client import with_ark_client
+from ...core.k8s_clients import with_ark_client
 
 from ...auth.dependencies import get_impersonation_config
 

@@ -8,7 +8,7 @@ from typing import List, Optional
 
 from kubernetes_asyncio.client import CustomObjectsApi
 
-from ark_sdk.client import with_ark_client
+from ...core.k8s_clients import with_ark_client
 from ark_sdk.k8s import get_context
 from ark_sdk.impersonation import ImpersonationConfig
 from ark_sdk.secret_scope import SecretScope

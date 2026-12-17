@@ -6,7 +6,8 @@ from typing import Optional
 
 from a2a.types import AgentCapabilities, AgentCard, AgentInterface, AgentSkill
 from a2a.utils.constants import TransportProtocol
-from ark_sdk.client import V1_ALPHA1, with_ark_client
+from ark_sdk.client import V1_ALPHA1
+from ....core.k8s_clients import with_ark_client
 from ark_sdk.impersonation import ImpersonationConfig
 from ark_sdk.k8s import get_namespace
 

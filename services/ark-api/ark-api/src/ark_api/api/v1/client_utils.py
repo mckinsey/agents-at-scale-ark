@@ -1,39 +1,15 @@
 """Utilities for creating Kubernetes API clients with impersonation support."""
-from typing import Optional
-from contextlib import asynccontextmanager
 from kubernetes_asyncio.client import ApiClient
-from ark_sdk.k8s import apply_impersonation_headers, create_api_client
-from ark_sdk.impersonation import ImpersonationConfig
 
+from ...core.k8s_clients import USER_AGENT, create_api_client, get_impersonating_api_client
 from .dynamic_client import RaisingDynamicClient
 
-USER_AGENT = "ArkAPI"
-
-
-@asynccontextmanager
-async def get_impersonating_api_client(impersonation: Optional[ImpersonationConfig] = None):
-    """
-    Create an async ApiClient with optional impersonation headers.
-
-    Args:
-        impersonation: Optional impersonation config for K8s user identity
-
-    Yields:
-        ApiClient instance with impersonation headers configured
-
-    Example:
-        async with get_impersonating_api_client(impersonation) as api:
-            custom_api = CustomObjectsApi(api)
-            # ... use custom_api
-
-    Note: the ``Impersonate-Group`` list set by ``apply_impersonation_headers``
-    becomes one header per group through the rest-client patch in
-    ``ark_sdk.impersonation_patch`` so Kubernetes RBAC sees each group.
-    """
-    async with create_api_client() as api:
-        api.user_agent = USER_AGENT
-        apply_impersonation_headers(api, impersonation)
-        yield api
+__all__ = [
+    "USER_AGENT",
+    "create_api_client",
+    "create_dynamic_client",
+    "get_impersonating_api_client",
+]
 
 
 async def create_dynamic_client(api: ApiClient) -> RaisingDynamicClient:

@@ -3,7 +3,7 @@ import logging
 import os
 from ark_api.utils.ark_services import get_headers
 from ark_sdk.k8s import get_context
-from ark_sdk.client import with_ark_client
+from ....core.k8s_clients import with_ark_client
 from kubernetes_asyncio import client
 from typing import Optional
 import httpx

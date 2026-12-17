@@ -2,7 +2,7 @@
 import logging
 from fastapi import APIRouter, HTTPException, Query, Depends
 from typing import Optional
-from ark_sdk.client import with_ark_client
+from ...core.k8s_clients import with_ark_client
 from ark_sdk.k8s import ConfigurationClient
 from ark_sdk.impersonation import ImpersonationConfig
 from ark_sdk.models.kubernetes import (
