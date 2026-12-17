@@ -177,6 +177,16 @@ class TestLifecycle(PoolTestCase):
         await asyncio.sleep(0)
         api.close.assert_awaited_once()
 
+    async def test_close_waits_for_clients_in_use(self):
+        pool = KubernetesClientPool(max_identities=10, idle_seconds=300)
+
+        async with pool.async_api_client(JANE) as held:
+            await pool.close()
+            held.close.assert_not_awaited()
+        await asyncio.sleep(0)
+
+        held.close.assert_awaited_once()
+
     async def test_close_releases_every_client(self):
         pool = KubernetesClientPool(max_identities=10, idle_seconds=300)
         jane = await self._async_client(pool, JANE)
@@ -313,11 +323,5 @@ class TestPoolStartup(unittest.IsolatedAsyncioTestCase):
     async def test_invalid_configuration_fails_startup(self):
         from ark_api.main import app, lifespan
 
-        with patch.dict(os.environ, {"ARK_API_K8S_CLIENT_MAX_IDENTITIES": "zero"}):
-            with self.assertRaises(ValueError):
-                async with lifespan(app):
-                    pass
-
-
-if __name__ == "__main__":
-    unittest.main()
+        with patch.dict(os.environ, {"ARK_API_K8S_CLIENT_MAX_IDENTITIES": "zero"}), self.assertRaises(ValueError):
+            await lifespan(app).__aenter__()

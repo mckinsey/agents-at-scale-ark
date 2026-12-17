@@ -121,10 +121,7 @@ class KubernetesClientPool:
         if entry.async_client is not None:
             session = entry.async_client
             entry.async_client = None
-            try:
-                running = asyncio.get_running_loop()
-            except RuntimeError:
-                running = None
+            running = asyncio.get_running_loop()
             if running is not entry.loop:
                 logger.debug("Dropping Kubernetes client created on another event loop")
                 return
