@@ -1,4 +1,4 @@
-FROM python:3.14.8-slim AS builder
+FROM python:3.15.3-slim AS builder
 
 WORKDIR /app
 

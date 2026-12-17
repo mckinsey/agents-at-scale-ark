@@ -1,4 +1,4 @@
-FROM python:3.14-slim
+FROM python:3.15-slim
 
 RUN adduser --system --uid 1001 --home /home/ark ark && \
   apt-get update && \
