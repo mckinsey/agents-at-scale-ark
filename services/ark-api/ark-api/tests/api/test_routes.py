@@ -2344,6 +2344,11 @@ class TestQueriesEndpoint(unittest.TestCase):
             },
         }
 
+        for mock_query in (mock_query1, mock_query2):
+            query = mock_query.to_dict.return_value
+            mock_query.metadata = query["metadata"]
+            mock_query.spec = SimpleNamespace(input=query["spec"]["input"])
+
         # Mock the API response
         mock_client.queries.a_list_page = AsyncMock(return_value=_page([mock_query1, mock_query2]))
 
