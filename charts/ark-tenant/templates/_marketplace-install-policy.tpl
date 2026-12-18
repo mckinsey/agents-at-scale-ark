@@ -147,12 +147,13 @@ spec:
             (has(variables.podSpec.serviceAccount) && variables.podSpec.serviceAccount == variables.installer)))
   {{- /*
      Who may use the installer service account: the account itself (ark-api impersonating
-     it, or helm) and, for workloads, the controllers. Only the account itself may create
-     token Secrets for it.
+     it, or helm), ark-api's own service account creating the install Job and, for
+     workloads, the controllers. Only the account itself may create token Secrets for it.
   */}}
   - name: trusted
     expression: >-
       request.userInfo.username == variables.installerUser ||
+      (object.kind == 'Job' && request.operation == 'CREATE' && request.userInfo.username == variables.arkApiUser) ||
       (object.kind != 'Secret' && request.userInfo.username in variables.controllers)
   {{- /*
      The request comes from helm inside the install pod: the installer account with a
@@ -175,7 +176,8 @@ spec:
        {{ printf "%s-marketplace-installer" $fullname | squote }},
        {{ printf "%s-marketplace-installer-extra" $fullname | squote }},
        {{ printf "%s-marketplace-impersonate" $fullname | squote }},
-       {{ printf "%s-marketplace-lock" $fullname | squote }}]
+       {{ printf "%s-marketplace-lock" $fullname | squote }},
+       {{ printf "%s-marketplace-jobs" $fullname | squote }}]
   {{- /* Roles and RoleBindings of this tenant chart, which the install pod may not change or delete. */}}
   - name: tenantBindings
     expression: >-

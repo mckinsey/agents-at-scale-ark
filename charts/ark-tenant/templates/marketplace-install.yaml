@@ -150,6 +150,37 @@ roleRef:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
+  name: {{ include "ark-tenant.fullname" . }}-marketplace-jobs
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "ark-tenant.labels" . | nindent 4 }}
+rules:
+- apiGroups: [batch]
+  resources: [jobs]
+  verbs: [create, delete]
+- apiGroups: [""]
+  resources: [events]
+  verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "ark-tenant.fullname" . }}-marketplace-jobs
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "ark-tenant.labels" . | nindent 4 }}
+subjects:
+- kind: ServiceAccount
+  name: {{ $mi.arkApiServiceAccount.name }}
+  namespace: {{ $mi.arkApiServiceAccount.namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "ark-tenant.fullname" . }}-marketplace-jobs
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
   name: {{ include "ark-tenant.fullname" . }}-marketplace-installer
   namespace: {{ .Release.Namespace }}
   labels:
