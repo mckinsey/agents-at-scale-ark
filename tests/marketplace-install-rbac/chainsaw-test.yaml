@@ -477,6 +477,15 @@ spec:
             echo "a refused upgrade must not create the installer service account"; exit 1
           fi
           kubectl -n "$ND" delete deployment uses-installer --cascade=foreground --wait --timeout=60s
+          kubectl -n "$ND" --as carol create serviceaccount ark-marketplace-installer
+          kubectl -n "$ND" --as carol create -f manifests/installer-workloads/token-secret.yaml
+          if out=$(helm upgrade ark-tenant "$C" --namespace "$ND" --values manifests/tenant-values.yaml 2>&1); then
+            echo "turning the flag on over an existing installer service account or token must fail"; exit 1
+          fi
+          echo "$out" | grep -q "ServiceAccount/ark-marketplace-installer"
+          echo "$out" | grep -q "Secret/installer-token"
+          kubectl -n "$ND" delete secret installer-token
+          kubectl -n "$ND" delete serviceaccount ark-marketplace-installer
           helm upgrade ark-tenant "$C" --namespace "$ND" --values manifests/tenant-values.yaml --wait --timeout=120s
           kubectl -n "$ND" get serviceaccount ark-marketplace-installer
           echo ok
