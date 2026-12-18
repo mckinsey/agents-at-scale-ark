@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import unittest
 
+from pydantic import ValidationError
+
 from ark_api.models.agents import (
     AgentDetailResponse,
     AgentTool,
@@ -24,6 +26,14 @@ class TestToolApprovalConfig(unittest.TestCase):
         self.assertEqual(
             dumped["argumentMatches"], [{"argument": "path", "pattern": "^/etc/.*"}]
         )
+
+    def test_on_timeout_accepts_enum_values(self):
+        for value in ("reject", "proceed"):
+            self.assertEqual(ToolApprovalConfig(onTimeout=value).onTimeout, value)
+
+    def test_on_timeout_rejects_unknown_value(self):
+        with self.assertRaises(ValidationError):
+            ToolApprovalConfig(required=True, onTimeout="explode")
 
     def test_argument_matches_survives_update_request(self):
         """Editing any field must not drop a tool's argumentMatches."""
