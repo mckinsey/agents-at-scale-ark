@@ -149,6 +149,14 @@ class TestQueryTrace(unittest.TestCase):
         self.assertEqual(body["messages"], [{"role": "assistant", "content": "final answer"}])
         self.assertFalse(body["complete"])
 
+    def test_falls_back_to_the_answer_when_raw_is_not_valid_json(self):
+        self.given_query(query_dict(raw="not json", content="final answer"))
+
+        body = self.client.get("/v1/queries/q1/trace").json()
+
+        self.assertEqual(body["messages"], [{"role": "assistant", "content": "final answer"}])
+        self.assertFalse(body["complete"])
+
     def test_returns_an_empty_trace_for_a_query_without_a_response(self):
         query = query_dict()
         query["status"] = {"phase": "running"}
@@ -227,3 +235,10 @@ class TestConfiguredBrokerAddress(unittest.IsolatedAsyncioTestCase):
         for status in (404, 403):
             address, _ = await self.address(AsyncMock(side_effect=ApiException(status=status)))
             self.assertIsNone(address, status)
+
+    async def test_answers_none_when_the_api_server_is_unreachable(self):
+        with self.assertLogs("ark_api.services.query_trace", level="WARNING") as logs:
+            address, _ = await self.address(AsyncMock(side_effect=ConnectionError("refused")))
+
+        self.assertIsNone(address)
+        self.assertIn("ConnectionError", logs.output[0])
