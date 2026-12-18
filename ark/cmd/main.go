@@ -77,6 +77,7 @@ type config struct {
 	completionsAddr                                  string
 	role                                             string
 	maxConcurrentQueries                             int
+	maxQueryResponseBytes                            int
 	maxConcurrentReconciles                          int
 	defaultMemoryAutoProvision                       bool
 }
@@ -214,6 +215,9 @@ func parseFlags() struct {
 		"Maximum number of Query executions running concurrently in goroutines. "+
 			"When the cap is reached, Reconcile requeues so the workqueue holds the backlog "+
 			"instead of the controller heap. Set to 0 to disable enforcement (not recommended).")
+	flag.IntVar(&cfg.maxQueryResponseBytes, "max-query-response-bytes", controller.DefaultMaxQueryResponseBytes,
+		"Maximum bytes of status.response raw plus content stored in a Query. Larger responses are shortened "+
+			"and marked with the ResponseTruncated condition. Set to 0 to disable the bound.")
 	flag.IntVar(&cfg.maxConcurrentReconciles, "max-concurrent-reconciles", 4,
 		"Maximum number of Query reconciles running in parallel. The workqueue dedupes per-key, "+
 			"so this only enables concurrency across different Query objects. Set to 0 to use "+
@@ -377,6 +381,7 @@ func setupControllers(mgr ctrl.Manager, telemetryProvider *telemetryconfig.Provi
 			CompletionsAddr:         cfg.completionsAddr,
 			MaxConcurrentQueries:    cfg.maxConcurrentQueries,
 			MaxConcurrentReconciles: cfg.maxConcurrentReconciles,
+			MaxQueryResponseBytes:   cfg.maxQueryResponseBytes,
 		}},
 		{"Tool", &controller.ToolReconciler{Client: mgr.GetClient(), Scheme: mgr.GetScheme()}},
 		{"Team", &controller.TeamReconciler{Client: mgr.GetClient(), Scheme: mgr.GetScheme(), Eventing: eventingProvider}},

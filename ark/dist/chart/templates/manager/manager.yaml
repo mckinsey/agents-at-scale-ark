@@ -35,6 +35,7 @@ spec:
             - "--completions-addr={{ .Values.completions.addr }}"
             - "--max-concurrent-queries={{ .Values.controllerManager.maxConcurrentQueries }}"
             - "--max-concurrent-reconciles={{ .Values.controllerManager.maxConcurrentReconciles }}"
+            - "--max-query-response-bytes={{ .Values.controllerManager.maxQueryResponseBytes }}"
             {{- if and .Values.metrics.enable .Values.certmanager.enable }}
             - "--metrics-cert-path=/tmp/k8s-metrics-server/metrics-certs"
             {{- end }}

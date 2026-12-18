@@ -22,6 +22,9 @@ const (
 	// QueryMemoryDegraded indicates that a Memory backend was reachable but
 	// reading the conversation history failed, so the query ran without it.
 	QueryMemoryDegraded QueryConditionType = "MemoryDegraded"
+	// QueryResponseTruncated indicates that status.response was shortened
+	// before it was stored because it was too large for the Query object.
+	QueryResponseTruncated QueryConditionType = "ResponseTruncated"
 )
 
 const (
