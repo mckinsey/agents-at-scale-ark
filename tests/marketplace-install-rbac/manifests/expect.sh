@@ -22,6 +22,23 @@ denied() {
   not_a_cel_error "$out" "$*"
 }
 
+denied_saying() {
+  policy=$1
+  message=$2
+  shift 2
+  if out=$("$@" 2>&1); then
+    echo "expected a denial from $policy: $*"
+    echo "$out"
+    exit 1
+  fi
+  if ! echo "$out" | grep -qE "ValidatingAdmissionPolicy '$policy(-bootstrap)?'" || ! echo "$out" | grep -qF "$message"; then
+    echo "denied, but not by $policy saying \"$message\": $*"
+    echo "$out"
+    exit 1
+  fi
+  not_a_cel_error "$out" "$*"
+}
+
 wait_enforced() {
   ns=$1
   for _ in $(seq 1 30); do

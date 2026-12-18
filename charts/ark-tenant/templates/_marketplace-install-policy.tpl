@@ -5,9 +5,11 @@ release and as a -bootstrap copy in a pre-install and pre-upgrade hook, so a cop
 before the installer account whenever the account is first created.
 
 Who sends the requests it looks at:
-- the installer service account: ark-api impersonates it to create the install Job
-  (no pod-name extra), and helm runs as it inside that Job's pod (pod-name extra);
-- ark-api's own service account, which holds the install lock Lease;
+- the installer service account: helm runs as it inside the install pod (pod-name
+  extra), and ark-api impersonates it to read and dry-run (no extra), as can anyone
+  with impersonate on the namespace's service accounts;
+- ark-api's own service account, which creates the install Job and holds the install
+  lock Lease;
 - Kubernetes controllers, which create the pods of workloads and garbage collect them;
 - tenant users, who may create Jobs, Deployments and Secrets with the tenant Role, and
   pick any service account of the namespace for them;
@@ -93,12 +95,11 @@ spec:
   {{- /* DELETE requests carry no object, so the rules that read object skip them. */}}
   - name: isDelete
     expression: "request.operation == 'DELETE'"
-  {{- /* ark-api's own service account, the only holder of the install lock. */}}
+  {{- /* ark-api's own service account: it creates the install Job and is the only holder of the install lock. */}}
   - name: arkApiUser
     expression: {{ include "ark-tenant.marketplaceInstall.arkApiUsername" $root | squote | quote }}
   {{- /*
-     The installer service account. Helm runs as it inside the install pod, and ark-api
-     impersonates it to create the install Job.
+     The installer service account. Helm runs as it inside the install pod.
   */}}
   - name: installer
     expression: {{ include "ark-tenant.marketplaceInstaller.serviceAccount" $root | squote | quote }}
@@ -146,19 +147,20 @@ spec:
            ((has(variables.podSpec.serviceAccountName) && variables.podSpec.serviceAccountName == variables.installer) ||
             (has(variables.podSpec.serviceAccount) && variables.podSpec.serviceAccount == variables.installer)))
   {{- /*
-     Who may use the installer service account: the account itself (ark-api impersonating
-     it, or helm), ark-api's own service account creating the install Job and, for
-     workloads, the controllers. Only the account itself may create token Secrets for it.
+     Who may use the installer service account: ark-api's own service account creating
+     the install Job and, for workloads, the controllers. Not the installer itself: an
+     impersonated request looks the same whoever impersonates, and the edit and admin
+     ClusterRoles can impersonate any service account of the namespace. Nobody may
+     create token Secrets for it.
   */}}
   - name: trusted
     expression: >-
-      request.userInfo.username == variables.installerUser ||
       (object.kind == 'Job' && request.operation == 'CREATE' && request.userInfo.username == variables.arkApiUser) ||
       (object.kind != 'Secret' && request.userInfo.username in variables.controllers)
   {{- /*
      The request comes from helm inside the install pod: the installer account with a
-     token bound to a pod, which carries the pod-name extra. ark-api's impersonated
-     requests have no extra. has() is required: without extras the field is missing,
+     token bound to a pod, which carries the pod-name extra. Impersonated requests have
+     no extra. has() is required: without extras the field is missing,
      reading it errors and, with failurePolicy Fail, every such request would be denied.
   */}}
   - name: fromInstallPod
@@ -229,11 +231,20 @@ spec:
         oldObject.metadata.labels['ark.mckinsey.com/scope'] != 'shared'))
   validations:
   {{- /*
-     Tenant users and cluster admins may not run workloads or create token Secrets as the
-     installer. Only the installer itself and the controllers may.
+     Tenant users, cluster admins and whoever impersonates the installer may not run
+     workloads or create token Secrets as the installer. Only ark-api, for the install
+     Job, and the controllers may.
   */}}
   - expression: "!variables.isWorkload || variables.isDelete || !variables.usesInstaller || variables.trusted"
-    message: {{ printf "only the marketplace installer may run workloads or mint tokens as %s" (include "ark-tenant.marketplaceInstaller.serviceAccount" $root) | quote }}
+    message: {{ printf "only ark-api may start the install Job as %s, and nobody may create token Secrets for it" (include "ark-tenant.marketplaceInstaller.serviceAccount" $root) | quote }}
+  {{- /*
+     ark-api's service account may start workloads here only as the install Job, so its
+     right to create Jobs does not let it run as other service accounts of the namespace.
+  */}}
+  - expression: >-
+      request.userInfo.username != variables.arkApiUser || !variables.isWorkload || variables.isDelete ||
+      object.kind == 'Secret' || (object.kind == 'Job' && variables.usesInstaller)
+    message: {{ printf "ark-api may only start Jobs that run as %s" (include "ark-tenant.marketplaceInstaller.serviceAccount" $root) | quote }}
   {{- /*
      Only ark-api may create, update or delete the install lock. The namespace controller
      may delete it when the namespace goes away, and kube-controller-manager covers
