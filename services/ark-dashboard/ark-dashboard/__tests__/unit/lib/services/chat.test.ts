@@ -396,6 +396,31 @@ describe('chatService', () => {
       expect(result.response).toBe('answer');
     });
 
+    it('ignores a status raw that is not valid JSON', async () => {
+      const consoleError = vi
+        .spyOn(console, 'error')
+        .mockImplementation(() => {});
+      vi.mocked(apiClient.get)
+        .mockResolvedValueOnce({
+          name: 'q1',
+          status: {
+            phase: 'done',
+            response: { content: 'answer', raw: 'not json' },
+          },
+        })
+        .mockRejectedValueOnce(new APIError('Not found', 404));
+
+      const result = await chatService.getQueryResult('team-a', 'q1');
+
+      expect(result.messages).toBeUndefined();
+      expect(result.response).toBe('answer');
+      expect(consoleError).toHaveBeenCalledWith(
+        'Failed to parse raw messages:',
+        expect.any(SyntaxError),
+      );
+      consoleError.mockRestore();
+    });
+
     it('does not read the trace of a query that failed', async () => {
       vi.mocked(apiClient.get).mockResolvedValueOnce({
         name: 'q1',

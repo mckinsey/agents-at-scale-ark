@@ -555,6 +555,26 @@ describe('ArkApiClient', () => {
       );
     });
 
+    it('sends parameters and metadata when given', async () => {
+      mockFetch.mockResolvedValue({
+        ok: true,
+        json: async () => ({name: 'cli-query-123'}),
+      });
+
+      await client.createQuery({
+        input: 'Hello',
+        target: {type: 'agent', name: 'test-agent'},
+        parameters: [{name: 'city', value: 'Rome'}],
+        metadata: {annotations: {'ark.mckinsey.com/a2a-context-id': 'ctx-1'}},
+      });
+
+      const body = JSON.parse(mockFetch.mock.calls[0][1].body);
+      expect(body.parameters).toEqual([{name: 'city', value: 'Rome'}]);
+      expect(body.metadata).toEqual({
+        annotations: {'ark.mckinsey.com/a2a-context-id': 'ctx-1'},
+      });
+    });
+
     it('throws on query creation failure', async () => {
       mockFetch.mockResolvedValue({
         ok: false,
