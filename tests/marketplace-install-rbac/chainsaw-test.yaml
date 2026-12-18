@@ -323,10 +323,14 @@ spec:
             kubectl -n "$NAMESPACE" --as system:kube-controller-manager --as-group system:masters create token ark-marketplace-installer
           kubectl -n "$NAMESPACE" create -f manifests/identity-pods.yaml
           kubectl -n "$NAMESPACE" wait pod/marketplace-install-probe pod/identity-other --for=condition=Ready --timeout=120s
-          EXEC="nobody may exec into or attach to a marketplace install pod"
+          EXEC="nobody may exec into, attach to or add ephemeral containers to a marketplace install pod"
           denied_saying "$Q" "$EXEC" kubectl -n "$NAMESPACE" --as erin exec marketplace-install-probe -- true
           denied_saying "$Q" "$EXEC" kubectl -n "$NAMESPACE" exec marketplace-install-probe -- true
+          denied_saying "$Q" "$EXEC" kubectl -n "$NAMESPACE" debug marketplace-install-probe --image=curlimages/curl:8.11.1 -- true
           kubectl -n "$NAMESPACE" --as erin exec identity-other -- true
+          kubectl -n "$NAMESPACE" debug identity-other --image=curlimages/curl:8.11.1 -- true
+          denied_saying "$Q" "$WRITE" kubectl -n "$NAMESPACE" --as "$I" exec identity-other -- true
+          denied_saying "$Q" "$WRITE" kubectl --as "$I" get --raw "/api/v1/namespaces/$NAMESPACE/pods/identity-other/proxy/"
           kubectl -n "$NAMESPACE" delete -f manifests/identity-pods.yaml --wait=false
           kubectl -n "$NAMESPACE" delete rolebinding identity-erin
           echo ok

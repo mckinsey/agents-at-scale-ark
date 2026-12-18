@@ -330,7 +330,7 @@ spec:
           if out=$(kubectl -n "$TA" exec job/marketplace-install-fixture-slow -- true 2>&1); then
             echo "FAIL: exec into the install pod was allowed"; exit 1
           fi
-          echo "$out" | grep -q "nobody may exec into or attach to a marketplace install pod" \
+          echo "$out" | grep -q "nobody may exec into, attach to or add ephemeral containers to a marketplace install pod" \
             || { echo "FAIL: exec into the install pod refused for another reason: $out"; exit 1; }
           UID_BEFORE=$(kubectl -n "$TA" get job marketplace-install-fixture-slow -o jsonpath='{.metadata.uid}')
           kubectl -n "$NAMESPACE" rollout restart deploy/ark-api
