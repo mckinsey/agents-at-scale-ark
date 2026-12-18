@@ -5,6 +5,7 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -208,4 +209,63 @@ func TestDeleteBrokerQueryTraceSkipsABrokerWithoutTheRoute(t *testing.T) {
 	r := &QueryReconciler{brokerEndpoint: brokerAt(srv.URL)}
 
 	assert.NoError(t, r.deleteBrokerQueryTrace(context.Background(), testQuery()))
+}
+
+func TestStoreQueryTraceReportsABrokerLookupFailure(t *testing.T) {
+	q := traceQuery(toolTrace(10, 1))
+	r := &QueryReconciler{brokerEndpoint: func(context.Context, string) (string, error) {
+		return "", errors.New("configmap unreadable")
+	}}
+
+	r.storeQueryTrace(context.Background(), q)
+
+	cond := traceCondition(t, q)
+	require.NotNil(t, cond)
+	assert.Equal(t, metav1.ConditionFalse, cond.Status)
+	assert.Equal(t, reasonTraceWriteFailed, cond.Reason)
+	assert.Contains(t, cond.Message, "configmap unreadable")
+}
+
+func TestStoreQueryTraceRetriesAnUnreachableBroker(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	unreachable := srv.URL
+	srv.Close()
+	q := traceQuery(toolTrace(10, 1))
+	r := &QueryReconciler{brokerEndpoint: brokerAt(unreachable)}
+
+	r.storeQueryTrace(context.Background(), q)
+
+	cond := traceCondition(t, q)
+	require.NotNil(t, cond)
+	assert.Equal(t, metav1.ConditionFalse, cond.Status)
+	assert.Equal(t, reasonTraceWriteFailed, cond.Reason)
+	assert.Contains(t, cond.Message, "connection refused")
+}
+
+func TestPutQueryTraceStopsRetryingWhenTheContextEnds(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls++
+		cancel()
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(srv.Close)
+
+	err := putQueryTrace(ctx, srv.URL, "query-uid-123", []byte("{}"))
+
+	var writeErr *queryTraceWriteError
+	require.ErrorAs(t, err, &writeErr)
+	assert.Equal(t, reasonTraceWriteFailed, writeErr.reason)
+	assert.Contains(t, err.Error(), context.Canceled.Error())
+	assert.Equal(t, 1, calls)
+}
+
+func TestPutQueryTraceRejectsAnInvalidEndpoint(t *testing.T) {
+	err := putQueryTrace(context.Background(), "http://broker\x7f", "query-uid-123", []byte("{}"))
+
+	var writeErr *queryTraceWriteError
+	require.ErrorAs(t, err, &writeErr)
+	assert.Equal(t, reasonTraceWriteFailed, writeErr.reason)
 }
