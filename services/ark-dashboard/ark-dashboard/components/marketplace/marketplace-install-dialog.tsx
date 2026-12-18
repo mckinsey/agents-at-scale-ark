@@ -1,10 +1,19 @@
 'use client';
 
+import { useAtomValue, useSetAtom } from 'jotai';
 import { useEffect, useRef, useState } from 'react';
 
+import {
+  installMemoKey,
+  marketplaceInstallMemoAtom,
+} from '@/atoms/marketplace-install';
 import { SaveAlt } from '@/components/icons';
 import { InstallNotice } from '@/components/marketplace/install-notice';
 import { InstallResourceTable } from '@/components/marketplace/install-resource-table';
+import {
+  InstallResult,
+  rememberedResources,
+} from '@/components/marketplace/install-result';
 import {
   InstallStageList,
   installStages,
@@ -22,7 +31,10 @@ import { IconShell } from '@/components/ui/icon-shell';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { MarketplaceItem } from '@/lib/api/generated/marketplace-types';
-import { findInstallRecord } from '@/lib/services/marketplace-install-state';
+import {
+  findInstallRecord,
+  installReleaseOf,
+} from '@/lib/services/marketplace-install-state';
 import {
   type MarketplaceInstallPreview,
   type MarketplaceInstallRecord,
@@ -35,6 +47,7 @@ import {
   usePreviewMarketplaceInstall,
   useStartMarketplaceInstall,
 } from '@/lib/services/marketplace-installs-hooks';
+import { useNamespace } from '@/providers/NamespaceProvider';
 
 const DIGEST_SHOWN_LENGTH = 19;
 
@@ -149,16 +162,6 @@ function phaseOf(record: MarketplaceInstallRecord | undefined): InstallPhase {
   }
 }
 
-function failureMessage(record: MarketplaceInstallRecord): string {
-  if (record.state === 'timed-out') {
-    return 'The install did not finish in time and was stopped. Contact the platform team.';
-  }
-  const failed = installStages(record).find(stage => stage.state === 'failed');
-  return failed
-    ? `The install failed while ${failed.label.toLowerCase()}. Contact the platform team.`
-    : 'The install failed. Contact the platform team.';
-}
-
 function blockedMessage(count: number): string {
   if (count === 0) {
     return 'This install cannot proceed. Contact the platform team.';
@@ -188,6 +191,12 @@ export function MarketplaceInstallDialog({
   });
   const installs = useMarketplaceInstalls();
   const { mutate, reset } = preview;
+  const { namespace } = useNamespace();
+  const memos = useAtomValue(marketplaceInstallMemoAtom);
+  const setMemos = useSetAtom(marketplaceInstallMemoAtom);
+  const memoKey = catalog
+    ? installMemoKey(namespace, installReleaseOf(catalog))
+    : undefined;
 
   const serverRecord = findInstallRecord(item, records);
   const serverRecordActive =
@@ -227,6 +236,18 @@ export function MarketplaceInstallDialog({
     mutate({ name, source });
     return () => reset();
   }, [open, name, source, recordsKnown, phase, mutate, reset]);
+
+  const showsResult = open && (phase === 'done' || phase === 'failed');
+  useEffect(() => {
+    if (!showsResult || !memoKey) {
+      return;
+    }
+    setMemos(current =>
+      current[memoKey]?.watching
+        ? { ...current, [memoKey]: { ...current[memoKey], watching: false } }
+        : current,
+    );
+  }, [showsResult, memoKey, setMemos]);
 
   const resetStart = start.reset;
   useEffect(() => {
@@ -287,11 +308,27 @@ export function MarketplaceInstallDialog({
     if (!data || !name || !source) {
       return;
     }
+    const rememberStart = () => {
+      if (!memoKey) {
+        return;
+      }
+      const resources = data.resources.map(resource => ({
+        kind: resource.kind,
+        name: resource.name,
+      }));
+      setMemos(current => ({
+        ...current,
+        [memoKey]: { digest: data.digest, resources, watching: true },
+      }));
+    };
     setNotice(null);
     start.mutate(
       { name, source, digest: data.digest },
       {
-        onSuccess: () => setExpectingRecord(true),
+        onSuccess: () => {
+          setExpectingRecord(true);
+          rememberStart();
+        },
         onError: error => {
           const startFailure = installErrorOf(error);
           const code = startFailure.code ?? '';
@@ -305,6 +342,7 @@ export function MarketplaceInstallDialog({
             setWaitingForServer(true);
             setExpectingRecord(true);
             setBusySince(Date.now());
+            rememberStart();
             setNotice({ tone: 'warning', message: BUSY_MESSAGE });
           } else if (code === 'another-install-active') {
             setNotice({ tone: 'warning', message: startFailure.message });
@@ -356,11 +394,18 @@ export function MarketplaceInstallDialog({
               <InstallNotice tone={notice.tone} message={notice.message} />
             )}
 
-            {record && phase !== 'preview' && (
+            {record && (phase === 'installing' || phase === 'failed') && (
               <InstallStageList stages={installStages(record)} />
             )}
-            {record && phase === 'failed' && (
-              <InstallNotice tone="error" message={failureMessage(record)} />
+            {record && (phase === 'done' || phase === 'failed') && (
+              <InstallResult
+                record={record}
+                resources={rememberedResources(
+                  memoKey ? memos[memoKey] : undefined,
+                  record,
+                )}
+                onNavigate={() => onOpenChange(false)}
+              />
             )}
 
             {phase === 'preview' && (
