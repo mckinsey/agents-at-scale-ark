@@ -1,16 +1,19 @@
 import { describe, expect, it } from 'vitest';
 
+import { createSchema } from '@/components/forms/model-forms/schema';
+import type { FormValues } from '@/components/forms/model-forms/schema';
 import {
+  CLEAR_BASE_URL_VALUE,
   buildBaseUrlMode,
   buildBaseUrlValueSource,
-  CLEAR_BASE_URL_VALUE,
   createConfig,
+  createModelUpdateConfig,
+  getDefaultValuesForUpdate,
   getHeadersForUpdate,
+  getSecretKeyRefsForUpdate,
   mapBaseUrlState,
   providerSupportsHeaders,
 } from '@/components/forms/model-forms/utils';
-import { createSchema } from '@/components/forms/model-forms/schema';
-import type { FormValues } from '@/components/forms/model-forms/schema';
 import type { Model } from '@/lib/services';
 
 describe('mapBaseUrlState', () => {
@@ -245,5 +248,148 @@ describe('model headers', () => {
     } as unknown as Model;
     expect(getHeadersForUpdate(model)).toEqual(headers);
     expect(getHeadersForUpdate({ ...model, config: {} })).toEqual([]);
+  });
+});
+
+describe('createModelUpdateConfig - preserving secret key references', () => {
+  const secretRef = (name: string, key: string) => ({
+    valueFrom: { secretKeyRef: { name, key } },
+  });
+
+  const roundTrip = (model: Model) =>
+    createModelUpdateConfig(
+      getDefaultValuesForUpdate(model),
+      buildBaseUrlMode({ kind: 'unset' }),
+      [],
+      getSecretKeyRefsForUpdate(model),
+    ) as Record<string, Record<string, unknown>>;
+
+  it('keeps the IAM keys of a bedrock model created by the CLI', () => {
+    const model = {
+      id: 'claude',
+      name: 'claude',
+      provider: 'bedrock',
+      model: 'anthropic.claude',
+      config: {
+        bedrock: {
+          region: { value: 'us-east-1' },
+          accessKeyId: secretRef('bedrock-creds', 'access-key-id'),
+          secretAccessKey: secretRef('bedrock-creds', 'secret-access-key'),
+        },
+      },
+    } as unknown as Model;
+
+    const config = roundTrip(model);
+
+    expect(config.bedrock.accessKeyId).toEqual(
+      secretRef('bedrock-creds', 'access-key-id'),
+    );
+    expect(config.bedrock.secretAccessKey).toEqual(
+      secretRef('bedrock-creds', 'secret-access-key'),
+    );
+  });
+
+  it('keeps the api key of a bedrock model using API key auth', () => {
+    const model = {
+      id: 'claude',
+      name: 'claude',
+      provider: 'bedrock',
+      model: 'anthropic.claude',
+      config: {
+        bedrock: { apiKey: secretRef('bedrock-key', 'bedrock-api-key') },
+      },
+    } as unknown as Model;
+
+    expect(roundTrip(model).bedrock.apiKey).toEqual(
+      secretRef('bedrock-key', 'bedrock-api-key'),
+    );
+  });
+
+  it('keeps the api-key key of an openai model', () => {
+    const model = {
+      id: 'gpt',
+      name: 'gpt',
+      provider: 'openai',
+      model: 'gpt-4o',
+      config: {
+        openai: {
+          apiKey: secretRef('openai-secret', 'api-key'),
+          baseUrl: { value: 'https://api.openai.com/v1' },
+        },
+      },
+    } as unknown as Model;
+
+    const config = createModelUpdateConfig(
+      getDefaultValuesForUpdate(model),
+      buildBaseUrlMode({ kind: 'literal', url: 'https://api.openai.com/v1' }),
+      [],
+      getSecretKeyRefsForUpdate(model),
+    ) as Record<string, Record<string, unknown>>;
+
+    expect(config.openai.apiKey).toEqual(secretRef('openai-secret', 'api-key'));
+  });
+
+  it('keeps the key of an azure api key', () => {
+    const model = {
+      id: 'az',
+      name: 'az',
+      provider: 'azure',
+      model: 'gpt-4o',
+      config: {
+        azure: { auth: { apiKey: secretRef('azure-secret', 'api-key') } },
+      },
+    } as unknown as Model;
+
+    const config = roundTrip(model);
+
+    expect(config.azure.auth).toEqual({
+      apiKey: secretRef('azure-secret', 'api-key'),
+    });
+  });
+
+  it('resets the key to token when a different secret is chosen', () => {
+    const model = {
+      id: 'claude',
+      name: 'claude',
+      provider: 'bedrock',
+      model: 'anthropic.claude',
+      config: {
+        bedrock: {
+          accessKeyId: secretRef('bedrock-creds', 'access-key-id'),
+          secretAccessKey: secretRef('bedrock-creds', 'secret-access-key'),
+        },
+      },
+    } as unknown as Model;
+
+    const formValues = {
+      ...getDefaultValuesForUpdate(model),
+      bedrockAccessKeyIdSecretName: 'other-secret',
+    } as FormValues;
+
+    const config = createModelUpdateConfig(
+      formValues,
+      {},
+      [],
+      getSecretKeyRefsForUpdate(model),
+    ) as Record<string, Record<string, unknown>>;
+
+    expect(config.bedrock.accessKeyId).toEqual(
+      secretRef('other-secret', 'token'),
+    );
+    expect(config.bedrock.secretAccessKey).toEqual(
+      secretRef('bedrock-creds', 'secret-access-key'),
+    );
+  });
+
+  it('defaults new references to token', () => {
+    const config = createConfig({
+      name: 'gpt',
+      provider: 'openai',
+      model: 'gpt-4o',
+      secret: 'openai-secret',
+      baseUrl: 'ai-gateway',
+    } as FormValues);
+
+    expect(config.openai?.apiKey).toEqual(secretRef('openai-secret', 'token'));
   });
 });
