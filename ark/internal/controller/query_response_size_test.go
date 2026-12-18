@@ -6,6 +6,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -20,8 +22,11 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	arkv1alpha1 "mckinsey.com/ark/api/v1alpha1"
+	eventingconfig "mckinsey.com/ark/internal/eventing/config"
+	telemetryconfig "mckinsey.com/ark/internal/telemetry/config"
 )
 
 var queriesResource = schema.GroupResource{Group: "ark.mckinsey.com", Resource: "queries"}
@@ -289,4 +294,94 @@ func TestPersistTerminalResultReturnsOtherErrorsUntouched(t *testing.T) {
 	assert.True(t, apierrors.IsForbidden(err))
 	assert.Equal(t, 1, attempts)
 	assert.Equal(t, "final answer", q.Status.Response.Content, "a non-size failure must not change the response")
+}
+
+func TestResponseSizeOfNilResponseIsZero(t *testing.T) {
+	assert.Equal(t, 0, responseSize(nil))
+}
+
+func TestTruncateUTF8LeavesShortStringsAlone(t *testing.T) {
+	assert.Equal(t, "short", truncateUTF8("short", 10))
+}
+
+func a2aReplyServer(t *testing.T, reply string) *httptest.Server {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		var request map[string]any
+		require.NoError(t, json.NewDecoder(req.Body).Decode(&request))
+		w.Header().Set("Content-Type", "application/json")
+		require.NoError(t, json.NewEncoder(w).Encode(map[string]any{
+			"jsonrpc": "2.0",
+			"id":      request["id"],
+			"result": map[string]any{
+				"kind":      "message",
+				"role":      "agent",
+				"messageId": "reply-1",
+				"parts":     []map[string]any{{"kind": "text", "text": reply}},
+			},
+		}))
+	}))
+	t.Cleanup(server.Close)
+	return server
+}
+
+func dispatchTestQuery() *arkv1alpha1.Query {
+	q := newRetryTestQuery()
+	q.Spec.Target = &arkv1alpha1.QueryTarget{Type: targetTypeTeam, Name: "t"}
+	return q
+}
+
+func TestHandleQueryDispatchPersistsTheBoundedResponse(t *testing.T) {
+	server := a2aReplyServer(t, strings.Repeat("a", 200_000))
+	q := dispatchTestQuery()
+	c := fake.NewClientBuilder().WithScheme(newTestScheme()).
+		WithObjects(q).
+		WithStatusSubresource(&arkv1alpha1.Query{}).Build()
+	r := &QueryReconciler{
+		Client:                c,
+		Scheme:                c.Scheme(),
+		CompletionsAddr:       server.URL,
+		MaxQueryResponseBytes: 64 * 1024,
+		Telemetry:             telemetryconfig.NewProvider(context.Background(), nil),
+		Eventing:              eventingconfig.NewProviderWithClient(context.Background(), nil),
+	}
+	_, span := r.Telemetry.Tracer().Start(context.Background(), "test")
+
+	require.NoError(t, r.handleQueryDispatch(context.Background(), q, span, c))
+
+	got := getQuery(t, c)
+	assert.Equal(t, statusDone, got.Status.Phase)
+	assert.Contains(t, got.Status.Response.Content, "[truncated by Ark: kept 32768 of 200000 bytes]")
+	assert.Equal(t, buildFallbackRaw(got.Status.Response.Content), got.Status.Response.Raw)
+	cond := meta.FindStatusCondition(got.Status.Conditions, string(arkv1alpha1.QueryResponseTruncated))
+	require.NotNil(t, cond)
+	assert.Equal(t, reasonResponseTooLarge, cond.Reason)
+}
+
+func TestHandleQueryDispatchLogsButDoesNotFailWhenTheResultCannotBePersisted(t *testing.T) {
+	server := a2aReplyServer(t, "final answer")
+	q := dispatchTestQuery()
+	c := fake.NewClientBuilder().WithScheme(newTestScheme()).
+		WithObjects(q).
+		WithStatusSubresource(&arkv1alpha1.Query{}).
+		WithInterceptorFuncs(interceptor.Funcs{
+			SubResourceUpdate: func(_ context.Context, _ client.Client, _ string, _ client.Object, _ ...client.SubResourceUpdateOption) error {
+				return apierrors.NewForbidden(queriesResource, "retry-q", errors.New("denied"))
+			},
+		}).Build()
+	r := &QueryReconciler{
+		Client:          c,
+		Scheme:          c.Scheme(),
+		CompletionsAddr: server.URL,
+		Telemetry:       telemetryconfig.NewProvider(context.Background(), nil),
+		Eventing:        eventingconfig.NewProviderWithClient(context.Background(), nil),
+	}
+	logger, lines := newCapturingLogger()
+	ctx := logf.IntoContext(context.Background(), logger)
+	_, span := r.Telemetry.Tracer().Start(ctx, "test")
+
+	require.NoError(t, r.handleQueryDispatch(ctx, q, span, c))
+
+	assert.Equal(t, "final answer", q.Status.Response.Content)
+	assert.Contains(t, strings.Join(*lines, "\n"), "failed to persist terminal query status")
 }
