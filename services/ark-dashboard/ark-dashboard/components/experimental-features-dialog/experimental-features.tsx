@@ -3,6 +3,7 @@ import {
   storedIsExperimentalDarkModeEnabledAtom,
   storedIsExperimentalExecutionEngineEnabledAtom,
   storedIsMarketplaceEnabledAtom,
+  storedIsMarketplaceInstallEnabledAtom,
   storedQueryTimeoutSettingAtom,
 } from '@/atoms/experimental-features';
 
@@ -24,6 +25,13 @@ export const experimentalFeatureGroups: ExperimentalFeatureGroup[] = [
         feature: 'Marketplace',
         description: 'Enables adding 3rd party marketplaces from settings',
         atom: storedIsMarketplaceEnabledAtom,
+      },
+      {
+        type: 'boolean',
+        feature: 'Marketplace install',
+        description:
+          'Installs marketplace items from the dashboard where the namespace allows it, in place of the command-to-copy dialog',
+        atom: storedIsMarketplaceInstallEnabledAtom,
       },
     ],
   },
