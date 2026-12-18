@@ -172,6 +172,17 @@ spec:
           expect_json "bob capability in TA" "$R" . '{"enabled":false,"reason":"not-permitted"}'
           R=$(mkt "$B" GET "$TB" /capability)
           expect_json "bob capability in TB" "$R" . '{"enabled":true,"reason":null}'
+          Q="ark-marketplace-installer-identity-$TB"
+          SAVED=$(mktemp)
+          kubectl get validatingadmissionpolicybinding "$Q" "$Q-bootstrap" -o json \
+            | jq '.items[].metadata |= {name, labels, annotations}' > "$SAVED"
+          kubectl delete validatingadmissionpolicybinding "$Q" "$Q-bootstrap"
+          R=$(mkt "$B" GET "$TB" /capability)
+          expect_json "bob capability in TB without the identity policy" "$R" . '{"enabled":false,"reason":"policy-missing"}'
+          kubectl create -f "$SAVED"
+          rm -f "$SAVED"
+          R=$(mkt "$B" GET "$TB" /capability)
+          expect_json "bob capability in TB with the identity policy back" "$R" . '{"enabled":true,"reason":null}'
         env:
         - name: NAMESPACE
           value: ($namespace)
@@ -315,6 +326,12 @@ spec:
           R=$(post_item "$A" "$TA" fixture-ok "$D_OK")
           expect_status "second item while the first runs" "$R" 409
           expect_json "lock holder" "$R" '[.detail.code, (.detail.message | contains("fixture-slow"))]' '["another-install-active",true]'
+          kubectl -n "$TA" wait pod -l job-name=marketplace-install-fixture-slow --for=condition=Ready --timeout=30s
+          if out=$(kubectl -n "$TA" exec job/marketplace-install-fixture-slow -- true 2>&1); then
+            echo "FAIL: exec into the install pod was allowed"; exit 1
+          fi
+          echo "$out" | grep -q "nobody may exec into or attach to a marketplace install pod" \
+            || { echo "FAIL: exec into the install pod refused for another reason: $out"; exit 1; }
           UID_BEFORE=$(kubectl -n "$TA" get job marketplace-install-fixture-slow -o jsonpath='{.metadata.uid}')
           kubectl -n "$NAMESPACE" rollout restart deploy/ark-api
           kubectl -n "$NAMESPACE" rollout status deploy/ark-api --timeout=120s

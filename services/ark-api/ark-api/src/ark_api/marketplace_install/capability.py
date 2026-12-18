@@ -37,15 +37,22 @@ async def policy_in_place(namespace: str) -> bool:
             admission = client.AdmissionregistrationV1Api(api)
             ns = await client.CoreV1Api(api).read_namespace(name=namespace)
             labels = ns.metadata.labels or {}
-            for name in policy_names(namespace):
-                problem = await _pair_problem(admission, name, labels)
-                if problem is None:
-                    return True
-                logger.info("Marketplace install policy %s does not protect the installer: %s", name, problem)
-            return False
+            for copies in policy_names(namespace):
+                if not await _any_copy_in_place(admission, copies, labels):
+                    return False
+            return True
     except Exception as e:
         logger.warning("Marketplace install policy check failed: %s", describe_error(e))
         return False
+
+
+async def _any_copy_in_place(admission, copies: tuple[str, str], labels: dict) -> bool:
+    for name in copies:
+        problem = await _pair_problem(admission, name, labels)
+        if problem is None:
+            return True
+        logger.info("Marketplace install policy %s does not protect the installer: %s", name, problem)
+    return False
 
 
 async def _pair_problem(admission, name: str, labels: dict) -> Optional[str]:
