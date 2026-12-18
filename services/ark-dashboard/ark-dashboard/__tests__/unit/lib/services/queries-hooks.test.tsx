@@ -215,6 +215,49 @@ describe('useListQueries polling', () => {
   });
 });
 
+describe('useGetQuery polling', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('polls while the query runs and stops once it is terminal', async () => {
+    vi.mocked(queriesService.get)
+      .mockResolvedValueOnce({ name: 'q-1', status: { phase: 'running' } } as any)
+      .mockResolvedValue({ name: 'q-1', status: { phase: 'done' } } as any);
+
+    const { result } = renderHook(() => useGetQuery('q-1'), {
+      wrapper: createWrapper(),
+    });
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await waitFor(() => expect(queriesService.get).toHaveBeenCalledTimes(2));
+
+    await act(() => vi.advanceTimersByTimeAsync(15000));
+    expect(queriesService.get).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not poll a query that is already terminal', async () => {
+    vi.mocked(queriesService.get).mockResolvedValue({
+      name: 'q-1',
+      status: { phase: 'error' },
+    } as any);
+
+    const { result } = renderHook(() => useGetQuery('q-1'), {
+      wrapper: createWrapper(),
+    });
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    await act(() => vi.advanceTimersByTimeAsync(15000));
+    expect(queriesService.get).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('useGetQuery', () => {
   beforeEach(() => {
     vi.clearAllMocks();

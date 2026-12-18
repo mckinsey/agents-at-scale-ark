@@ -9,6 +9,16 @@ import { QUERY_NOT_FOUND_MESSAGE } from '@/lib/utils/chat-turn';
 import { useResumeRunningQuery } from './use-resume-running-query';
 
 vi.mock('@/lib/services', () => ({
+  queryWatchService: {
+    open: () => ({
+      wait: (fallbackMs: number) =>
+        new Promise<boolean>(resolve =>
+          setTimeout(() => resolve(false), fallbackMs),
+        ),
+      isLive: () => false,
+      close: vi.fn(),
+    }),
+  },
   chatService: {
     getQueryResult: vi.fn(),
   },

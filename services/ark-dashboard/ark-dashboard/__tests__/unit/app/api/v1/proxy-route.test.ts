@@ -384,6 +384,88 @@ describe('app/api/v1/[...proxy]/route', () => {
       consoleError.mockRestore();
     });
 
+    it('keeps an event stream open past ARK_API_PROXY_TIMEOUT_MS', async () => {
+      process.env.ARK_API_PROXY_TIMEOUT_MS = '20';
+      const encoder = new TextEncoder();
+      let backendSignal: AbortSignal | undefined;
+      mockFetch.mockImplementationOnce((_url: string, init: RequestInit) => {
+        backendSignal = init.signal ?? undefined;
+        const body = new ReadableStream<Uint8Array>({
+          async start(controller) {
+            controller.enqueue(encoder.encode('data: first\n\n'));
+            await new Promise(resolve => setTimeout(resolve, 60));
+            controller.enqueue(encoder.encode('data: second\n\n'));
+            controller.close();
+          },
+        });
+        return Promise.resolve(
+          makeBackendResponse({
+            body,
+            headers: { 'content-type': 'text/event-stream' },
+          }),
+        );
+      });
+
+      const response = await GET(
+        makeRequest('/api/v1/broker/chunks', { search: '?watch=true' }),
+        makeContext(['broker', 'chunks']),
+      );
+
+      expect(await response.text()).toBe('data: first\n\ndata: second\n\n');
+      expect(backendSignal?.aborted).toBe(false);
+      delete process.env.ARK_API_PROXY_TIMEOUT_MS;
+    });
+
+    it('delivers a JSON body that streams past ARK_API_PROXY_TIMEOUT_MS', async () => {
+      process.env.ARK_API_PROXY_TIMEOUT_MS = '20';
+      const encoder = new TextEncoder();
+      let backendSignal: AbortSignal | undefined;
+      mockFetch.mockImplementationOnce((_url: string, init: RequestInit) => {
+        backendSignal = init.signal ?? undefined;
+        const body = new ReadableStream<Uint8Array>({
+          async start(controller) {
+            controller.enqueue(encoder.encode('{"items":['));
+            await new Promise(resolve => setTimeout(resolve, 60));
+            controller.enqueue(encoder.encode(']}'));
+            controller.close();
+          },
+        });
+        return Promise.resolve(makeBackendResponse({ body }));
+      });
+
+      const response = await GET(
+        makeRequest('/api/v1/queries'),
+        makeContext(['queries']),
+      );
+
+      expect(await response.text()).toBe('{"items":[]}');
+      expect(backendSignal?.aborted).toBe(false);
+      delete process.env.ARK_API_PROXY_TIMEOUT_MS;
+    });
+
+    it('closes the backend event stream when the client disconnects', async () => {
+      const client = new AbortController();
+      const request = makeRequest('/api/v1/broker/chunks', {
+        search: '?watch=true',
+      });
+      Object.defineProperty(request, 'signal', { value: client.signal });
+      let backendSignal: AbortSignal | undefined;
+      mockFetch.mockImplementationOnce((_url: string, init: RequestInit) => {
+        backendSignal = init.signal ?? undefined;
+        return Promise.resolve(
+          makeBackendResponse({
+            body: new ReadableStream<Uint8Array>(),
+            headers: { 'content-type': 'text/event-stream' },
+          }),
+        );
+      });
+
+      await GET(request, makeContext(['broker', 'chunks']));
+      client.abort();
+
+      expect(backendSignal?.aborted).toBe(true);
+    });
+
     it('rethrows (does not return 502) when the client aborted the request', async () => {
       const controller = new AbortController();
       controller.abort();

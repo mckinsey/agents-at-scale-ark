@@ -1,54 +1,27 @@
-"""Query polling utilities for waiting on query completion."""
+"""Watch a Query until it reaches a terminal phase."""
 
 import logging
-import time
-from typing import Optional
-from fastapi import HTTPException
-from openai.types.chat import ChatCompletion, ChatCompletionMessage
-from openai.types.chat.chat_completion import Choice
-from openai.types.completion_usage import CompletionUsage
+from typing import AsyncIterator, Optional
 from kubernetes_asyncio import client, watch
+from kubernetes_asyncio.client.rest import ApiException
 from ark_sdk.impersonation import ImpersonationConfig
 
 from ark_api.api.v1.client_utils import get_impersonating_api_client
+from ark_api.constants.query_phases import TERMINAL_QUERY_PHASES
 from ark_api.core.constants import GROUP
 
 logger = logging.getLogger(__name__)
 
+VERSION = "v1alpha1"
+QUERY_WATCH_TIMEOUT_SECONDS = 300
 
-def _create_chat_completion_response(query_name: str, model: str, content: str, messages: list, query_status: dict = None) -> ChatCompletion:
-    """Create OpenAI-compatible chat completion response."""
-    # Count tokens from messages array
-    prompt_text = " ".join([
-        str(msg.get('content', '')) if isinstance(msg, dict) else str(msg)
-        for msg in messages
-    ])
-    prompt_tokens = len(prompt_text.split())
-    completion_tokens = len(content.split())
 
-    response = ChatCompletion(
-        id=query_name,
-        object="chat.completion",
-        created=int(time.time()),
-        model=model,
-        choices=[
-            Choice(
-                index=0,
-                message=ChatCompletionMessage(role="assistant", content=content),
-                finish_reason="stop",
-            )
-        ],
-        usage=CompletionUsage(
-            prompt_tokens=prompt_tokens,
-            completion_tokens=completion_tokens,
-            total_tokens=prompt_tokens + completion_tokens,
-        ),
-    )
+class QueryDeletedError(Exception):
+    """The Query was deleted while it was being watched."""
 
-    if query_status:
-        response.ark = {"queryStatus": query_status}
 
-    return response
+def is_terminal(query: dict) -> bool:
+    return (query.get("status") or {}).get("phase") in TERMINAL_QUERY_PHASES
 
 
 def query_error_message(status: dict) -> str:
@@ -80,41 +53,46 @@ def _get_error_detail(status: dict) -> dict:
     }
 
 
-async def watch_query_completion(ark_client, query_name: str, model: str, messages: list, timeout_seconds: int, *, impersonation: Optional[ImpersonationConfig]) -> ChatCompletion:
-    """Watch for query completion using Kubernetes watch API and return chat completion response."""
-    namespace = ark_client.namespace
+async def watch_query(
+    query_name: str,
+    namespace: str,
+    impersonation: Optional[ImpersonationConfig],
+) -> AsyncIterator[dict]:
+    """Yield the Query as read, then on every change, and stop after a terminal phase.
 
-    async with get_impersonating_api_client(impersonation) as api_client:
-        custom_api = client.CustomObjectsApi(api_client)
-        w = watch.Watch()
-
-        async for event in w.stream(
-            custom_api.list_namespaced_custom_object,
-            group=GROUP,
-            version="v1alpha1",
-            namespace=namespace,
-            plural="queries",
-            field_selector=f"metadata.name={query_name}",
-            timeout_seconds=timeout_seconds
-        ):
-            query_obj = event['object']
-
-            status = query_obj.get("status", {})
-            phase = status.get("phase", "pending")
-
-            if phase == "done":
-                response = status.get("response")
-                if not response:
-                    w.stop()
-                    raise HTTPException(status_code=500, detail="No response received")
-
-                content = response.get("content", "")
-                w.stop()
-                return _create_chat_completion_response(query_name, model, content, messages, status)
-
-            elif phase == "error":
-                error_detail = _get_error_detail(status)
-                w.stop()
-                raise HTTPException(status_code=500, detail=error_detail)
-
-        raise HTTPException(status_code=504, detail=f"Query {query_name} timed out after {timeout_seconds} seconds")
+    Reads the Query first and watches from its resourceVersion, so a phase
+    change between the read and the watch is never missed. When the watch
+    expires (410) or closes, the Query is read again and watched anew, so the
+    same state can be yielded more than once. Raises ApiException when the
+    Query cannot be read and QueryDeletedError when it is deleted.
+    """
+    async with get_impersonating_api_client(impersonation) as api:
+        custom_api = client.CustomObjectsApi(api)
+        while True:
+            query = await custom_api.get_namespaced_custom_object(
+                GROUP, VERSION, namespace, "queries", query_name
+            )
+            yield query
+            if is_terminal(query):
+                return
+            try:
+                async with watch.Watch() as query_watch:
+                    async for event in query_watch.stream(
+                        custom_api.list_namespaced_custom_object,
+                        group=GROUP,
+                        version=VERSION,
+                        namespace=namespace,
+                        plural="queries",
+                        field_selector=f"metadata.name={query_name}",
+                        resource_version=query["metadata"]["resourceVersion"],
+                        timeout_seconds=QUERY_WATCH_TIMEOUT_SECONDS,
+                    ):
+                        if event["type"] == "DELETED":
+                            raise QueryDeletedError(query_name)
+                        if event["type"] in ("ADDED", "MODIFIED"):
+                            yield event["raw_object"]
+                            if is_terminal(event["raw_object"]):
+                                return
+            except ApiException as e:
+                if e.status != 410:
+                    raise
