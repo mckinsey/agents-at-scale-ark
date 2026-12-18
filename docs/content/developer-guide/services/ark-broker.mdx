@@ -53,7 +53,7 @@ Environment variables:
 | `QUERY_TRACE_BACKEND` | Query trace storage backend: `memory` or `postgres` | `memory` | `backends.queryTrace` |
 | `QUERY_TRACE_MAX_BYTES` | Byte budget for the in-memory query trace store | `67108864` (64 MiB) | `limits.queryTraceMaxBytes` |
 | `QUERY_TRACE_MAX_BODY_BYTES` | Body limit for `PUT /query-traces/{queryUid}` | `16777216` (16 MiB) | `limits.queryTraceMaxBodyBytes` |
-| `QUERY_TRACE_TTL_SECONDS` | Retention window for query traces, in seconds | `2592000` | `limits.queryTraceTtlSeconds` |
+| `QUERY_TRACE_TTL_SECONDS` | Retention window for query traces, in seconds. Keep it at least as long as the Query TTL | `2592000` | `limits.queryTraceTtlSeconds` |
 | `MEMORY_FILE_PATH` | Path to persist messages | Not set (no persistence) | — |
 | `STREAM_FILE_PATH` | Path to persist chunks | Not set (no persistence) | — |
 | `TRACE_FILE_PATH` | Path to persist spans | Not set (no persistence) | — |
