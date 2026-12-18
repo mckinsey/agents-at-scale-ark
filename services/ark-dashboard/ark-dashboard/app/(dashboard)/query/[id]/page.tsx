@@ -44,8 +44,14 @@ import {
 } from '@/lib/services';
 import type { Agent } from '@/lib/services/agents';
 import { useArkConfig } from '@/lib/services/arkconfig-hooks';
-import { queriesService } from '@/lib/services/queries';
-import { useInvalidateQueriesList } from '@/lib/services/queries-hooks';
+import {
+  type QueryTraceResponse,
+  queriesService,
+} from '@/lib/services/queries';
+import {
+  useGetQueryTrace,
+  useInvalidateQueriesList,
+} from '@/lib/services/queries-hooks';
 import type { ToolDetail } from '@/lib/services/tools';
 import { cn } from '@/lib/utils';
 import {
@@ -62,15 +68,33 @@ function ResponseContent({
   content,
   viewMode,
   rawJson,
+  trace,
 }: {
   content: string;
   viewMode: 'content' | 'text' | 'markdown' | 'raw';
   rawJson?: unknown;
+  trace?: QueryTraceResponse;
 }) {
   const markdownContent = renderMarkdown(content);
 
   if (viewMode === 'raw') {
     const getJsonDisplay = () => {
+      if (trace) {
+        return {
+          content:
+            (rawJson as { content?: string } | undefined)?.content ||
+            'No content',
+          target:
+            (
+              rawJson as
+                | { target?: { name?: string; type?: string } }
+                | undefined
+            )?.target || 'No target',
+          source: trace.source,
+          complete: trace.complete,
+          raw: trace.messages,
+        };
+      }
       if (
         rawJson &&
         typeof rawJson === 'object' &&
@@ -206,6 +230,10 @@ function QueryViewMode({
   const phase = query.status?.phase;
   const hasResponse = !!query.status?.response;
   const isFailed = phase === 'failed' || phase === 'error';
+  const { data: trace } = useGetQueryTrace(
+    query.name,
+    hasResponse && responseViewMode === 'raw',
+  );
   const targetDisplay = query.target
     ? `${query.target.type}:${query.target.name}`
     : '—';
@@ -321,6 +349,7 @@ function QueryViewMode({
               content={query.status?.response?.content || 'No content'}
               viewMode={responseViewMode}
               rawJson={query.status?.response}
+              trace={trace}
             />
           </div>
         </QuerySectionCard>

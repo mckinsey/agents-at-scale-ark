@@ -2,14 +2,14 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { Provider, createStore } from 'jotai';
 import React from 'react';
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { chatHistoryAtom } from '@/atoms/chat-history';
 import { CHAT_STREAMING_FEATURE_KEY } from '@/atoms/experimental-features';
+import { trackEvent } from '@/lib/analytics/singleton';
 import { agentsService, chatService } from '@/lib/services';
 import { BrokerUnavailableError, type ChatResponse } from '@/lib/services/chat';
 import { QUERY_NOT_FOUND_MESSAGE } from '@/lib/utils/chat-turn';
-import { trackEvent } from '@/lib/analytics/singleton';
 
 import { buildChatKey, useChatSession } from './use-chat-session';
 
@@ -133,8 +133,8 @@ describe('useChatSession - Approval Handling', () => {
         stopPhasePolling,
       );
 
-      const { result } = renderHook(() =>
-        useChatSession({ name: 'test-agent', type: 'agent' }),
+      const { result } = renderHook(
+        () => useChatSession({ name: 'test-agent', type: 'agent' }),
         { wrapper: createWrapper() },
       );
 
@@ -176,8 +176,8 @@ describe('useChatSession - Approval Handling', () => {
         stopPhasePolling,
       );
 
-      const { result } = renderHook(() =>
-        useChatSession({ name: 'test-agent', type: 'agent' }),
+      const { result } = renderHook(
+        () => useChatSession({ name: 'test-agent', type: 'agent' }),
         { wrapper: createWrapper() },
       );
 
@@ -213,8 +213,8 @@ describe('useChatSession - Approval Handling', () => {
         stopPhasePolling,
       );
 
-      const { result } = renderHook(() =>
-        useChatSession({ name: 'test-agent', type: 'agent' }),
+      const { result } = renderHook(
+        () => useChatSession({ name: 'test-agent', type: 'agent' }),
         { wrapper: createWrapper() },
       );
 
@@ -224,9 +224,7 @@ describe('useChatSession - Approval Handling', () => {
 
       await waitFor(() => {
         const messages = result.current.messages;
-        const approvalMessage = messages.find(
-          msg => 'approvalRequest' in msg,
-        );
+        const approvalMessage = messages.find(msg => 'approvalRequest' in msg);
         expect(approvalMessage).toBeDefined();
       });
     });
@@ -266,8 +264,8 @@ describe('useChatSession - Approval Handling', () => {
         ],
       });
 
-      const { result } = renderHook(() =>
-        useChatSession({ name: 'test-agent', type: 'agent' }),
+      const { result } = renderHook(
+        () => useChatSession({ name: 'test-agent', type: 'agent' }),
         { wrapper: createWrapper() },
       );
 
@@ -384,8 +382,8 @@ describe('useChatSession - Approval Handling', () => {
         ],
       });
 
-      const { result } = renderHook(() =>
-        useChatSession({ name: 'test-agent', type: 'agent' }),
+      const { result } = renderHook(
+        () => useChatSession({ name: 'test-agent', type: 'agent' }),
         { wrapper: createWrapper() },
       );
 
@@ -406,6 +404,49 @@ describe('useChatSession - Approval Handling', () => {
         const toolMessage = messages.find(msg => msg.role === 'tool');
         expect(toolMessage).toBeDefined();
         expect(toolMessage?.content).toBe('File written successfully');
+      });
+    });
+
+    it('shows the answer when the query completes after approval without messages', async () => {
+      vi.mocked(chatService.startStreamChatResponse).mockResolvedValueOnce({
+        queryName: 'test-query-answer-only',
+        chunks: toAsyncIterable([
+          {
+            type: 'tool_approval_request',
+            toolCalls: [
+              {
+                id: 'call-1',
+                type: 'function',
+                function: { name: 'write-file', arguments: '{}' },
+              },
+            ],
+          },
+        ]),
+      });
+      vi.mocked(chatService.streamQueryStatus).mockResolvedValueOnce(vi.fn());
+      vi.mocked(chatService.getQueryResult).mockResolvedValueOnce({
+        terminal: true,
+        status: 'done',
+        response: 'The file is written',
+        messages: [],
+      });
+
+      const { result } = renderHook(
+        () => useChatSession({ name: 'test-agent', type: 'agent' }),
+        { wrapper: createWrapper() },
+      );
+      await act(async () => {
+        await result.current.sendMessage('test message');
+      });
+      await act(async () => {
+        await result.current.pollAfterApproval();
+      });
+
+      await waitFor(() => {
+        expect(result.current.messages.at(-1)).toMatchObject({
+          role: 'assistant',
+          content: 'The file is written',
+        });
       });
     });
 
@@ -437,8 +478,8 @@ describe('useChatSession - Approval Handling', () => {
         response: 'Tool execution failed',
       });
 
-      const { result } = renderHook(() =>
-        useChatSession({ name: 'test-agent', type: 'agent' }),
+      const { result } = renderHook(
+        () => useChatSession({ name: 'test-agent', type: 'agent' }),
         { wrapper: createWrapper() },
       );
 
@@ -458,8 +499,7 @@ describe('useChatSession - Approval Handling', () => {
         const messages = result.current.messages;
         const errorMessage = messages.find(
           msg =>
-            msg.role === 'assistant' &&
-            msg.content === 'Tool execution failed',
+            msg.role === 'assistant' && msg.content === 'Tool execution failed',
         );
         expect(errorMessage).toBeDefined();
       });
@@ -470,8 +510,8 @@ describe('useChatSession - Approval Handling', () => {
     });
 
     it('does nothing when no pending approval exists', async () => {
-      const { result } = renderHook(() =>
-        useChatSession({ name: 'test-agent', type: 'agent' }),
+      const { result } = renderHook(
+        () => useChatSession({ name: 'test-agent', type: 'agent' }),
         { wrapper: createWrapper() },
       );
 
@@ -510,8 +550,8 @@ describe('useChatSession - Approval Handling', () => {
         messages: [],
       });
 
-      const { result } = renderHook(() =>
-        useChatSession({ name: 'test-agent', type: 'agent' }),
+      const { result } = renderHook(
+        () => useChatSession({ name: 'test-agent', type: 'agent' }),
         { wrapper: createWrapper() },
       );
 
@@ -651,7 +691,10 @@ describe('useChatSession - Conversation ID Continuity', () => {
     });
 
     await waitFor(() => {
-      expect(chatService.getQuery).toHaveBeenCalledWith('default', 'test-query-first');
+      expect(chatService.getQuery).toHaveBeenCalledWith(
+        'default',
+        'test-query-first',
+      );
     });
 
     await act(async () => {
@@ -712,7 +755,10 @@ describe('useChatSession - Conversation ID Continuity', () => {
     });
 
     await waitFor(() => {
-      expect(chatService.getQuery).toHaveBeenCalledWith('default', 'test-query-throws');
+      expect(chatService.getQuery).toHaveBeenCalledWith(
+        'default',
+        'test-query-throws',
+      );
     });
 
     expect(result.current.error).toBeNull();
@@ -720,116 +766,116 @@ describe('useChatSession - Conversation ID Continuity', () => {
 
   describe('Approval Message Display', () => {
     it.skip('includes query name in approval message metadata', async () => {
-        const mockChunks = [
-          {
-            type: 'tool_approval_request',
-            toolCalls: [
-              {
-                id: 'call-1',
-                type: 'function',
-                function: { name: 'test-tool', arguments: '{}' },
-              },
-            ],
-          },
-        ];
+      const mockChunks = [
+        {
+          type: 'tool_approval_request',
+          toolCalls: [
+            {
+              id: 'call-1',
+              type: 'function',
+              function: { name: 'test-tool', arguments: '{}' },
+            },
+          ],
+        },
+      ];
 
-        const stopPhasePolling = vi.fn();
-        vi.mocked(chatService.startStreamChatResponse).mockResolvedValueOnce({
-          queryName: 'test-query-metadata',
-          chunks: toAsyncIterable(mockChunks),
-        });
-        vi.mocked(chatService.streamQueryStatus).mockResolvedValueOnce(
-          stopPhasePolling,
-        );
+      const stopPhasePolling = vi.fn();
+      vi.mocked(chatService.startStreamChatResponse).mockResolvedValueOnce({
+        queryName: 'test-query-metadata',
+        chunks: toAsyncIterable(mockChunks),
+      });
+      vi.mocked(chatService.streamQueryStatus).mockResolvedValueOnce(
+        stopPhasePolling,
+      );
 
-        const { result } = renderHook(() =>
-          useChatSession({ name: 'test-agent', type: 'agent' }),
-          { wrapper: createWrapper() },
-        );
+      const { result } = renderHook(
+        () => useChatSession({ name: 'test-agent', type: 'agent' }),
+        { wrapper: createWrapper() },
+      );
 
-        await act(async () => {
-          await result.current.sendMessage('test message');
-        });
+      await act(async () => {
+        await result.current.sendMessage('test message');
+      });
 
-        await waitFor(
-          () => {
-            const messages = result.current.messages;
-            const approvalMessage = messages.find(
-              msg =>
-                'approvalRequest' in msg && msg.approvalRequest !== undefined,
-            );
-            expect(approvalMessage).toBeDefined();
-            expect(approvalMessage?.metadata?.queryName).toBe(
-              'test-query-metadata',
-            );
-          },
-          { timeout: 10000 },
-        );
+      await waitFor(
+        () => {
+          const messages = result.current.messages;
+          const approvalMessage = messages.find(
+            msg =>
+              'approvalRequest' in msg && msg.approvalRequest !== undefined,
+          );
+          expect(approvalMessage).toBeDefined();
+          expect(approvalMessage?.metadata?.queryName).toBe(
+            'test-query-metadata',
+          );
+        },
+        { timeout: 10000 },
+      );
     });
 
     it.skip('preserves tool call information in approval message', async () => {
-        const toolCalls = [
-          {
-            id: 'call-1',
-            type: 'function',
-            function: {
-              name: 'write-file',
-              arguments: '{"path": "/tmp/test.txt", "content": "test"}',
-            },
+      const toolCalls = [
+        {
+          id: 'call-1',
+          type: 'function',
+          function: {
+            name: 'write-file',
+            arguments: '{"path": "/tmp/test.txt", "content": "test"}',
           },
-          {
-            id: 'call-2',
-            type: 'function',
-            function: {
-              name: 'delete-file',
-              arguments: '{"path": "/tmp/old.txt"}',
-            },
+        },
+        {
+          id: 'call-2',
+          type: 'function',
+          function: {
+            name: 'delete-file',
+            arguments: '{"path": "/tmp/old.txt"}',
           },
-        ];
+        },
+      ];
 
-        const mockChunks = [
-          {
-            type: 'tool_approval_request',
-            toolCalls,
-          },
-        ];
+      const mockChunks = [
+        {
+          type: 'tool_approval_request',
+          toolCalls,
+        },
+      ];
 
-        const stopPhasePolling = vi.fn();
-        vi.mocked(chatService.startStreamChatResponse).mockResolvedValueOnce({
-          queryName: 'test-query-tools',
-          chunks: toAsyncIterable(mockChunks),
-        });
-        vi.mocked(chatService.streamQueryStatus).mockResolvedValueOnce(
-          stopPhasePolling,
-        );
+      const stopPhasePolling = vi.fn();
+      vi.mocked(chatService.startStreamChatResponse).mockResolvedValueOnce({
+        queryName: 'test-query-tools',
+        chunks: toAsyncIterable(mockChunks),
+      });
+      vi.mocked(chatService.streamQueryStatus).mockResolvedValueOnce(
+        stopPhasePolling,
+      );
 
-        const { result } = renderHook(() =>
-          useChatSession({ name: 'test-agent', type: 'agent' }),
-          { wrapper: createWrapper() },
-        );
+      const { result } = renderHook(
+        () => useChatSession({ name: 'test-agent', type: 'agent' }),
+        { wrapper: createWrapper() },
+      );
 
-        await act(async () => {
-          await result.current.sendMessage('test message');
-        });
+      await act(async () => {
+        await result.current.sendMessage('test message');
+      });
 
-        await waitFor(
-          () => {
-            const messages = result.current.messages;
-            const approvalMessage = messages.find(
-              msg =>
-                'approvalRequest' in msg && msg.approvalRequest !== undefined,
-            );
-            expect(approvalMessage).toBeDefined();
-            expect(
-              (
-                approvalMessage as {
-                  approvalRequest?: { toolCalls?: unknown[] };
-                }
-              ).approvalRequest?.toolCalls,
-            ).toHaveLength(2);
-          },
-          { timeout: 10000 },
-        );
+      await waitFor(
+        () => {
+          const messages = result.current.messages;
+          const approvalMessage = messages.find(
+            msg =>
+              'approvalRequest' in msg && msg.approvalRequest !== undefined,
+          );
+          expect(approvalMessage).toBeDefined();
+          expect(
+            (
+              approvalMessage as {
+                approvalRequest?: { toolCalls?: unknown[] };
+              }
+            ).approvalRequest?.toolCalls,
+          ).toHaveLength(2);
+        },
+        { timeout: 10000 },
+      );
     });
   });
 });
@@ -942,6 +988,29 @@ describe('useChatSession - Stream force-close (#2862)', () => {
     expect(result.current.isProcessing).toBe(false);
   });
 
+  it('renders the answer of a force-closed stream when the query has no messages', async () => {
+    mockHungStreamWithoutContent('q-answer-only');
+    mockTerminalPhase('done');
+    vi.mocked(chatService.getQueryResult).mockResolvedValue({
+      status: 'done',
+      terminal: true,
+      response: 'Only the answer',
+    });
+
+    const { result } = renderHook(
+      () => useChatSession({ name: 'test-agent', type: 'agent' }),
+      { wrapper: createWrapper() },
+    );
+    await act(async () => {
+      await result.current.sendMessage('hello');
+    });
+
+    expect(result.current.messages.at(-1)).toMatchObject({
+      role: 'assistant',
+      content: 'Only the answer',
+    });
+  });
+
   it('does not fetch the query result when the stream delivered content', async () => {
     vi.mocked(chatService.startStreamChatResponse).mockResolvedValueOnce({
       queryName: 'q-with-content',
@@ -1015,7 +1084,9 @@ describe('useChatSession - Stream force-close (#2862)', () => {
         throw makeAbortError();
       })(),
     });
-    vi.mocked(chatService.streamQueryStatus).mockResolvedValue(stopPhasePolling);
+    vi.mocked(chatService.streamQueryStatus).mockResolvedValue(
+      stopPhasePolling,
+    );
 
     const { result } = renderHook(
       () => useChatSession({ name: 'test-agent', type: 'agent' }),

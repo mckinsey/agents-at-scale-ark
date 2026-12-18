@@ -555,6 +555,26 @@ describe('ArkApiClient', () => {
       );
     });
 
+    it('sends parameters and metadata when given', async () => {
+      mockFetch.mockResolvedValue({
+        ok: true,
+        json: async () => ({name: 'cli-query-123'}),
+      });
+
+      await client.createQuery({
+        input: 'Hello',
+        target: {type: 'agent', name: 'test-agent'},
+        parameters: [{name: 'city', value: 'Rome'}],
+        metadata: {annotations: {'ark.mckinsey.com/a2a-context-id': 'ctx-1'}},
+      });
+
+      const body = JSON.parse(mockFetch.mock.calls[0][1].body);
+      expect(body.parameters).toEqual([{name: 'city', value: 'Rome'}]);
+      expect(body.metadata).toEqual({
+        annotations: {'ark.mckinsey.com/a2a-context-id': 'ctx-1'},
+      });
+    });
+
     it('throws on query creation failure', async () => {
       mockFetch.mockResolvedValue({
         ok: false,
@@ -582,6 +602,30 @@ describe('ArkApiClient', () => {
       expect(result).toEqual({name: 'test-q', status: {phase: 'done'}});
       expect(mockFetch).toHaveBeenCalledWith(
         'http://localhost:8080/v1/queries/test-q'
+      );
+    });
+  });
+
+  describe('getQueryTrace', () => {
+    it('fetches the trace of a query', async () => {
+      mockFetch.mockResolvedValue({
+        ok: true,
+        json: async () => ({name: 'test-q', messages: []}),
+      });
+
+      const result = await client.getQueryTrace('test-q');
+
+      expect(result).toEqual({name: 'test-q', messages: []});
+      expect(mockFetch).toHaveBeenCalledWith(
+        'http://localhost:8080/v1/queries/test-q/trace'
+      );
+    });
+
+    it('throws when the trace cannot be read', async () => {
+      mockFetch.mockResolvedValue({ok: false, status: 404});
+
+      await expect(client.getQueryTrace('test-q')).rejects.toThrow(
+        'Failed to get query trace: 404'
       );
     });
   });

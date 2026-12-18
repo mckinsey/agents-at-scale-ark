@@ -5,6 +5,7 @@ import { apiUrl } from '@/lib/api/config';
 import { isNotFoundError } from '@/lib/api/errors';
 import type { components } from '@/lib/api/generated/types';
 import { a2aTasksService } from '@/lib/services/a2a-tasks';
+import { queriesService } from '@/lib/services/queries';
 import { generateUUID } from '@/lib/utils/uuid';
 
 export type QueryParameter = components['schemas']['QueryParameter'];
@@ -63,6 +64,21 @@ const QUERY_STATUS_PHASES: readonly QueryStatusPhase[] = [
   ...TERMINAL_QUERY_STATUS_PHASES,
   ...NON_TERMINAL_QUERY_STATUS_PHASES,
 ] as const;
+
+function parseResultMessages(
+  raw: string | undefined,
+): ChatResponse['messages'] {
+  if (!raw) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? (parsed as ChatResponse['messages'])
+      : undefined;
+  } catch (error) {
+    console.error('Failed to parse raw messages:', error);
+    return undefined;
+  }
+}
 
 const MEMORY_NOTICE_POLL_ATTEMPTS = 6;
 const MEMORY_NOTICE_POLL_INTERVAL_MS = 500;
@@ -426,6 +442,19 @@ export const chatService = {
       });
   },
 
+  async getQueryMessages(
+    namespace: string,
+    queryName: string,
+    raw: string | undefined,
+  ): Promise<ChatResponse['messages']> {
+    try {
+      const trace = await queriesService.getTrace(namespace, queryName);
+      return trace.messages as ChatResponse['messages'];
+    } catch {
+      return parseResultMessages(raw);
+    }
+  },
+
   async getQueryResult(
     namespace: string,
     queryName: string,
@@ -450,27 +479,14 @@ export const chatService = {
           ? phase
           : 'unknown';
 
-        let messages:
-          | Array<{
-              role: string;
-              content?: string;
-              name?: string;
-              tool_calls?: Array<{
-                id: string;
-                type: string;
-                function: { name: string; arguments: string };
-              }>;
-              tool_call_id?: string;
-            }>
-          | undefined;
-
-        if (statusWithPhase.response?.raw) {
-          try {
-            messages = JSON.parse(statusWithPhase.response.raw);
-          } catch (error) {
-            console.error('Failed to parse raw messages:', error);
-          }
-        }
+        const messages =
+          validatedPhase === 'done'
+            ? await this.getQueryMessages(
+                namespace,
+                queryName,
+                statusWithPhase.response?.raw,
+              )
+            : undefined;
 
         return {
           terminal: isTerminalPhase(validatedPhase),

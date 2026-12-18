@@ -3,10 +3,12 @@ import {QUERY_ANNOTATIONS} from './constants.js';
 
 const mockCreateQuery = vi.fn() as any;
 const mockGetQuery = vi.fn() as any;
+const mockGetQueryTrace = vi.fn() as any;
 
 const mockArkApiClient = {
   createQuery: mockCreateQuery,
   getQuery: mockGetQuery,
+  getQueryTrace: mockGetQueryTrace,
   getQueryTargets: vi.fn() as any,
   getBaseUrl: vi.fn().mockReturnValue('http://localhost:8000'),
 } as any;
@@ -16,6 +18,10 @@ const {ChatClient} = await import('./chatClient.js');
 describe('ChatClient', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockGetQueryTrace.mockReset();
+    mockGetQueryTrace.mockRejectedValue(
+      new Error('Failed to get query trace: 404')
+    );
   });
 
   describe('sendMessage', () => {
@@ -222,7 +228,9 @@ describe('ChatClient', () => {
       mockCreateQuery.mockResolvedValue({name: 'poll-q'});
       mockGetQuery
         .mockResolvedValueOnce({status: {phase: 'running'}})
-        .mockResolvedValueOnce({status: {phase: 'done', response: {content: 'Final'}}});
+        .mockResolvedValueOnce({
+          status: {phase: 'done', response: {content: 'Final'}},
+        });
 
       const result = await client.sendMessage(
         'agent/a',
@@ -240,7 +248,11 @@ describe('ChatClient', () => {
       const rawMessages = JSON.stringify([
         {
           tool_calls: [
-            {id: 'tc1', type: 'function', function: {name: 'search', arguments: '{"q":"test"}'}},
+            {
+              id: 'tc1',
+              type: 'function',
+              function: {name: 'search', arguments: '{"q":"test"}'},
+            },
           ],
         },
       ]);
@@ -270,6 +282,122 @@ describe('ChatClient', () => {
         ],
         undefined
       );
+    });
+
+    it('reads tool calls from the full query trace', async () => {
+      const client = new ChatClient(mockArkApiClient);
+      mockCreateQuery.mockResolvedValue({name: 'trace-q'});
+      mockGetQuery.mockResolvedValue({
+        status: {phase: 'done', response: {content: 'Done', raw: '[]'}},
+      });
+      mockGetQueryTrace.mockResolvedValue({
+        messages: [
+          {
+            role: 'assistant',
+            tool_calls: [
+              {
+                id: 'tc1',
+                type: 'function',
+                function: {name: 'search', arguments: '{}'},
+              },
+            ],
+          },
+          {role: 'tool', tool_call_id: 'tc1', content: 'result'},
+          {role: 'assistant', content: 'Done'},
+        ],
+      });
+
+      const onChunk = vi.fn();
+      await client.sendMessage(
+        'agent/a',
+        [{role: 'user', content: 'Hi'}],
+        {streamingEnabled: false},
+        onChunk
+      );
+
+      expect(mockGetQueryTrace).toHaveBeenCalledWith('trace-q');
+      expect(onChunk).toHaveBeenCalledWith(
+        '',
+        [
+          {
+            id: 'tc1',
+            type: 'function',
+            function: {name: 'search', arguments: '{}'},
+          },
+        ],
+        undefined
+      );
+    });
+
+    it('reads tool calls from the status when the trace has no message list', async () => {
+      const client = new ChatClient(mockArkApiClient);
+      mockCreateQuery.mockResolvedValue({name: 'empty-trace-q'});
+      mockGetQueryTrace.mockResolvedValue({messages: null});
+      mockGetQuery.mockResolvedValue({
+        status: {
+          phase: 'done',
+          response: {
+            content: 'Done',
+            raw: JSON.stringify([
+              {
+                role: 'assistant',
+                tool_calls: [
+                  {
+                    id: 'tc1',
+                    type: 'function',
+                    function: {name: 'search', arguments: '{}'},
+                  },
+                ],
+              },
+              {role: 'assistant', content: 'Done'},
+            ]),
+          },
+        },
+      });
+
+      const onChunk = vi.fn();
+      await client.sendMessage(
+        'agent/a',
+        [{role: 'user', content: 'Hi'}],
+        {streamingEnabled: false},
+        onChunk
+      );
+
+      expect(mockGetQueryTrace).toHaveBeenCalledWith('empty-trace-q');
+      expect(onChunk).toHaveBeenCalledWith(
+        '',
+        [
+          {
+            id: 'tc1',
+            type: 'function',
+            function: {name: 'search', arguments: '{}'},
+          },
+        ],
+        undefined
+      );
+    });
+
+    it('ignores a raw response that is not a message list', async () => {
+      const client = new ChatClient(mockArkApiClient);
+      mockCreateQuery.mockResolvedValue({name: 'object-raw-q'});
+      mockGetQueryTrace.mockRejectedValue(
+        new Error('Failed to get query trace: 404')
+      );
+      mockGetQuery.mockResolvedValue({
+        status: {phase: 'done', response: {content: 'OK', raw: '{}'}},
+      });
+
+      const onChunk = vi.fn();
+      const result = await client.sendMessage(
+        'agent/a',
+        [{role: 'user', content: 'Hi'}],
+        {streamingEnabled: false},
+        onChunk
+      );
+
+      expect(result).toBe('OK');
+      expect(onChunk).toHaveBeenCalledTimes(1);
+      expect(onChunk).toHaveBeenCalledWith('OK', undefined, undefined);
     });
 
     it('should handle invalid raw JSON gracefully', async () => {
@@ -372,8 +500,12 @@ describe('ChatClient', () => {
       const client = new ChatClient(mockArkApiClient);
       mockCreateQuery.mockResolvedValue({name: 'stream-q'});
 
-      const sseData = 'data: {"choices":[{"delta":{"content":"Hello"}}]}\n\ndata: {"choices":[{"delta":{"content":" World"}}]}\n\ndata: [DONE]\n\n';
-      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(mockSSEResponse([sseData])));
+      const sseData =
+        'data: {"choices":[{"delta":{"content":"Hello"}}]}\n\ndata: {"choices":[{"delta":{"content":" World"}}]}\n\ndata: [DONE]\n\n';
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockResolvedValue(mockSSEResponse([sseData]))
+      );
 
       const onChunk = vi.fn();
       const result = await client.sendMessage(
@@ -440,9 +572,14 @@ describe('ChatClient', () => {
       const client = new ChatClient(mockArkApiClient);
       mockCreateQuery.mockResolvedValue({name: 'tc-stream-q'});
 
-      const chunk1 = 'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"tc1","type":"function","function":{"name":"search","arguments":""}}]}}]}\n\n';
-      const chunk2 = 'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\\"q\\":\\"test\\"}"}}]}}]}\n\n';
-      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(mockSSEResponse([chunk1 + chunk2])));
+      const chunk1 =
+        'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"tc1","type":"function","function":{"name":"search","arguments":""}}]}}]}\n\n';
+      const chunk2 =
+        'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\\"q\\":\\"test\\"}"}}]}}]}\n\n';
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockResolvedValue(mockSSEResponse([chunk1 + chunk2]))
+      );
 
       const onChunk = vi.fn();
       await client.sendMessage(
@@ -453,10 +590,12 @@ describe('ChatClient', () => {
       );
 
       const lastToolCallInvocation = onChunk.mock.calls
-        .filter(call => call[1] !== undefined)
+        .filter((call) => call[1] !== undefined)
         .pop();
       expect(lastToolCallInvocation).toBeDefined();
-      expect(lastToolCallInvocation![1][0].function.arguments).toBe('{"q":"test"}');
+      expect(lastToolCallInvocation![1][0].function.arguments).toBe(
+        '{"q":"test"}'
+      );
 
       vi.unstubAllGlobals();
     });
@@ -524,6 +663,30 @@ describe('ChatClient', () => {
       }
     );
 
+    it('should return an empty response when the stream closes with no content and the query is done', async () => {
+      const client = new ChatClient(mockArkApiClient);
+      mockCreateQuery.mockResolvedValue({name: 'empty-done-q'});
+      mockGetQuery.mockResolvedValue({
+        status: {phase: 'done', response: {content: ''}},
+      });
+
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockResolvedValue(mockSSEResponse(['data: [DONE]\n\n']))
+      );
+
+      const result = await client.sendMessage(
+        'agent/a',
+        [{role: 'user', content: 'Hi'}],
+        {streamingEnabled: true},
+        vi.fn()
+      );
+
+      expect(result).toBe('');
+      expect(mockGetQuery).toHaveBeenCalledWith('empty-done-q');
+      vi.unstubAllGlobals();
+    });
+
     it('should fall back to pollResponse when fetch returns non-ok', async () => {
       const client = new ChatClient(mockArkApiClient);
       mockCreateQuery.mockResolvedValue({name: 'fallback-q'});
@@ -572,8 +735,12 @@ describe('ChatClient', () => {
       const client = new ChatClient(mockArkApiClient);
       mockCreateQuery.mockResolvedValue({name: 'completed-q'});
 
-      const sseData = 'data: {"choices":[{"delta":{}}],"ark":{"completedQuery":{"status":{"response":{"content":"From completed"}}}}}\n\n';
-      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(mockSSEResponse([sseData])));
+      const sseData =
+        'data: {"choices":[{"delta":{}}],"ark":{"completedQuery":{"status":{"response":{"content":"From completed"}}}}}\n\n';
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockResolvedValue(mockSSEResponse([sseData]))
+      );
 
       const onChunk = vi.fn();
       const result = await client.sendMessage(
@@ -597,8 +764,12 @@ describe('ChatClient', () => {
       const client = new ChatClient(mockArkApiClient);
       mockCreateQuery.mockResolvedValue({name: 'meta-q'});
 
-      const sseData = 'data: {"choices":[{"delta":{"content":"Hi"}}],"ark":{"agent":"my-agent","query":"meta-q"}}\n\n';
-      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(mockSSEResponse([sseData])));
+      const sseData =
+        'data: {"choices":[{"delta":{"content":"Hi"}}],"ark":{"agent":"my-agent","query":"meta-q"}}\n\n';
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockResolvedValue(mockSSEResponse([sseData]))
+      );
 
       const onChunk = vi.fn();
       await client.sendMessage(
@@ -621,8 +792,12 @@ describe('ChatClient', () => {
       const client = new ChatClient(mockArkApiClient);
       mockCreateQuery.mockResolvedValue({name: 'skip-q'});
 
-      const sseData = ':comment\n\nevent: ping\n\ndata: {invalid json}\n\ndata: {"choices":[{"delta":{"content":"Valid"}}]}\n\n';
-      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(mockSSEResponse([sseData])));
+      const sseData =
+        ':comment\n\nevent: ping\n\ndata: {invalid json}\n\ndata: {"choices":[{"delta":{"content":"Valid"}}]}\n\n';
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockResolvedValue(mockSSEResponse([sseData]))
+      );
 
       const onChunk = vi.fn();
       const result = await client.sendMessage(
@@ -643,8 +818,12 @@ describe('ChatClient', () => {
       mockCreateQuery.mockResolvedValue({name: 'multi-q'});
 
       const part1 = 'data: {"choices":[{"delta":{"content":"Hel';
-      const part2 = 'lo"}}]}\n\ndata: {"choices":[{"delta":{"content":" World"}}]}\n\n';
-      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(mockSSEResponse([part1, part2])));
+      const part2 =
+        'lo"}}]}\n\ndata: {"choices":[{"delta":{"content":" World"}}]}\n\n';
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockResolvedValue(mockSSEResponse([part1, part2]))
+      );
 
       const onChunk = vi.fn();
       const result = await client.sendMessage(

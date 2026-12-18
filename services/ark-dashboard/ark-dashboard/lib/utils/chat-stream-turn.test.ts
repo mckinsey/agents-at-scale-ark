@@ -287,6 +287,23 @@ describe('processStreamChunk', () => {
     consoleError.mockRestore();
   });
 
+  it('treats completed messages that are not a list as no messages', () => {
+    const { effects, state } = setup();
+
+    processStreamChunk(
+      state,
+      chunk({
+        id: 'chatcmpl-final',
+        choices: [],
+        ark: { completedQuery: { status: { response: { raw: '{}' } } } },
+      }),
+      effects,
+    );
+
+    expect(state.completedQueryMessages).toEqual([]);
+    expect(isTurnWithoutAnswer(state)).toBe(true);
+  });
+
   it('streams content and tool calls into the current message', () => {
     const { store, effects, state } = setup([...USER_TURN]);
 

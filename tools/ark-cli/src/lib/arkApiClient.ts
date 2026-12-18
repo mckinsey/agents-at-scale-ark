@@ -54,7 +54,7 @@ export interface A2ATaskDetail {
   name: string;
   namespace: string;
   taskId: string;
-  agentRef?: { name?: string };
+  agentRef?: {name?: string};
   status?: {
     phase?: string | null;
     protocolMetadata?: Record<string, string> | null;
@@ -127,15 +127,18 @@ export class ArkApiClient {
     try {
       const targets: QueryTarget[] = [];
       const endpoints = [
-        { type: 'agent', path: '/v1/agents' },
-        { type: 'model', path: '/v1/models' },
-        { type: 'team', path: '/v1/teams' },
-        { type: 'tool', path: '/v1/tools' },
+        {type: 'agent', path: '/v1/agents'},
+        {type: 'model', path: '/v1/models'},
+        {type: 'team', path: '/v1/teams'},
+        {type: 'tool', path: '/v1/tools'},
       ];
 
       for (const ep of endpoints) {
         try {
-          const items = await this.fetchAllPages<{ name: string; description?: string }>(ep.path);
+          const items = await this.fetchAllPages<{
+            name: string;
+            description?: string;
+          }>(ep.path);
           for (const item of items) {
             targets.push({
               id: `${ep.type}/${item.name}`,
@@ -274,16 +277,16 @@ export class ArkApiClient {
 
   async createQuery(params: {
     input: string;
-    target: { type: string; name: string };
+    target: {type: string; name: string};
     sessionId?: string;
     conversationId?: string;
     timeout?: string;
-    parameters?: Array<{ name: string; value?: string }>;
-    metadata?: { annotations?: Record<string, string> };
+    parameters?: Array<{name: string; value?: string}>;
+    metadata?: {annotations?: Record<string, string>};
   }): Promise<Record<string, unknown>> {
     const response = await fetch(`${this.baseUrl}/v1/queries/`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({
         name: `cli-query-${Date.now()}`,
         type: 'user',
@@ -293,9 +296,9 @@ export class ArkApiClient {
         conversationId: params.conversationId,
         timeout: params.timeout,
         ...(params.parameters && params.parameters.length > 0
-          ? { parameters: params.parameters }
+          ? {parameters: params.parameters}
           : {}),
-        ...(params.metadata ? { metadata: params.metadata } : {}),
+        ...(params.metadata ? {metadata: params.metadata} : {}),
       }),
     });
     if (!response.ok) {
@@ -313,6 +316,16 @@ export class ArkApiClient {
     return (await response.json()) as Record<string, unknown>;
   }
 
+  async getQueryTrace(queryName: string): Promise<{messages: unknown[]}> {
+    const response = await fetch(
+      `${this.baseUrl}/v1/queries/${queryName}/trace`
+    );
+    if (!response.ok) {
+      throw new Error(`Failed to get query trace: ${response.status}`);
+    }
+    return (await response.json()) as {messages: unknown[]};
+  }
+
   async listA2ATasks(namespace?: string): Promise<A2ATaskListItem[]> {
     const path = namespace
       ? `/v1/a2a-tasks?namespace=${encodeURIComponent(namespace)}`
@@ -321,7 +334,9 @@ export class ArkApiClient {
   }
 
   async getA2ATask(name: string, namespace?: string): Promise<A2ATaskDetail> {
-    const url = new URL(`${this.baseUrl}/v1/a2a-tasks/${encodeURIComponent(name)}`);
+    const url = new URL(
+      `${this.baseUrl}/v1/a2a-tasks/${encodeURIComponent(name)}`
+    );
     if (namespace) url.searchParams.set('namespace', namespace);
 
     const response = await fetch(url.toString());

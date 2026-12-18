@@ -6,6 +6,7 @@ type QueryListResponse = components['schemas']['QueryListResponse'];
 type QueryDetailResponse = components['schemas']['QueryDetailResponse'];
 type QueryCreateRequest = components['schemas']['QueryCreateRequest'];
 type QueryUpdateRequest = components['schemas']['QueryUpdateRequest'];
+export type QueryTraceResponse = components['schemas']['QueryTraceResponse'];
 
 export interface ListQueriesParams {
   page?: number;
@@ -20,7 +21,8 @@ export const queriesService = {
   ): Promise<QueryListResponse> {
     const search = new URLSearchParams();
     if (params.page !== undefined) search.set('page', String(params.page));
-    if (params.pageSize !== undefined) search.set('page_size', String(params.pageSize));
+    if (params.pageSize !== undefined)
+      search.set('page_size', String(params.pageSize));
     if (params.search) search.set('search', params.search);
     const qs = search.toString();
     const response = await apiClient.get<QueryListResponse>(
@@ -39,6 +41,16 @@ export const queriesService = {
       { params: { namespace } },
     );
     return response;
+  },
+
+  async getTrace(
+    namespace: string,
+    queryName: string,
+  ): Promise<QueryTraceResponse> {
+    return await apiClient.get<QueryTraceResponse>(
+      `/api/v1/queries/${queryName}/trace`,
+      { params: { namespace } },
+    );
   },
 
   async create(
