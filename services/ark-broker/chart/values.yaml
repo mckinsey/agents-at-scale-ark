@@ -189,7 +189,8 @@ limits:
   # Largest single trace the controller can write, in bytes.
   queryTraceMaxBodyBytes: 16777216
   # Retention window for query traces, in seconds. A trace is also deleted
-  # together with its Query.
+  # together with its Query. Keep it at least as long as the Query TTL
+  # (ArkConfig spec.queryTTL, default 720h).
   queryTraceTtlSeconds: 2592000
 
 # Prometheus ServiceMonitor for the broker's GET /metrics endpoint.

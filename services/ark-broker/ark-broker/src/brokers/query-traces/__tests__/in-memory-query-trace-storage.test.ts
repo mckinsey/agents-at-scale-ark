@@ -114,9 +114,9 @@ describe('InMemoryQueryTraceStorage', () => {
     }
   });
 
-  it('is durable only when it persists to a file', () => {
+  it('is never durable, because the byte budget can evict a trace', () => {
     expect(storage().durable).toBe(false);
-    expect(storage({path: '/tmp/never-written.jsonl'}).durable).toBe(true);
+    expect(storage({path: '/tmp/never-written.jsonl'}).durable).toBe(false);
   });
 
   it('applies a delete issued during a write after that write', async () => {

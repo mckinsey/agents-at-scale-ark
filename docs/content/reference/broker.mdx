@@ -264,7 +264,7 @@ curl "http://localhost:8080/sessions?limit=10&status=active"
 
 The full message trace of each finished Query — every assistant message, tool call and tool result — keyed by the Query UID. The controller writes it once when the query finishes, with the untruncated messages, and sets the Query's `TraceStored` condition. When the response says `durable: true`, the controller keeps only the final answer in `status.response.raw`. Deleting the Query deletes its trace.
 
-Held in memory by default (`QUERY_TRACE_MAX_BYTES`, oldest evicted first) and lost when the broker restarts, unless file persistence is enabled (`persistence.enabled`, `QUERY_TRACE_FILE_PATH`). With `QUERY_TRACE_BACKEND=postgres` traces are stored in the `query_traces` table. Either way a trace expires after `QUERY_TRACE_TTL_SECONDS` (30 days). Responses carry `durable`: `true` when the trace survives a broker restart (Postgres or file persistence).
+Held in memory by default (`QUERY_TRACE_MAX_BYTES`, oldest evicted first) and lost when the broker restarts, unless file persistence is enabled (`persistence.enabled`, `QUERY_TRACE_FILE_PATH`). With `QUERY_TRACE_BACKEND=postgres` traces are stored in the `query_traces` table. Either way a trace expires after `QUERY_TRACE_TTL_SECONDS` (30 days). Responses carry `durable`: `true` only with Postgres, where a trace is kept until its Query is deleted or the TTL expires. The in-memory store reports `false` even with file persistence, because the byte budget can evict a trace. Set `QUERY_TRACE_TTL_SECONDS` at least as long as the Query TTL (`ArkConfig` `spec.queryTTL`, default 720h), otherwise a trace can expire before its Query.
 
 ```
 PUT    /query-traces/{queryUid}
