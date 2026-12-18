@@ -152,7 +152,7 @@ The completed query looks like this (fields are flat, not nested under `spec`/`m
 
 ### Read every message of a query
 
-`GET /v1/queries/{name}/trace` returns every message the query produced — assistant messages, tool calls and tool results. It reads the full trace from the broker when the Query's `TraceStored` condition is `True`, and otherwise falls back to `status.response.raw`, which is capped at 512 KiB.
+`GET /v1/queries/{name}/trace` returns every message the query produced — assistant messages, tool calls and tool results. It reads the full trace from the broker when the Query's `TraceStored` condition is `True`, and otherwise falls back to `status.response.raw`, which is capped at 512 KiB and holds only the final answer when the trace was stored durably (`complete` is then `false`).
 
 ```bash
 curl "http://localhost:8000/v1/queries/my-query/trace?namespace=default"

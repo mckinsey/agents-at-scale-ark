@@ -95,6 +95,12 @@ Exports created by older Ark CLI versions may contain stale `metadata.resourceVe
 
 ## Unreleased
 
+### `status.response.raw` Holds Only the Answer When the Trace Is Stored Durably
+
+The controller now stores the full message trace of each Query in the broker of its namespace and sets the `TraceStored` condition. When the broker keeps traces durably (`backends.queryTrace: postgres`) the reason is `Stored` and `status.response.raw` holds only the final answer (`[{"role":"assistant","content":"..."}]`) instead of every message. With the in-memory broker, with or without file persistence, the reason is `StoredInMemory` and `raw` keeps the messages of the run, capped at 512 KiB, because a broker restart or the byte budget can drop the trace. Keep `QUERY_TRACE_TTL_SECONDS` at least as long as the Query TTL. The same applies in namespaces without a broker.
+
+`raw` is deprecated. Anything that reads tool calls, tool results or intermediate team messages from it should call `GET /v1/queries/{name}/trace` in ark-api, which returns the broker trace or falls back to `raw`. To detect `maxTurns` or a failed selector, read the `TeamStoppedEarly` condition.
+
 ### Duplicate MCP Header Names Rejected on Agents
 
 The admission webhook and `ark-api` now reject an Agent whose `mcpserver` overrides send the same header name twice to one MCP server. Names are compared case-insensitively, after trimming whitespace, so `Authorization` and `authorization` count as the same header.

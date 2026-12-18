@@ -1,0 +1,10 @@
+apiVersion: ark.mckinsey.com/v1alpha1
+kind: Query
+metadata:
+  name: trace-broker-query
+spec:
+  input: What is 2+2?
+  target:
+    type: team
+    name: trace-team
+  ttl: "1h0m0s"

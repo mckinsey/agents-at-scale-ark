@@ -22,11 +22,21 @@ DNS_LABEL = re.compile(r"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$")
 PORT = re.compile(r"^[0-9]{1,5}$")
 CONDITION_TRACE_STORED = "TraceStored"
 CONDITION_RESPONSE_TRUNCATED = "ResponseTruncated"
+TRACE_STORED_DURABLY = "Stored"
 
 
 def condition_is_true(status: Dict[str, Any], condition_type: str) -> bool:
     return any(
         condition.get("type") == condition_type and condition.get("status") == "True"
+        for condition in status.get("conditions") or []
+    )
+
+
+def raw_holds_only_the_answer(status: Dict[str, Any]) -> bool:
+    return any(
+        condition.get("type") == CONDITION_TRACE_STORED
+        and condition.get("status") == "True"
+        and condition.get("reason") == TRACE_STORED_DURABLY
         for condition in status.get("conditions") or []
     )
 
@@ -39,7 +49,8 @@ def trace_from_status(status: Dict[str, Any]) -> Tuple[List[Any], bool]:
     except json.JSONDecodeError:
         messages = None
     if isinstance(messages, list):
-        return messages, not condition_is_true(status, CONDITION_RESPONSE_TRUNCATED)
+        shortened = condition_is_true(status, CONDITION_RESPONSE_TRUNCATED) or raw_holds_only_the_answer(status)
+        return messages, not shortened
     content = response.get("content")
     if content:
         return [{"role": "assistant", "content": content}], False

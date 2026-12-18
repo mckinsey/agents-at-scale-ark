@@ -75,9 +75,9 @@ The A2ATask will show phase `completed` with the message history and artifacts f
 
 ## Artifacts
 
-An A2A agent can return multiple text artifacts from a single task. Ark preserves all of them, but `status.response.content` and `status.response.raw` expose them differently, and picking the wrong field is a common source of confusion.
+An A2A agent can return multiple text artifacts from a single task. Ark preserves all of them, but `status.response.content` and the query trace expose them differently, and picking the wrong field is a common source of confusion.
 
-Ark turns each text artifact into its own assistant message, in artifact order, deduplicated by artifact name or ID. That message list is what you get in `status.response.raw`. `status.response.content` is the final assistant message, so for a multi-artifact reply it holds only the last artifact.
+Ark turns each text artifact into its own assistant message, in artifact order, deduplicated by artifact name or ID. That message list is what you get from `GET /v1/queries/{name}/trace` in ark-api. `status.response.content` is the final assistant message, so for a multi-artifact reply it holds only the last artifact.
 
 Given an agent that returns three artifacts named `alpha`, `beta` and `gamma`:
 
@@ -104,10 +104,10 @@ kubectl get query multi-artifact-example -o jsonpath='{.status.response.content}
 # SECTION_GAMMA
 ```
 
-`raw` carries all three, in order:
+The trace carries all three, in order:
 
 ```bash
-kubectl get query multi-artifact-example -o jsonpath='{.status.response.raw}' | jq -r '.[].content'
+curl -s "http://localhost:8000/v1/queries/multi-artifact-example/trace" | jq -r '.messages[].content'
 # SECTION_ALPHA
 # SECTION_BETA
 # SECTION_GAMMA
@@ -118,9 +118,9 @@ This is intended behavior, not truncation. `content` mirrors OpenAI chat-complet
 Choose the field to match what you need:
 
 - **One canonical answer**: read `status.response.content`. Correct for single-artifact agents and for agents whose last artifact is the summary.
-- **Every artifact**: read `status.response.raw` and iterate the message array. Required for agents that split their output across artifacts. `raw` is capped at 512 KiB; for larger replies read the `messages` of `GET /v1/queries/{name}/trace` in ark-api, which holds the untruncated list.
+- **Every artifact**: read the `messages` of `GET /v1/queries/{name}/trace` in ark-api. Required for agents that split their output across artifacts. `status.response.raw` holds the same list only when the broker does not store the trace durably.
 
-If your consumer needs a single string containing everything, join the `raw` messages yourself, or have the agent return one artifact whose text already combines the sections.
+If your consumer needs a single string containing everything, join the trace messages yourself, or have the agent return one artifact whose text already combines the sections.
 
 See [issue #3180](https://github.com/mckinsey/agents-at-scale-ark/issues/3180) for the discussion behind this contract.
 

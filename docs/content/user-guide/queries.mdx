@@ -103,11 +103,9 @@ kubectl get query hello-q1 -w
 # Read the assistant's final message.
 kubectl get query hello-q1 -o jsonpath='{.status.response.content}'
 
-# Or the messages of this run as a JSON array, capped at 512 KiB.
-kubectl get query hello-q1 -o jsonpath='{.status.response.raw}'
 ```
 
-For the complete trace of a large run, use `GET /v1/queries/{name}/trace` — see [Read every message of a query](/reference/ark-apis#read-every-message-of-a-query).
+To read every message of the run — tool calls, tool results, team member messages — use `GET /v1/queries/{name}/trace`; see [Read every message of a query](/reference/ark-apis#read-every-message-of-a-query). `status.response.raw` is deprecated: when the broker stores the trace durably it holds only the final answer.
 
 `kubectl get queries` shows `Type` / `Phase` / `Duration` / `Age` columns.
 
@@ -249,7 +247,7 @@ Common causes:
 
 **Chat panel isn't streaming token-by-token.** Streaming is gated behind the **Chat Streaming** experimental feature (**Settings → Experimental Features**, on by default). If it's off the panel waits for the full response. For external clients see [Developer Guide → Streaming queries](/developer-guide/queries/streaming).
 
-**Need to debug what the agent did?** The **Raw** view of the query page in the dashboard shows every message the run produced — assistant messages, tool calls and tool results — read from `GET /v1/queries/{name}/trace`. The same messages, capped at 512 KiB, are in `kubectl get query <name> -o jsonpath='{.status.response.raw}'`. Neither includes the system prompt or the user input.
+**Need to debug what the agent did?** The **Raw** view of the query page in the dashboard shows every message the run produced — assistant messages, tool calls and tool results — read from `GET /v1/queries/{name}/trace`. Neither includes the system prompt or the user input.
 
 ## Next steps
 

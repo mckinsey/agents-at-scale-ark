@@ -24,6 +24,7 @@ import (
 
 type traceBroker struct {
 	mu       sync.Mutex
+	durable  bool
 	statuses []int
 	requests []*http.Request
 	bodies   [][]byte
@@ -44,8 +45,10 @@ func newTraceBroker(t *testing.T, statuses ...int) (*traceBroker, string) {
 				b.statuses = b.statuses[1:]
 			}
 		}
+		durable := b.durable
 		b.mu.Unlock()
 		w.WriteHeader(status)
+		_ = json.NewEncoder(w).Encode(map[string]any{"durable": durable})
 	}))
 	t.Cleanup(srv.Close)
 	return b, srv.URL
@@ -77,6 +80,7 @@ func traceCondition(t *testing.T, q *arkv1alpha1.Query) *metav1.Condition {
 
 func TestStoreQueryTraceWritesTheFullTrace(t *testing.T) {
 	broker, url := newTraceBroker(t)
+	broker.durable = true
 	raw := toolTrace(1000, 2)
 	q := traceQuery(raw)
 	r := &QueryReconciler{brokerEndpoint: brokerAt(url)}
@@ -96,6 +100,37 @@ func TestStoreQueryTraceWritesTheFullTrace(t *testing.T) {
 	require.NotNil(t, cond)
 	assert.Equal(t, metav1.ConditionTrue, cond.Status)
 	assert.Equal(t, reasonTraceStored, cond.Reason)
+	assert.Equal(t, buildFallbackRaw("final answer"), q.Status.Response.Raw, "raw keeps only the answer once the trace is stored")
+	assert.Equal(t, "final answer", q.Status.Response.Content)
+}
+
+func TestStoreQueryTraceKeepsRawWhenTheBrokerIsNotDurable(t *testing.T) {
+	_, url := newTraceBroker(t)
+	raw := toolTrace(1000, 2)
+	q := traceQuery(raw)
+	r := &QueryReconciler{brokerEndpoint: brokerAt(url)}
+
+	r.storeQueryTrace(context.Background(), q)
+
+	cond := traceCondition(t, q)
+	require.NotNil(t, cond)
+	assert.Equal(t, metav1.ConditionTrue, cond.Status)
+	assert.Equal(t, reasonTraceStoredInMemory, cond.Reason)
+	assert.Equal(t, raw, q.Status.Response.Raw, "raw stays the copy of record while the broker keeps traces in memory")
+}
+
+func TestStoreQueryTraceTreatsAnUnreadableAnswerAsNotDurable(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("OK"))
+	}))
+	t.Cleanup(srv.Close)
+	raw := toolTrace(10, 1)
+	q := traceQuery(raw)
+
+	(&QueryReconciler{brokerEndpoint: brokerAt(srv.URL)}).storeQueryTrace(context.Background(), q)
+
+	assert.Equal(t, reasonTraceStoredInMemory, traceCondition(t, q).Reason)
+	assert.Equal(t, raw, q.Status.Response.Raw)
 }
 
 func TestStoreQueryTraceReportsAMissingBroker(t *testing.T) {
@@ -104,6 +139,7 @@ func TestStoreQueryTraceReportsAMissingBroker(t *testing.T) {
 
 	r.storeQueryTrace(context.Background(), q)
 
+	assert.Equal(t, toolTrace(10, 1), q.Status.Response.Raw)
 	cond := traceCondition(t, q)
 	require.NotNil(t, cond)
 	assert.Equal(t, metav1.ConditionFalse, cond.Status)
@@ -145,6 +181,7 @@ func TestStoreQueryTraceGivesUpAfterTheLastAttempt(t *testing.T) {
 	r.storeQueryTrace(context.Background(), q)
 
 	assert.Equal(t, queryTraceWriteAttempts, broker.calls())
+	assert.Equal(t, toolTrace(10, 1), q.Status.Response.Raw, "raw keeps the messages when the trace is not stored")
 	cond := traceCondition(t, q)
 	assert.Equal(t, metav1.ConditionFalse, cond.Status)
 	assert.Equal(t, reasonTraceWriteFailed, cond.Reason)
@@ -171,8 +208,9 @@ func TestStoreQueryTraceDoesNotRetryPermanentErrors(t *testing.T) {
 	}
 }
 
-func TestQueryTraceKeepsTheFullTraceWhileTheStatusIsBounded(t *testing.T) {
+func TestQueryTraceLeavesOnlyTheAnswerInTheStatus(t *testing.T) {
 	broker, url := newTraceBroker(t)
+	broker.durable = true
 	raw := toolTrace(200_000, 4)
 	q := traceQuery(raw)
 	c := fake.NewClientBuilder().WithScheme(newTestScheme()).
@@ -188,7 +226,9 @@ func TestQueryTraceKeepsTheFullTraceWhileTheStatusIsBounded(t *testing.T) {
 	require.NoError(t, json.Unmarshal(broker.bodies[0], &sent))
 	assert.JSONEq(t, raw, string(sent.Messages))
 	got := getQuery(t, c)
-	assert.LessOrEqual(t, responseSize(got.Status.Response), 64*1024)
+	assert.Equal(t, buildFallbackRaw("final answer"), got.Status.Response.Raw)
+	assert.Nil(t, meta.FindStatusCondition(got.Status.Conditions, string(arkv1alpha1.QueryResponseTruncated)),
+		"an answer-only status needs no truncation")
 	stored := meta.FindStatusCondition(got.Status.Conditions, string(arkv1alpha1.QueryTraceStored))
 	require.NotNil(t, stored, "the condition must survive the status refetch")
 	assert.Equal(t, metav1.ConditionTrue, stored.Status)
@@ -253,7 +293,7 @@ func TestPutQueryTraceStopsRetryingWhenTheContextEnds(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	err := putQueryTrace(ctx, srv.URL, "query-uid-123", []byte("{}"))
+	_, err := putQueryTrace(ctx, srv.URL, "query-uid-123", []byte("{}"))
 
 	var writeErr *queryTraceWriteError
 	require.ErrorAs(t, err, &writeErr)
@@ -263,7 +303,7 @@ func TestPutQueryTraceStopsRetryingWhenTheContextEnds(t *testing.T) {
 }
 
 func TestPutQueryTraceRejectsAnInvalidEndpoint(t *testing.T) {
-	err := putQueryTrace(context.Background(), "http://broker\x7f", "query-uid-123", []byte("{}"))
+	_, err := putQueryTrace(context.Background(), "http://broker\x7f", "query-uid-123", []byte("{}"))
 
 	var writeErr *queryTraceWriteError
 	require.ErrorAs(t, err, &writeErr)

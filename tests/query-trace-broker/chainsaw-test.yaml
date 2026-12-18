@@ -1,0 +1,135 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: query-trace-broker
+spec:
+  description: The controller stores the full message trace of a query in the broker and keeps only the answer in status.response.raw when the broker store is durable
+  steps:
+  - name: setup-mock-llm
+    try:
+    - script:
+        timeout: 180s
+        content: |
+          bash ../shared/install-mock-llm.sh
+        env:
+        - name: NAMESPACE
+          value: ($namespace)
+
+  - name: wait-for-model-ready
+    try:
+    - wait:
+        apiVersion: ark.mckinsey.com/v1alpha1
+        kind: Model
+        name: test-model-mock
+        timeout: 90s
+        for:
+          condition:
+            name: ModelAvailable
+            value: 'True'
+
+  - name: run-team-query
+    try:
+    - apply:
+        file: manifests/a00-rbac.yaml
+    - apply:
+        file: manifests/a01-broker-config.yaml
+    - apply:
+        file: manifests/a02-agents.yaml
+    - apply:
+        file: manifests/a03-team.yaml
+    - apply:
+        file: manifests/a04-query.yaml
+    - wait:
+        apiVersion: ark.mckinsey.com/v1alpha1
+        kind: Query
+        name: trace-broker-query
+        timeout: 4m
+        for:
+          condition:
+            name: Completed
+            value: 'True'
+    - assert:
+        timeout: 10s
+        resource:
+          apiVersion: ark.mckinsey.com/v1alpha1
+          kind: Query
+          metadata:
+            name: trace-broker-query
+          status:
+            phase: done
+            (conditions[?type == 'TraceStored'] | [0].status): 'True'
+            (conditions[?type == 'TeamStoppedEarly'] | [0].reason): Finished
+    catch:
+    - events: {}
+    - describe:
+        apiVersion: ark.mckinsey.com/v1alpha1
+        kind: Query
+        name: trace-broker-query
+
+  - name: check-trace-and-delete
+    try:
+    - script:
+        timeout: 60s
+        env:
+        - name: NAMESPACE
+          value: ($namespace)
+        content: |
+          set -e
+          QUERY=$(kubectl get query trace-broker-query -n "$NAMESPACE" -o json)
+          UID_=$(echo "$QUERY" | jq -r '.metadata.uid')
+          REASON=$(echo "$QUERY" | jq -r '.status.conditions[] | select(.type == "TraceStored") | .reason')
+          RAW_COUNT=$(echo "$QUERY" | jq -r '.status.response.raw | fromjson | length')
+          TRACE=$(kubectl get --raw "/api/v1/namespaces/default/services/ark-broker:http/proxy/query-traces/${UID_}")
+          TRACE_COUNT=$(echo "$TRACE" | jq -r '.messages | length')
+          DURABLE=$(echo "$TRACE" | jq -r '.durable')
+          echo "reason=${REASON} durable=${DURABLE} raw=${RAW_COUNT} trace=${TRACE_COUNT}"
+          [ "$(echo "$TRACE" | jq -r '.query_name')" = "trace-broker-query" ] || { echo "trace belongs to another query"; exit 1; }
+          [ "${TRACE_COUNT}" -ge 2 ] || { echo "expected the trace to hold both member answers"; exit 1; }
+          if [ "${DURABLE}" = "true" ]; then
+            [ "${REASON}" = "Stored" ] || { echo "expected reason Stored for a durable broker"; exit 1; }
+            [ "${RAW_COUNT}" = "1" ] || { echo "expected raw to hold only the answer"; exit 1; }
+          else
+            [ "${REASON}" = "StoredInMemory" ] || { echo "expected reason StoredInMemory for an in-memory broker"; exit 1; }
+            [ "${RAW_COUNT}" = "${TRACE_COUNT}" ] || { echo "expected raw to keep every message"; exit 1; }
+          fi
+          printf '%s' "$UID_"
+        outputs:
+        - name: queryUid
+          value: ($stdout)
+    - delete:
+        ref:
+          apiVersion: ark.mckinsey.com/v1alpha1
+          kind: Query
+          name: trace-broker-query
+    - wait:
+        apiVersion: ark.mckinsey.com/v1alpha1
+        kind: Query
+        name: trace-broker-query
+        timeout: 2m
+        for:
+          deletion: {}
+    - script:
+        timeout: 30s
+        env:
+        - name: QUERY_UID
+          value: ($queryUid)
+        content: |
+          if kubectl get --raw "/api/v1/namespaces/default/services/ark-broker:http/proxy/query-traces/${QUERY_UID}" >/dev/null 2>&1; then
+            echo "expected the trace to be deleted with the query"
+            exit 1
+          fi
+    catch:
+    - script:
+        content: |
+          bash ../shared/dump-broker-logs.sh || true
+        env:
+        - name: NAMESPACE
+          value: ($namespace)
+
+    cleanup:
+    - script:
+        content: |
+          helm uninstall mock-llm --namespace $NAMESPACE --wait --timeout=180s || true
+        env:
+        - name: NAMESPACE
+          value: ($namespace)

@@ -26,10 +26,12 @@ const (
 	queryTraceWriteTimeout  = 5 * time.Second
 	queryTraceWriteAttempts = 3
 	queryTraceRetryBackoff  = 250 * time.Millisecond
+	queryTraceResponseLimit = 64 * 1024
 )
 
 const (
 	reasonTraceStored            = "Stored"
+	reasonTraceStoredInMemory    = "StoredInMemory"
 	reasonTraceNoBroker          = "NoBroker"
 	reasonTraceBrokerUnsupported = "BrokerUnsupported"
 	reasonTraceTooLarge          = "TraceTooLarge"
@@ -41,6 +43,10 @@ type queryTraceRequest struct {
 	QueryName      string          `json:"query_name"`
 	ConversationID string          `json:"conversation_id,omitempty"`
 	Messages       json.RawMessage `json:"messages"`
+}
+
+type queryTraceResponse struct {
+	Durable bool `json:"durable"`
 }
 
 type queryTraceWriteError struct {
@@ -108,7 +114,8 @@ func (r *QueryReconciler) storeQueryTrace(ctx context.Context, query *arkv1alpha
 
 	writeCtx, cancel := context.WithTimeout(ctx, queryTraceWriteTimeout)
 	defer cancel()
-	if err := putQueryTrace(writeCtx, endpoint, string(query.UID), body); err != nil {
+	durable, err := putQueryTrace(writeCtx, endpoint, string(query.UID), body)
+	if err != nil {
 		reason := reasonTraceWriteFailed
 		var writeErr *queryTraceWriteError
 		if errors.As(err, &writeErr) {
@@ -119,11 +126,19 @@ func (r *QueryReconciler) storeQueryTrace(ctx context.Context, query *arkv1alpha
 		return
 	}
 
+	if !durable {
+		r.setConditionTraceStored(query, true, reasonTraceStoredInMemory,
+			fmt.Sprintf("the full message trace (%d bytes) is stored in the broker, which keeps it in memory only; status.response.raw keeps its messages", len(messages)))
+		return
+	}
 	r.setConditionTraceStored(query, true, reasonTraceStored,
-		fmt.Sprintf("the full message trace (%d bytes) is stored in the broker", len(messages)))
+		fmt.Sprintf("the full message trace (%d bytes) is stored durably in the broker; status.response.raw holds only the final answer", len(messages)))
+	answerOnly := *query.Status.Response
+	answerOnly.Raw = buildFallbackRaw(answerOnly.Content)
+	query.Status.Response = &answerOnly
 }
 
-func putQueryTrace(ctx context.Context, endpoint, queryUID string, body []byte) error {
+func putQueryTrace(ctx context.Context, endpoint, queryUID string, body []byte) (bool, error) {
 	requestURL := strings.TrimSuffix(endpoint, "/") + fmt.Sprintf(common.QueryTraceEndpointFmt, url.PathEscape(queryUID))
 	httpClient := common.NewHTTPClientWithLogging()
 
@@ -132,14 +147,14 @@ func putQueryTrace(ctx context.Context, endpoint, queryUID string, body []byte) 
 		if attempt > 0 {
 			select {
 			case <-ctx.Done():
-				return &queryTraceWriteError{reason: reasonTraceWriteFailed, err: fmt.Errorf("%w (last error: %v)", ctx.Err(), lastErr)}
+				return false, &queryTraceWriteError{reason: reasonTraceWriteFailed, err: fmt.Errorf("%w (last error: %v)", ctx.Err(), lastErr)}
 			case <-time.After(queryTraceRetryBackoff << (attempt - 1)):
 			}
 		}
 
 		req, err := http.NewRequestWithContext(ctx, http.MethodPut, requestURL, bytes.NewReader(body))
 		if err != nil {
-			return &queryTraceWriteError{reason: reasonTraceWriteFailed, err: err}
+			return false, &queryTraceWriteError{reason: reasonTraceWriteFailed, err: err}
 		}
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("User-Agent", "ark-controller/1.0")
@@ -149,23 +164,27 @@ func putQueryTrace(ctx context.Context, endpoint, queryUID string, body []byte) 
 			lastErr = err
 			continue
 		}
+		var stored queryTraceResponse
+		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+			_ = json.NewDecoder(io.LimitReader(resp.Body, queryTraceResponseLimit)).Decode(&stored)
+		}
 		_, _ = io.Copy(io.Discard, resp.Body)
 		_ = resp.Body.Close()
 
 		switch {
 		case resp.StatusCode >= 200 && resp.StatusCode < 300:
-			return nil
+			return stored.Durable, nil
 		case resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusMethodNotAllowed:
-			return &queryTraceWriteError{reason: reasonTraceBrokerUnsupported, err: fmt.Errorf("broker returned HTTP %d; it does not support query traces", resp.StatusCode)}
+			return false, &queryTraceWriteError{reason: reasonTraceBrokerUnsupported, err: fmt.Errorf("broker returned HTTP %d; it does not support query traces", resp.StatusCode)}
 		case resp.StatusCode == http.StatusRequestEntityTooLarge:
-			return &queryTraceWriteError{reason: reasonTraceTooLarge, err: fmt.Errorf("broker returned HTTP 413 for a %d byte trace", len(body))}
+			return false, &queryTraceWriteError{reason: reasonTraceTooLarge, err: fmt.Errorf("broker returned HTTP 413 for a %d byte trace", len(body))}
 		case resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500:
 			lastErr = fmt.Errorf("broker returned HTTP %d", resp.StatusCode)
 		default:
-			return &queryTraceWriteError{reason: reasonTraceWriteFailed, err: fmt.Errorf("broker returned HTTP %d", resp.StatusCode)}
+			return false, &queryTraceWriteError{reason: reasonTraceWriteFailed, err: fmt.Errorf("broker returned HTTP %d", resp.StatusCode)}
 		}
 	}
-	return &queryTraceWriteError{reason: reasonTraceWriteFailed, err: fmt.Errorf("gave up after %d attempts: %w", queryTraceWriteAttempts, lastErr)}
+	return false, &queryTraceWriteError{reason: reasonTraceWriteFailed, err: fmt.Errorf("gave up after %d attempts: %w", queryTraceWriteAttempts, lastErr)}
 }
 
 func (r *QueryReconciler) deleteBrokerQueryTrace(ctx context.Context, query *arkv1alpha1.Query) error {

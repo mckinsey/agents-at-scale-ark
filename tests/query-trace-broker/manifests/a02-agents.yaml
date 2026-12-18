@@ -1,0 +1,17 @@
+apiVersion: ark.mckinsey.com/v1alpha1
+kind: Agent
+metadata:
+  name: trace-first-agent
+spec:
+  prompt: You answer first.
+  modelRef:
+    name: test-model-mock
+---
+apiVersion: ark.mckinsey.com/v1alpha1
+kind: Agent
+metadata:
+  name: trace-second-agent
+spec:
+  prompt: You answer second.
+  modelRef:
+    name: test-model-mock
