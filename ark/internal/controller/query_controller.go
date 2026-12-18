@@ -840,6 +840,8 @@ type engineResponseMeta struct {
 	A2ATaskID         string
 	MemoryUnavailable bool
 	MemoryDegraded    bool
+	TeamStopReason    string
+	TeamStopMessage   string
 }
 
 func extractEngineResponseMeta(result *protocol.MessageResult) engineResponseMeta {
@@ -884,6 +886,11 @@ func extractEngineResponseMeta(result *protocol.MessageResult) engineResponseMet
 
 	if memoryDegraded, ok := arkMap["memoryDegraded"].(bool); ok {
 		responseMeta.MemoryDegraded = memoryDegraded
+	}
+
+	if teamStop, ok := arkMap["teamStop"].(map[string]any); ok {
+		responseMeta.TeamStopReason, _ = teamStop["reason"].(string)
+		responseMeta.TeamStopMessage, _ = teamStop["message"].(string)
 	}
 
 	if messagesRaw, ok := arkMap["messages"]; ok {
@@ -1098,6 +1105,41 @@ func (r *QueryReconciler) setConditionMemoryDegraded(query *arkv1alpha1.Query, d
 	})
 }
 
+const (
+	teamStopFinished    = "Finished"
+	teamStopUnknown     = "Unknown"
+	teamStopMessageSize = 1024
+)
+
+var teamStopReasons = map[string]bool{
+	teamStopFinished:   true,
+	"MaxTurnsReached":  true,
+	"InvalidSelection": true,
+	"NoSelection":      true,
+}
+
+func (r *QueryReconciler) setConditionTeamStoppedEarly(query *arkv1alpha1.Query, engineMeta engineResponseMeta) {
+	if engineMeta.TeamStopReason == "" {
+		return
+	}
+	reason := engineMeta.TeamStopReason
+	if !teamStopReasons[reason] {
+		reason = teamStopUnknown
+	}
+	status := metav1.ConditionTrue
+	if reason == teamStopFinished {
+		status = metav1.ConditionFalse
+	}
+	meta.SetStatusCondition(&query.Status.Conditions, metav1.Condition{
+		Type:               string(arkv1alpha1.QueryTeamStoppedEarly),
+		Status:             status,
+		Reason:             reason,
+		Message:            truncateUTF8(engineMeta.TeamStopMessage, teamStopMessageSize),
+		LastTransitionTime: metav1.Now(),
+		ObservedGeneration: query.Generation,
+	})
+}
+
 func (r *QueryReconciler) updateStatus(ctx context.Context, query *arkv1alpha1.Query, status string) error {
 	return r.updateStatusWithDuration(ctx, query, status, nil)
 }
@@ -1130,6 +1172,7 @@ var dispatchConditionTypes = []arkv1alpha1.QueryConditionType{
 	arkv1alpha1.QueryMemoryDegraded,
 	arkv1alpha1.QueryResponseTruncated,
 	arkv1alpha1.QueryTraceStored,
+	arkv1alpha1.QueryTeamStoppedEarly,
 }
 
 func dispatchConditionsFrom(query *arkv1alpha1.Query) []metav1.Condition {
@@ -1832,6 +1875,7 @@ func (r *QueryReconciler) handleQueryDispatch(
 
 	r.setConditionMemoryUnavailable(obj, engineMeta.MemoryUnavailable)
 	r.setConditionMemoryDegraded(obj, engineMeta.MemoryDegraded)
+	r.setConditionTeamStoppedEarly(obj, engineMeta)
 
 	queryStatus := r.determineQueryStatus(response)
 	duration := &metav1.Duration{Duration: time.Since(startTime)}

@@ -698,6 +698,12 @@ func TestBuildResponseMeta(t *testing.T) {
 		assert.Equal(t, int64(30), usage["total_tokens"])
 	})
 
+	t.Run("includes why a team stopped", func(t *testing.T) {
+		execResult := &ExecutionResult{TeamStop: &TeamStop{Reason: TeamStopMaxTurnsReached, Message: "limit (3)"}}
+		meta := buildResponseMeta(&executionState{}, execResult, nil, arkv1alpha1.TokenUsage{})
+		assert.Equal(t, map[string]string{"reason": TeamStopMaxTurnsReached, "message": "limit (3)"}, meta["teamStop"])
+	})
+
 	t.Run("includes conversation ID", func(t *testing.T) {
 		state := &executionState{conversationId: "conv-1"}
 		meta := buildResponseMeta(state, nil, nil, arkv1alpha1.TokenUsage{})

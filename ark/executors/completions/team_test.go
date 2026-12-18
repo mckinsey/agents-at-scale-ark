@@ -2,6 +2,7 @@ package completions
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -129,6 +130,44 @@ func TestExecuteSequentialWithLoops_MaxTurns(t *testing.T) {
 	lastMsg := result.Messages[len(result.Messages)-1]
 	assert.NotNil(t, lastMsg.OfSystem)
 	assert.Contains(t, lastMsg.OfSystem.Content.OfString.Value, "maximum turns")
+	require.NotNil(t, result.TeamStop)
+	assert.Equal(t, TeamStopMaxTurnsReached, result.TeamStop.Reason)
+	assert.Equal(t, "Team conversation reached maximum turns limit (4)", result.TeamStop.Message)
+}
+
+func TestExecute_ReportsAFinishedTeam(t *testing.T) {
+	member := &execMockTeamMember{
+		name: "m1",
+		execFunc: func(_ context.Context, _ Message, _ []Message, _ MemoryInterface, _ EventStreamInterface, _ ExecuteOptions) (*ExecutionResult, error) {
+			return &ExecutionResult{Messages: []Message{NewAssistantMessage("done")}}, nil
+		},
+	}
+	team := newTestTeam([]TeamMember{member}, "sequential", false, nil)
+
+	result, err := team.Execute(context.Background(), NewUserMessage("hello"), nil, nil, nil, ExecuteOptions{})
+
+	require.NoError(t, err)
+	require.NotNil(t, result.TeamStop)
+	assert.Equal(t, TeamStopFinished, result.TeamStop.Reason)
+}
+
+func TestExecute_ResetsTheStopReasonBetweenRuns(t *testing.T) {
+	member := &execMockTeamMember{
+		name: "m1",
+		execFunc: func(_ context.Context, _ Message, _ []Message, _ MemoryInterface, _ EventStreamInterface, _ ExecuteOptions) (*ExecutionResult, error) {
+			return &ExecutionResult{Messages: []Message{NewAssistantMessage("done")}}, nil
+		},
+	}
+	team := newTestTeam([]TeamMember{member}, "sequential", true, intPtr(1))
+	first, err := team.Execute(context.Background(), NewUserMessage("hello"), nil, nil, nil, ExecuteOptions{})
+	require.NoError(t, err)
+	require.Equal(t, TeamStopMaxTurnsReached, first.TeamStop.Reason)
+
+	team.Loops = false
+	second, err := team.Execute(context.Background(), NewUserMessage("hello"), nil, nil, nil, ExecuteOptions{})
+
+	require.NoError(t, err)
+	assert.Equal(t, TeamStopFinished, second.TeamStop.Reason)
 }
 
 func TestExecuteSequentialWithLoops_TerminateTeam(t *testing.T) {
@@ -578,4 +617,25 @@ func TestMixedTeam_GraphEdgeRoutesEngineToLocal(t *testing.T) {
 	require.NotNil(t, *h.engineCaptured)
 	assert.Equal(t, map[string]any{"type": "agent", "name": "engine-member"},
 		capturedRef(t, *h.engineCaptured)["target"])
+}
+
+func TestExecute_DoesNotReportFinishedWhenTheTeamFails(t *testing.T) {
+	member := &execMockTeamMember{
+		name: "m1",
+		execFunc: func(_ context.Context, _ Message, _ []Message, _ MemoryInterface, _ EventStreamInterface, _ ExecuteOptions) (*ExecutionResult, error) {
+			return nil, errors.New("model unavailable")
+		},
+	}
+	team := newTestTeam([]TeamMember{member}, "sequential", false, nil)
+
+	result, err := team.Execute(context.Background(), NewUserMessage("hello"), nil, nil, nil, ExecuteOptions{})
+
+	require.Error(t, err)
+	assert.Nil(t, result.TeamStop)
+}
+
+func TestTruncateTeamStopMessage(t *testing.T) {
+	assert.Equal(t, "short", truncateTeamStopMessage("short"))
+	long := truncateTeamStopMessage(strings.Repeat("x", 2000))
+	assert.Equal(t, teamStopMessageMaxRunes+1, len([]rune(long)))
 }

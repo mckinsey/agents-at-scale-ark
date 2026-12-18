@@ -1,6 +1,6 @@
 """Pydantic models for Query resources."""
 
-from typing import List, Dict, Optional, Any, Union
+from typing import List, Dict, Literal, Optional, Any, Union
 from datetime import datetime
 from pydantic import BaseModel
 from enum import Enum
@@ -149,6 +149,16 @@ class QueryDetailResponse(BaseModel):
     overrides: Optional[List[AgentOverride]] = None
     metadata: Optional[Dict[str, Any]] = None
     status: Optional[Dict[str, Any]] = None
+
+
+class QueryTraceResponse(BaseModel):
+    """Message trace of a query."""
+    name: str
+    namespace: str
+    source: Literal["broker", "status"]
+    complete: bool
+    messages: List[Any]
+    storedAt: Optional[str] = None
 
 
 class ArkOpenAICompletionsMetadata(BaseModel):

@@ -42,6 +42,33 @@ type Team struct {
 	// selectorAgent is a cached selector agent instance (lazily loaded on first use)
 	// Can be pre-set for testing to inject mock implementations
 	selectorAgent SelectorAgentInterface
+	stop          *TeamStop
+}
+
+const (
+	TeamStopFinished         = "Finished"
+	TeamStopMaxTurnsReached  = "MaxTurnsReached"
+	TeamStopInvalidSelection = "InvalidSelection"
+	TeamStopNoSelection      = "NoSelection"
+)
+
+type TeamStop struct {
+	Reason  string
+	Message string
+}
+
+const teamStopMessageMaxRunes = 512
+
+func truncateTeamStopMessage(message string) string {
+	runes := []rune(message)
+	if len(runes) <= teamStopMessageMaxRunes {
+		return message
+	}
+	return string(runes[:teamStopMessageMaxRunes]) + "…"
+}
+
+func (t *Team) stopWith(reason, message string) {
+	t.stop = &TeamStop{Reason: reason, Message: message}
 }
 
 // FullName returns the namespace/name format for the team
@@ -68,6 +95,7 @@ func (t *Team) Execute(ctx context.Context, userInput Message, history []Message
 	// Store memory and streaming parameters for member execution
 	t.memory = memory
 	t.eventStream = eventStream
+	t.stop = nil
 
 	var execFunc func(context.Context, Message, []Message) ([]Message, error)
 	switch t.Strategy {
@@ -80,7 +108,10 @@ func (t *Team) Execute(ctx context.Context, userInput Message, history []Message
 	}
 
 	messages, err := t.executeWithTracking(execFunc, ctx, userInput, history)
-	return &ExecutionResult{Messages: messages}, err
+	if err == nil && t.stop == nil {
+		t.stopWith(TeamStopFinished, "The team finished its conversation")
+	}
+	return &ExecutionResult{Messages: messages, TeamStop: t.stop}, err
 }
 
 func (t *Team) executeSequential(ctx context.Context, userInput Message, history []Message) ([]Message, error) {
@@ -144,8 +175,9 @@ func (t *Team) executeSequentialWithLoops(ctx context.Context, userInput Message
 		}
 
 		if t.MaxTurns != nil && messageCount >= *t.MaxTurns {
-			maxTurnsMessage := NewSystemMessage(fmt.Sprintf("Team conversation reached maximum turns limit (%d)", *t.MaxTurns))
-			newMessages = append(newMessages, maxTurnsMessage)
+			maxTurnsContent := fmt.Sprintf("Team conversation reached maximum turns limit (%d)", *t.MaxTurns)
+			newMessages = append(newMessages, NewSystemMessage(maxTurnsContent))
+			t.stopWith(TeamStopMaxTurnsReached, maxTurnsContent)
 			return newMessages, nil
 		}
 

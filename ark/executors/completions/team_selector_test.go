@@ -1110,6 +1110,33 @@ func TestExecuteSelector_WithInvalidAgentSelection(t *testing.T) {
 	}
 
 	assert.True(t, foundWarning, "Expected to find invalid agent warning message in output")
+	require.NotNil(t, team.stop)
+	assert.Equal(t, TeamStopInvalidSelection, team.stop.Reason)
+	assert.Equal(t, "Selector returned invalid agent name: invalid-agent", team.stop.Message)
+}
+
+func TestHandleMemberSelectionError_RecordsWhyTheTeamStopped(t *testing.T) {
+	cases := map[string]struct {
+		err    error
+		reason string
+	}{
+		"invalid selection": {err: &InvalidAgentError{SelectedName: "ghost"}, reason: TeamStopInvalidSelection},
+		"no selection":      {err: &ToolNotCalledError{}, reason: TeamStopNoSelection},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			team := &Team{}
+			var messages []Message
+
+			terminate, err := team.handleMemberSelectionError(context.Background(), tc.err, &messages)
+
+			require.NoError(t, err)
+			assert.True(t, terminate)
+			require.NotNil(t, team.stop)
+			assert.Equal(t, tc.reason, team.stop.Reason)
+			assert.Equal(t, messages[0].OfSystem.Content.OfString.Value, team.stop.Message)
+		})
+	}
 }
 
 func TestExtractTerminateToolResponse(t *testing.T) {
