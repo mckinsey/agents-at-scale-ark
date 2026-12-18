@@ -33,8 +33,15 @@ func (m *MCPExecutor) Execute(ctx context.Context, call ToolCall) (ToolResult, e
 	}
 
 	arguments := make(map[string]any)
-	if err := json.Unmarshal([]byte(call.Function.Arguments), &arguments); err != nil {
-		log.Info("Error parsing tool arguments", "ToolCall", call)
+	if strings.TrimSpace(call.Function.Arguments) != "" {
+		if err := json.Unmarshal([]byte(call.Function.Arguments), &arguments); err != nil {
+			log.Error(err, "Error parsing tool arguments", "tool", m.ToolName)
+			return ToolResult{
+				ID:    call.ID,
+				Name:  call.Function.Name,
+				Error: fmt.Sprintf("failed to parse tool arguments: %v", err),
+			}, fmt.Errorf("failed to parse arguments for tool %s: %w", m.ToolName, err)
+		}
 	}
 
 	response, err := m.MCPClient.CallTool(ctx, &mcpsdk.CallToolParams{

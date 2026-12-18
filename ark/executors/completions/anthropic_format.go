@@ -389,7 +389,7 @@ func convertAnthropicResponse(response anthropicResponse) *openai.ChatCompletion
 	finishReason := "stop"
 	switch response.StopReason {
 	case "max_tokens":
-		finishReason = "length"
+		finishReason = finishReasonLength
 	case "tool_use":
 		finishReason = "tool_calls"
 	}

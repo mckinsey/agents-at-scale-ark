@@ -27,6 +27,7 @@ import {
   getBaseUrlState,
   getDefaultValuesForUpdate,
   getHeadersForUpdate,
+  getSecretKeyRefsForUpdate,
   providerSupportsHeaders,
 } from './utils';
 
@@ -43,12 +44,13 @@ type UpdateModelFormProps = {
 
 export function UpdateModelForm({ model }: UpdateModelFormProps) {
   const { push } = useNamespacedNavigation();
-  const { readOnlyMode, namespace } = useNamespace();
+  const { readOnlyMode } = useNamespace();
   const modelsReturnHref = useListReturnHref('/models');
 
   const defaultValues = getDefaultValuesForUpdate(model);
   const baseUrlState = getBaseUrlState(model, model.provider);
   const baseUrlMode = buildBaseUrlMode(baseUrlState);
+  const originalSecretRefs = getSecretKeyRefsForUpdate(model);
   const form = useForm<FormValues>({
     mode: 'onTouched',
     resolver: zodResolver(createSchema(baseUrlState.kind === 'literal')),
@@ -69,7 +71,12 @@ export function UpdateModelForm({ model }: UpdateModelFormProps) {
     if (!headers) {
       return;
     }
-    const config = createModelUpdateConfig(formValues, baseUrlMode, headers);
+    const config = createModelUpdateConfig(
+      formValues,
+      baseUrlMode,
+      headers,
+      originalSecretRefs,
+    );
     mutateAsync({
       id: model.id,
       model: formValues.model,

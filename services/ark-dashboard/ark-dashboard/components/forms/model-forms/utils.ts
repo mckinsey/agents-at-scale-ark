@@ -35,7 +35,9 @@ type BaseUrlValueSource = {
 
 export function mapBaseUrlState(rawBaseUrl: unknown): BaseUrlFieldState {
   if (typeof rawBaseUrl === 'string') {
-    return rawBaseUrl ? { kind: 'literal', url: rawBaseUrl } : { kind: 'unset' };
+    return rawBaseUrl
+      ? { kind: 'literal', url: rawBaseUrl }
+      : { kind: 'unset' };
   }
   const source =
     rawBaseUrl && typeof rawBaseUrl === 'object'
@@ -85,6 +87,33 @@ export function buildBaseUrlValueSource(
   return { valueFrom: { configMapKeyRef: { name: configurationName, key } } };
 }
 
+export const DEFAULT_SECRET_KEY = 'token';
+
+export type SecretRefField =
+  | 'apiKey'
+  | 'bedrockApiKey'
+  | 'bedrockAccessKeyId'
+  | 'bedrockSecretAccessKey';
+
+export type SecretKeyRef = { name: string; key: string };
+
+export type SecretKeyRefs = Partial<Record<SecretRefField, SecretKeyRef>>;
+
+type SecretValueSource = { valueFrom: { secretKeyRef: SecretKeyRef } };
+
+function buildSecretValueSource(
+  field: SecretRefField,
+  secretName: string,
+  originalRefs: SecretKeyRefs,
+): SecretValueSource {
+  const original = originalRefs[field];
+  const key =
+    original?.key && original.name === secretName
+      ? original.key
+      : DEFAULT_SECRET_KEY;
+  return { valueFrom: { secretKeyRef: { name: secretName, key } } };
+}
+
 const HEADER_SUPPORTED_PROVIDERS: ReadonlySet<FormValues['provider']> = new Set(
   ['openai', 'azure', 'anthropic'],
 );
@@ -99,20 +128,18 @@ export function createConfig(
   formValues: FormValues,
   baseUrlMode: BaseUrlMode = {},
   headers: AgentHeader[] = [],
+  originalSecretRefs: SecretKeyRefs = {},
 ): ModelCreateRequest['config'] {
   const config: ModelCreateRequest['config'] = {};
   const headersConfig = headers.length > 0 ? { headers } : {};
   switch (formValues.provider) {
     case 'openai':
       config.openai = {
-        apiKey: {
-          valueFrom: {
-            secretKeyRef: {
-              name: formValues.secret,
-              key: 'token',
-            },
-          },
-        },
+        apiKey: buildSecretValueSource(
+          'apiKey',
+          formValues.secret,
+          originalSecretRefs,
+        ),
         // Non-null: the schema requires either a selected configuration or a
         // preserved baseUrlMode.literalUrl for this provider, so one of the
         // two branches in buildBaseUrlValueSource always returns a value.
@@ -130,14 +157,11 @@ export function createConfig(
       };
       if (formValues.azureAuthMethod === 'apiKey') {
         azureConfig.auth = {
-          apiKey: {
-            valueFrom: {
-              secretKeyRef: {
-                name: formValues.secret,
-                key: 'token',
-              },
-            },
-          },
+          apiKey: buildSecretValueSource(
+            'apiKey',
+            formValues.secret,
+            originalSecretRefs,
+          ),
         };
       } else if (formValues.azureAuthMethod === 'managedIdentity') {
         azureConfig.auth = {
@@ -167,45 +191,33 @@ export function createConfig(
         ...(formValues.modelARN && { modelArn: formValues.modelARN }),
       };
       if (formValues.bedrockAuthMethod === 'apiKey') {
-        bedrockConfig.apiKey = {
-          valueFrom: {
-            secretKeyRef: {
-              name: formValues.bedrockApiKeySecretName,
-              key: 'token',
-            },
-          },
-        };
+        bedrockConfig.apiKey = buildSecretValueSource(
+          'bedrockApiKey',
+          formValues.bedrockApiKeySecretName,
+          originalSecretRefs,
+        );
       } else {
-        bedrockConfig.accessKeyId = {
-          valueFrom: {
-            secretKeyRef: {
-              name: formValues.bedrockAccessKeyIdSecretName,
-              key: 'token',
-            },
-          },
-        };
-        bedrockConfig.secretAccessKey = {
-          valueFrom: {
-            secretKeyRef: {
-              name: formValues.bedrockSecretAccessKeySecretName,
-              key: 'token',
-            },
-          },
-        };
+        bedrockConfig.accessKeyId = buildSecretValueSource(
+          'bedrockAccessKeyId',
+          formValues.bedrockAccessKeyIdSecretName,
+          originalSecretRefs,
+        );
+        bedrockConfig.secretAccessKey = buildSecretValueSource(
+          'bedrockSecretAccessKey',
+          formValues.bedrockSecretAccessKeySecretName,
+          originalSecretRefs,
+        );
       }
       (config as Record<string, unknown>).bedrock = bedrockConfig;
       return config;
     }
     case 'anthropic':
       (config as Record<string, unknown>).anthropic = {
-        apiKey: {
-          valueFrom: {
-            secretKeyRef: {
-              name: formValues.secret,
-              key: 'token',
-            },
-          },
-        },
+        apiKey: buildSecretValueSource(
+          'apiKey',
+          formValues.secret,
+          originalSecretRefs,
+        ),
         baseUrl: buildBaseUrlValueSource(formValues.baseUrl, baseUrlMode)!,
         ...(formValues.anthropicVersion && {
           version: { value: formValues.anthropicVersion },
@@ -220,8 +232,9 @@ export function createModelUpdateConfig(
   formValues: FormValues,
   baseUrlMode: BaseUrlMode = {},
   headers: AgentHeader[] = [],
+  originalSecretRefs: SecretKeyRefs = {},
 ): ModelUpdateRequest['config'] {
-  return createConfig(formValues, baseUrlMode, headers);
+  return createConfig(formValues, baseUrlMode, headers, originalSecretRefs);
 }
 
 export function getResetValues(currentFormValues: FormValues): FormValues {
@@ -299,6 +312,21 @@ function getConfigValue<T = unknown>(
   return current as T;
 }
 
+function getSecretKeyRef(
+  config: unknown,
+  path: string[],
+): Partial<SecretKeyRef> | undefined {
+  return getConfigValue<Partial<SecretKeyRef>>(config, [
+    ...path,
+    'valueFrom',
+    'secretKeyRef',
+  ]);
+}
+
+function getSecretRefName(config: unknown, path: string[]): string {
+  return getSecretKeyRef(config, path)?.name || '';
+}
+
 function getAuthSubKey(
   auth: Record<string, unknown> | undefined,
   camelKey: string,
@@ -328,6 +356,36 @@ function getBaseUrlConfigurationName(model: Model, provider: string): string {
   return state.kind === 'configuration' ? state.configurationName : '';
 }
 
+const SECRET_REF_PATHS: Record<SecretRefField, string[][]> = {
+  apiKey: [
+    ['openai', 'apiKey'],
+    ['anthropic', 'apiKey'],
+    ['azure', 'auth', 'apiKey'],
+    ['azure', 'apiKey'],
+  ],
+  bedrockApiKey: [['bedrock', 'apiKey']],
+  bedrockAccessKeyId: [['bedrock', 'accessKeyId']],
+  bedrockSecretAccessKey: [['bedrock', 'secretAccessKey']],
+};
+
+export function getSecretKeyRefsForUpdate(model: Model): SecretKeyRefs {
+  const refs: SecretKeyRefs = {};
+  for (const [field, paths] of Object.entries(SECRET_REF_PATHS) as [
+    SecretRefField,
+    string[][],
+  ][]) {
+    for (const path of paths) {
+      if (path[0] !== model.provider) continue;
+      const ref = getSecretKeyRef(model.config, path);
+      if (ref?.name && ref.key) {
+        refs[field] = { name: ref.name, key: ref.key };
+        break;
+      }
+    }
+  }
+  return refs;
+}
+
 export function getDefaultValuesForUpdate(model: Model): FormValues {
   switch (model.provider) {
     case 'openai':
@@ -335,14 +393,7 @@ export function getDefaultValuesForUpdate(model: Model): FormValues {
         name: model.name,
         provider: model.provider,
         model: model.model,
-        secret:
-          getConfigValue<string>(model.config, [
-            'openai',
-            'apiKey',
-            'valueFrom',
-            'secretKeyRef',
-            'name',
-          ]) || '',
+        secret: getSecretRefName(model.config, ['openai', 'apiKey']),
         baseUrl: getBaseUrlConfigurationName(model, 'openai'),
       };
     case 'azure': {
@@ -401,26 +452,11 @@ export function getDefaultValuesForUpdate(model: Model): FormValues {
           ]) || '';
       } else if (hasAuthApiKey) {
         azureAuthMethod = 'apiKey';
-        secret =
-          getConfigValue<string>(model.config, [
-            'azure',
-            'auth',
-            'apiKey',
-            'valueFrom',
-            'secretKeyRef',
-            'name',
-          ]) || '';
+        secret = getSecretRefName(model.config, ['azure', 'auth', 'apiKey']);
       } else if (isPlaceholderApiKey) {
         azureAuthMethod = 'managedIdentity';
       } else {
-        secret =
-          getConfigValue<string>(model.config, [
-            'azure',
-            'apiKey',
-            'valueFrom',
-            'secretKeyRef',
-            'name',
-          ]) || '';
+        secret = getSecretRefName(model.config, ['azure', 'apiKey']);
       }
       return {
         name: model.name,
@@ -440,12 +476,9 @@ export function getDefaultValuesForUpdate(model: Model): FormValues {
       };
     }
     case 'bedrock': {
-      const bedrockApiKeySecretName = getConfigValue<string>(model.config, [
+      const bedrockApiKeySecretName = getSecretRefName(model.config, [
         'bedrock',
         'apiKey',
-        'valueFrom',
-        'secretKeyRef',
-        'name',
       ]);
       const bedrockAuthMethod: 'apiKey' | 'iam' = bedrockApiKeySecretName
         ? 'apiKey'
@@ -455,23 +488,15 @@ export function getDefaultValuesForUpdate(model: Model): FormValues {
         provider: model.provider,
         model: model.model,
         bedrockAuthMethod,
-        bedrockApiKeySecretName: bedrockApiKeySecretName || '',
-        bedrockAccessKeyIdSecretName:
-          getConfigValue<string>(model.config, [
-            'bedrock',
-            'accessKeyId',
-            'valueFrom',
-            'secretKeyRef',
-            'name',
-          ]) || '',
-        bedrockSecretAccessKeySecretName:
-          getConfigValue<string>(model.config, [
-            'bedrock',
-            'secretAccessKey',
-            'valueFrom',
-            'secretKeyRef',
-            'name',
-          ]) || '',
+        bedrockApiKeySecretName,
+        bedrockAccessKeyIdSecretName: getSecretRefName(model.config, [
+          'bedrock',
+          'accessKeyId',
+        ]),
+        bedrockSecretAccessKeySecretName: getSecretRefName(model.config, [
+          'bedrock',
+          'secretAccessKey',
+        ]),
         baseUrl: getBaseUrlConfigurationName(model, 'bedrock'),
         region:
           getConfigValue<string>(model.config, [
@@ -492,14 +517,7 @@ export function getDefaultValuesForUpdate(model: Model): FormValues {
         name: model.name,
         provider: model.provider as 'anthropic',
         model: model.model,
-        secret:
-          getConfigValue<string>(model.config, [
-            'anthropic',
-            'apiKey',
-            'valueFrom',
-            'secretKeyRef',
-            'name',
-          ]) || '',
+        secret: getSecretRefName(model.config, ['anthropic', 'apiKey']),
         baseUrl: getBaseUrlConfigurationName(model, 'anthropic'),
         anthropicVersion:
           getConfigValue<string>(model.config, [
