@@ -62,6 +62,12 @@ spec:
       resources: [leases]
   variables:
   {{- /*
+     The name of the object, empty for a collection delete. Like subResource, the field
+     is missing rather than empty when there is no name.
+  */}}
+  - name: requestName
+    expression: "has(request.name) ? request.name : ''"
+  {{- /*
      Writes to the install lock Lease. A DELETE without a name is a collection delete,
      which would remove the lock too.
   */}}
@@ -69,20 +75,21 @@ spec:
     expression: >-
       request.resource.group == 'coordination.k8s.io' &&
       (request.operation == 'DELETE'
-        ? (request.name == '' || request.name == {{ include "ark-tenant.marketplaceInstall.lockName" $root | squote }})
+        ? (variables.requestName == '' || variables.requestName == {{ include "ark-tenant.marketplaceInstall.lockName" $root | squote }})
         : object.metadata.name == {{ include "ark-tenant.marketplaceInstall.lockName" $root | squote }})
   {{- /*
      Requests on workload kinds and Secrets: the only objects here that can run code
-     or carry a token as a service account.
+     or carry a token as a service account. subResource is missing, not empty, on
+     requests without one, so it needs has().
   */}}
   - name: isWorkload
-    expression: "request.resource.group in ['', 'batch', 'apps'] && request.subResource == ''"
+    expression: "request.resource.group in ['', 'batch', 'apps'] && (!has(request.subResource) || request.subResource == '')"
   {{- /*
      TokenRequests. A token from one is not bound to a pod, so it carries no pod-name
      extra and would skip every install pod rule below.
   */}}
   - name: isTokenRequest
-    expression: "request.resource.resource == 'serviceaccounts' && request.subResource == 'token'"
+    expression: "request.resource.resource == 'serviceaccounts' && has(request.subResource) && request.subResource == 'token'"
   {{- /* DELETE requests carry no object, so the rules that read object skip them. */}}
   - name: isDelete
     expression: "request.operation == 'DELETE'"
@@ -264,14 +271,14 @@ spec:
   */}}
   - expression: >-
       !variables.fromInstallPod || !variables.isDelete || variables.isLock ||
-      (request.name != '' &&
-       !(request.resource.group == 'rbac.authorization.k8s.io' && request.name in variables.tenantBindings) &&
+      (variables.requestName != '' &&
+       !(request.resource.group == 'rbac.authorization.k8s.io' && variables.requestName in variables.tenantBindings) &&
        !variables.reservedOldSecret)
     message: "a chart may not delete the tenant chart's RBAC, personal secrets or whole collections"
   {{- /* Helm in the install pod may not change the tenant chart's Roles and RoleBindings. */}}
   - expression: >-
       !variables.fromInstallPod || request.operation != 'UPDATE' ||
-      !(request.resource.group == 'rbac.authorization.k8s.io' && request.name in variables.tenantBindings)
+      !(request.resource.group == 'rbac.authorization.k8s.io' && variables.requestName in variables.tenantBindings)
     message: "a chart may not change the tenant chart's RBAC"
   {{- /*
      The installer may not request tokens, for itself or for any other service account.

@@ -263,6 +263,7 @@ spec:
           denied "$P" kubectl -n "$NAMESPACE" --as "$I" create -f manifests/lock-lease.yaml
           denied "$P" kubectl -n "$NAMESPACE" create -f manifests/lock-lease.yaml
           kubectl -n "$NAMESPACE" --as "$A" create -f manifests/lock-lease.yaml
+          denied "$P" kubectl -n "$NAMESPACE" delete --raw "/apis/coordination.k8s.io/v1/namespaces/$NAMESPACE/leases"
           denied "$P" kubectl -n "$NAMESPACE" --as "$I" annotate lease marketplace-install-lock x=y
           denied "$P" kubectl -n "$NAMESPACE" --as "$I" delete lease marketplace-install-lock
           denied "$P" kubectl -n "$NAMESPACE" --as "$I" delete --raw "/apis/coordination.k8s.io/v1/namespaces/$NAMESPACE/leases"

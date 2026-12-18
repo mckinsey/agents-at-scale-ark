@@ -1,3 +1,11 @@
+not_a_cel_error() {
+  if echo "$1" | grep -qE "resulted in error|fails to evaluate"; then
+    echo "denied by an expression error instead of a validation: $2"
+    echo "$1"
+    exit 1
+  fi
+}
+
 denied() {
   policy=$1
   shift
@@ -11,6 +19,7 @@ denied() {
     echo "$out"
     exit 1
   fi
+  not_a_cel_error "$out" "$*"
 }
 
 wait_enforced() {
@@ -38,6 +47,7 @@ denied_by() {
     echo "$out"
     exit 1
   fi
+  not_a_cel_error "$out" "$*"
 }
 
 wait_released() {
@@ -59,6 +69,7 @@ eventually_denied_by() {
   for _ in $(seq 1 30); do
     out=$("$@" 2>&1) && { echo "expected a denial from $policy: $*"; echo "$out"; exit 1; }
     if echo "$out" | grep -q "ValidatingAdmissionPolicy '$policy'"; then
+      not_a_cel_error "$out" "$*"
       return 0
     fi
     sleep 1
