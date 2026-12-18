@@ -47,7 +47,7 @@ BROKER_MESSAGE_BACKEND=postgres BROKER_EVENT_BACKEND=postgres BROKER_SESSIONS_BA
 | `QUERY_TRACE_BACKEND` | `memory` | Query trace storage backend: `memory` or `postgres` |
 | `QUERY_TRACE_MAX_BYTES` | `67108864` | Byte budget for the in-memory query trace store |
 | `QUERY_TRACE_MAX_BODY_BYTES` | `16777216` | Body limit for `PUT /query-traces/{queryUid}` |
-| `QUERY_TRACE_TTL_SECONDS` | `2592000` | Query trace TTL (30 days), on both backends |
+| `QUERY_TRACE_TTL_SECONDS` | `2592000` | Query trace TTL (30 days), on both backends. Keep it at least as long as the Query TTL |
 | `DATABASE_URL` | — | Postgres connection string. Required when `MESSAGE_BACKEND=postgres`, `EVENT_BACKEND=postgres`, `SESSIONS_BACKEND=postgres`, or `QUERY_TRACE_BACKEND=postgres`. All backends share the same pool. |
 | `DATABASE_POOL_MAX` | `10` | Max connections in the pool |
 | `DATABASE_CONNECT_TIMEOUT_MS` | `10000` | Connection timeout |
