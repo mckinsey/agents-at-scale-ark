@@ -125,11 +125,11 @@ Set `marketplaceInstall.enabled=true` on `ark-tenant` to prepare a tenant namesp
 With the flag on, the chart creates:
 
 - the `ark-marketplace-installer` service account, which installs run as. It is bound to the `admin` ClusterRole in this namespace and to a Role with every verb on `ark.mckinsey.com`, `create` and `patch` on `events`, and the rules in `marketplaceInstall.extraRules` (`httproutes` by default);
-- Roles that let the ark-api service account, `marketplaceInstall.arkApiServiceAccount`, impersonate the installer account and manage the `marketplace-install-lock` Lease, and nothing else;
+- Roles that let the ark-api service account, `marketplaceInstall.arkApiServiceAccount`, impersonate the installer account, create and delete Jobs, create Events, and manage the `marketplace-install-lock` Lease, and nothing else. ark-api reads the namespace and previews charts as the installer account, and starts the install Job with its own service account;
 - a Role with `create` on `marketplaceinstalls` in group `ark.mckinsey.com`, bound to the subjects in `marketplaceInstall.installers`. The list is empty by default, so nobody can install until you add someone. The permission lives outside the tenant Role because RBAC only adds permissions: in the tenant Role every user of the namespace would get it;
-- a ValidatingAdmissionPolicy and binding named `ark-marketplace-installer-sa-<namespace>`, plus a copy with a `-bootstrap` suffix created as a `pre-install` and `pre-upgrade` hook. The copy exists before the installer account on the first install, and also when an upgrade turns the flag on; every upgrade recreates it with the current values.
+- two ValidatingAdmissionPolicies with their bindings, `ark-marketplace-installer-sa-<namespace>` and `ark-marketplace-installer-identity-<namespace>`, each with a copy with a `-bootstrap` suffix created as a `pre-install` and `pre-upgrade` hook. The copy exists before the installer account on the first install, and also when an upgrade turns the flag on; every upgrade recreates it with the current values.
 
-The tenant Role lets users create Jobs and Deployments, and whoever creates a pod chooses its service account. Without the policy, any tenant user could run a pod as an admin of the namespace. The policy lets only the installer account itself and the Kubernetes controllers run workloads as that account, and only the installer account create token Secrets for it. Requests that helm sends from inside the install pod carry the `authentication.kubernetes.io/pod-name` extra of the pod token, and for those the policy also refuses:
+The tenant Role lets users create Jobs and Deployments, and whoever creates a pod chooses its service account. Without the policy, any tenant user could run a pod as an admin of the namespace. The first policy lets only the ark-api service account start a Job named `marketplace-install-…` that runs as the installer account, and only the job controller create that Job's pods; the other Kubernetes controllers may still update objects that exist. Nobody may create token Secrets for the account, and the ark-api service account may start no other workload in the namespace. Requests that helm sends from inside the install pod carry the `authentication.kubernetes.io/pod-name` extra of the pod token, and for those the policy also refuses:
 
 - RoleBindings to a ClusterRole, to this chart's Roles, to a Group, to a service account of another namespace or to a `system:` user;
 - Roles with wildcards on resources or subresources, rules on RBAC, any rule on Secrets (read access would expose the namespace's personal secrets to the chart's pods), `pods/exec`, `pods/attach`, `pods/ephemeralcontainers`, `serviceaccounts/token`, or the `impersonate`, `escalate` and `bind` verbs;
@@ -139,21 +139,27 @@ The tenant Role lets users create Jobs and Deployments, and whoever creates a po
 
 A chart can still bind a Role that someone else created in the namespace, since the policy cannot tell it from one the chart created. The installer account also may not request service account tokens: a requested token is not bound to a pod and would skip the rules above.
 
+The Kubernetes `edit` and `admin` ClusterRoles can impersonate any service account of the namespace and request tokens for it, and admission cannot tell such a request from one ark-api makes. So the second policy lets the installer account create, change or delete objects, or connect to pods, only from the install pod, whose token carries the pod-name extra. Requests as the installer that only read or are dry runs still pass, because ark-api needs them. Only the kubelet may request a token for the installer account, and nobody, cluster admins included, may exec into, attach to or add an ephemeral container to a pod whose name starts with `marketplace-install-`, since its token would act as helm. Users with `edit` or `admin` can still read the namespace as the installer account, including its Roles and RoleBindings.
+
 Only the ark-api service account can create, update or delete the `marketplace-install-lock` Lease; the namespace controller can also delete it when the namespace goes away. A lock left without an install Job is free after `MARKETPLACE_INSTALL_LOCK_STALE_SECONDS` (30 by default). To release it sooner, delete it as the ark-api service account with `kubectl delete lease marketplace-install-lock -n <namespace> --as=system:serviceaccount:<ark-api-namespace>:ark-api-sa`. Never remove the policy bindings to do this: they also keep everyone else from using the installer service account.
 
 A user in `installers` can install any catalogue item, and a chart can create any namespaced object, so treat installers as admins of the namespace. Objects a chart created stay after you remove the user from the list.
 
 Requirements:
 
-- Kubernetes 1.31 or later. With the flag on, the chart fails when the ValidatingAdmissionPolicy API is missing, so it never creates the installer account without its policy.
+- Kubernetes 1.31 or later. With the flag on, the chart fails when the ValidatingAdmissionPolicy API is missing, so it never creates the installer account without its policies.
 - Installing `ark-tenant` with the flag needs rights on cluster-scoped objects for the policy and its binding. With Argo CD, add both kinds to the cluster resource whitelist of the AppProject.
 - `marketplaceInstall.arkApiServiceAccount` must name the service account ark-api runs as, and ark-api must run outside the tenant namespace. The default is `ark-api-sa` in `default`. The chart refuses a service account in the tenant namespace: tenant users can run pods as any service account of their namespace, and this one may impersonate the installer. A tenant that runs its own ark-api, as in the setup above, cannot turn on dashboard installs.
-- No workload in the namespace may already use `ark-marketplace-installer` when you turn the flag on. The policy only checks objects as they are created or updated, so a Deployment created earlier with that service account, which could not run while the account was missing, would start with its permissions. `helm install` and `helm upgrade` refuse to turn the flag on while such objects exist and list them; reinstalling over a namespace where earlier install Jobs remain refuses too. Offline renders and Argo CD cannot run that check, so run it yourself first:
+- Nothing in the namespace may already carry the identity of `ark-marketplace-installer` when you turn the flag on: no workload using it, no service account of that name and no token Secret for it. The policies only check requests made once they are in force, which takes about a second after the chart creates them. Pods as the installer can only come from a Job named `marketplace-install-…`, so most leftovers can no longer run, but such a Job, a service account that Helm adopts and its token Secrets would keep the installer's permissions. `helm install` and `helm upgrade` refuse to turn the flag on while such objects exist and list them; reinstalling over a namespace where earlier install Jobs remain refuses too. Offline renders and Argo CD cannot run that check, so run it yourself, before turning the flag on and again right after, since a user of the namespace could create such a Job in the second before the policies apply:
 
   ```bash
   kubectl get pods,replicationcontrollers,jobs,cronjobs,deployments,replicasets,statefulsets,daemonsets -n tenant-a -o json \
     | jq -r '.items[] | select([.spec | .. | objects | (.serviceAccountName, .serviceAccount) | strings] | index("ark-marketplace-installer")) | .kind + "/" + .metadata.name'
+  kubectl get secrets -n tenant-a -o json \
+    | jq -r '.items[] | select(.type == "kubernetes.io/service-account-token" and .metadata.annotations["kubernetes.io/service-account.name"] == "ark-marketplace-installer") | "Secret/" + .metadata.name'
   ```
+
+  Before the flag is on, `kubectl get serviceaccount ark-marketplace-installer -n tenant-a` must also return `NotFound`. Right after, both commands must still list nothing.
 
 - Offline renders (`helm template`, kustomize `helmCharts`) cannot see the cluster API. Pass `--api-versions admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy` or set `marketplaceInstall.assumeAdmissionPolicyApi=true`. Argo CD passes the cluster's API versions and needs neither.
 
@@ -181,7 +187,7 @@ spec:
 EOF2
 ```
 
-`helm uninstall ark-tenant` and deleting the namespace both leave the `-bootstrap` policy and binding behind. They match only that namespace and do no harm. Remove them with `kubectl delete validatingadmissionpolicybinding,validatingadmissionpolicy ark-marketplace-installer-sa-<namespace>-bootstrap`.
+`helm uninstall ark-tenant` and deleting the namespace both leave the `-bootstrap` policies and bindings behind. They match only that namespace and do no harm. Remove them with `kubectl delete validatingadmissionpolicybinding,validatingadmissionpolicy ark-marketplace-installer-sa-<namespace>-bootstrap ark-marketplace-installer-identity-<namespace>-bootstrap`.
 
 ## Developing with Tenants
 
