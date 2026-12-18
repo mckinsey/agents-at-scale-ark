@@ -5,16 +5,19 @@ import copy from 'copy-to-clipboard';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 
 import type { MarketplaceItem } from '@/lib/api/generated/marketplace-types';
-import { useInstallMarketplaceItem } from '@/lib/services/marketplace-hooks';
+import type * as MarketplaceCommands from '@/lib/services/marketplace-commands';
+import { buildInstallCommand } from '@/lib/services/marketplace-commands';
 
 import { MarketplaceItemCard } from './marketplace-item-card';
 
-vi.mock('@/lib/services/marketplace-hooks');
+vi.mock('@/lib/services/marketplace-commands', async importOriginal => {
+  const actual = await importOriginal<typeof MarketplaceCommands>();
+  return { ...actual, buildInstallCommand: vi.fn(actual.buildInstallCommand) };
+});
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock('copy-to-clipboard');
 
-const mockMutateAsync = vi.fn();
-const mockUseInstallMarketplaceItem = vi.mocked(useInstallMarketplaceItem);
+const mockBuildInstallCommand = vi.mocked(buildInstallCommand);
 const mockCopy = vi.mocked(copy);
 
 function makeItem(overrides?: Partial<MarketplaceItem>): MarketplaceItem {
@@ -34,6 +37,17 @@ function makeItem(overrides?: Partial<MarketplaceItem>): MarketplaceItem {
     createdAt: '2024-01-01',
     updatedAt: '2024-01-01',
     uis: undefined,
+    catalog: {
+      source: 'agents-at-scale-marketplace',
+      sourceUrl:
+        'https://raw.githubusercontent.com/mckinsey/agents-at-scale-marketplace/main/marketplace.json',
+      name: 'test-item',
+      type: 'service',
+      chartPath: 'oci://ghcr.io/x/charts/test-item',
+      helmReleaseName: 'test-item',
+      namespace: 'tools',
+      installArgs: ['--create-namespace'],
+    },
     ...overrides,
   };
 }
@@ -53,10 +67,6 @@ function renderWithProviders(ui: React.ReactElement) {
 describe('MarketplaceItemCard', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockUseInstallMarketplaceItem.mockReturnValue({
-      mutateAsync: mockMutateAsync,
-      isPending: false,
-    } as any);
   });
 
   it('renders item name and shortDescription', () => {
@@ -140,147 +150,99 @@ describe('MarketplaceItemCard', () => {
     expect(screen.queryByText('f')).not.toBeInTheDocument();
   });
 
-  it('install button click triggers mutation', async () => {
-    mockMutateAsync.mockResolvedValue({});
+  it('opens the command dialog with the commands built from the catalogue', async () => {
     const user = userEvent.setup();
+    const item = makeItem();
+
+    renderWithProviders(<MarketplaceItemCard item={item} />);
+
+    await user.click(screen.getByRole('button', { name: /get/i }));
+
+    expect(mockBuildInstallCommand).toHaveBeenCalledWith(
+      'test-item',
+      item.catalog,
+    );
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(screen.getByText('Install test-item')).toBeInTheDocument();
+    expect(
+      screen.getByText('ark install marketplace/services/test-item'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        'helm upgrade --install test-item oci://ghcr.io/x/charts/test-item --namespace tools --create-namespace',
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it('shows an error toast when the item has no install configuration', async () => {
+    const user = userEvent.setup();
+    const { toast } = await import('sonner');
+    const item = makeItem();
 
     renderWithProviders(
-      <MarketplaceItemCard item={makeItem()} />,
+      <MarketplaceItemCard
+        item={{ ...item, catalog: { ...item.catalog!, chartPath: undefined } }}
+      />,
     );
 
     await user.click(screen.getByRole('button', { name: /get/i }));
 
-    expect(mockMutateAsync).toHaveBeenCalledWith('test-item');
+    expect(toast.error).toHaveBeenCalledWith('Failed to install Test Item', {
+      description: 'Item does not have installation configuration',
+      duration: 8000,
+    });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
-  it('shows loading state during install', async () => {
-    let resolveInstall: (value: unknown) => void;
-    mockMutateAsync.mockReturnValue(
-      new Promise(resolve => {
-        resolveInstall = resolve;
+  it('shows the validation error of an invalid release name', async () => {
+    const user = userEvent.setup();
+    const { toast } = await import('sonner');
+    const item = makeItem();
+
+    renderWithProviders(
+      <MarketplaceItemCard
+        item={{
+          ...item,
+          catalog: { ...item.catalog!, helmReleaseName: 'Bad_Name' },
+        }}
+      />,
+    );
+
+    await user.click(screen.getByRole('button', { name: /get/i }));
+
+    expect(toast.error).toHaveBeenCalledWith(
+      'Failed to install Test Item',
+      expect.objectContaining({
+        description: expect.stringContaining('Validation failed'),
       }),
     );
-    const user = userEvent.setup();
-
-    renderWithProviders(
-      <MarketplaceItemCard item={makeItem()} />,
-    );
-
-    await user.click(screen.getByRole('button', { name: /get/i }));
-
-    expect(screen.getByText('Loading...')).toBeInTheDocument();
-
-    resolveInstall!({});
-    await waitFor(() => {
-      expect(screen.queryByText('Loading...')).not.toBeInTheDocument();
-    });
   });
 
-  it('shows installed state after successful install', async () => {
-    mockMutateAsync.mockResolvedValue({ status: 'installed' });
+  it('shows an error toast when the item has no catalogue fields', async () => {
     const user = userEvent.setup();
     const { toast } = await import('sonner');
 
     renderWithProviders(
-      <MarketplaceItemCard item={makeItem()} />,
+      <MarketplaceItemCard item={makeItem({ catalog: undefined })} />,
     );
 
     await user.click(screen.getByRole('button', { name: /get/i }));
 
-    await waitFor(() => {
-      expect(screen.getByText('Installed')).toBeInTheDocument();
-    });
+    expect(mockBuildInstallCommand).not.toHaveBeenCalled();
+    expect(toast.error).toHaveBeenCalledWith(
+      'Failed to install Test Item',
+      expect.objectContaining({
+        description: 'Item does not have installation configuration',
+      }),
+    );
+  });
+
+  it('disables the button for an installed item', () => {
+    renderWithProviders(
+      <MarketplaceItemCard item={makeItem({ status: 'installed' })} />,
+    );
+
     expect(screen.getByRole('button', { name: /installed/i })).toBeDisabled();
-    expect(toast.success).toHaveBeenCalledWith('Test Item installed successfully');
-  });
-
-  it('opens command dialog on command response', async () => {
-    mockMutateAsync.mockResolvedValue({
-      status: 'command',
-      helmCommand: 'helm install test',
-      arkCommand: 'ark install test',
-    });
-    const user = userEvent.setup();
-
-    renderWithProviders(
-      <MarketplaceItemCard item={makeItem()} />,
-    );
-
-    await user.click(screen.getByRole('button', { name: /get/i }));
-
-    await waitFor(() => {
-      expect(screen.getByText('helm install test')).toBeInTheDocument();
-    });
-    expect(screen.getByText('ark install test')).toBeInTheDocument();
-  });
-
-  it('opens command dialog on error with command status', async () => {
-    mockMutateAsync.mockRejectedValue({
-      data: {
-        status: 'command',
-        helmCommand: 'helm install error-test',
-        arkCommand: 'ark install error-test',
-      },
-    });
-    const user = userEvent.setup();
-
-    renderWithProviders(
-      <MarketplaceItemCard item={makeItem()} />,
-    );
-
-    await user.click(screen.getByRole('button', { name: /get/i }));
-
-    await waitFor(() => {
-      expect(screen.getByText('helm install error-test')).toBeInTheDocument();
-    });
-    expect(screen.getByText('ark install error-test')).toBeInTheDocument();
-  });
-
-  it('shows error toast on install failure', async () => {
-    mockMutateAsync.mockRejectedValue({
-      data: {
-        error: 'Install failed',
-        details: 'Missing namespace',
-      },
-    });
-    const user = userEvent.setup();
-    const { toast } = await import('sonner');
-
-    renderWithProviders(
-      <MarketplaceItemCard item={makeItem()} />,
-    );
-
-    await user.click(screen.getByRole('button', { name: /get/i }));
-
-    await waitFor(() => {
-      expect(toast.error).toHaveBeenCalledWith(
-        'Failed to install Test Item',
-        expect.objectContaining({
-          description: 'Missing namespace',
-        }),
-      );
-    });
-  });
-
-  it('shows error toast with error message when no data details', async () => {
-    mockMutateAsync.mockRejectedValue(new Error('Network error'));
-    const user = userEvent.setup();
-    const { toast } = await import('sonner');
-
-    renderWithProviders(
-      <MarketplaceItemCard item={makeItem()} />,
-    );
-
-    await user.click(screen.getByRole('button', { name: /get/i }));
-
-    await waitFor(() => {
-      expect(toast.error).toHaveBeenCalledWith(
-        'Failed to install Test Item',
-        expect.objectContaining({
-          description: 'Network error',
-        }),
-      );
-    });
   });
 
   describe('UI buttons for installed items', () => {
@@ -390,17 +352,15 @@ describe('MarketplaceItemCard', () => {
 describe('InstallCommandDialog', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockUseInstallMarketplaceItem.mockReturnValue({
-      mutateAsync: mockMutateAsync,
-      isPending: false,
-    } as any);
   });
 
   async function openDialogWithCommands(
     commands: { helmCommand?: string; arkCommand?: string },
   ) {
     const user = userEvent.setup();
-    mockMutateAsync.mockResolvedValue({ status: 'command', ...commands });
+    mockBuildInstallCommand.mockReturnValueOnce({
+      command: { name: 'test-item', helmCommand: '', ...commands },
+    });
 
     renderWithProviders(<MarketplaceItemCard item={makeItem()} />);
     await user.click(screen.getByRole('button', { name: /get/i }));

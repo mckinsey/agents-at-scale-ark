@@ -10,11 +10,9 @@ import {
   transformGitHubItemToMarketplaceItem,
 } from '@/lib/services/marketplace-transform';
 
-export interface ResolvedMarketplaceItem {
+interface ResolvedMarketplaceItem {
   item: GitHubMarketplaceItem;
-  source: string;
   sourceLabel: string;
-  sourceUrl?: string;
 }
 
 async function resolveItem(
@@ -33,20 +31,10 @@ async function resolveItem(
     if (match)
       return {
         item: match,
-        source: group.source,
         sourceLabel: group.displayName || group.source,
-        sourceUrl: group.url,
       };
   }
   return null;
-}
-
-export async function getRawMarketplaceItemById(
-  request: NextRequest,
-  id: string,
-  namespace: string,
-): Promise<ResolvedMarketplaceItem | null> {
-  return resolveItem(request, id, namespace);
 }
 
 export async function getMarketplaceItemById(
