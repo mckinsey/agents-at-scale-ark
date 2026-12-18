@@ -129,6 +129,41 @@ func TestBoundResponseShortensAnOversizedAnswer(t *testing.T) {
 	assert.Empty(t, bounded.Raw, "a raw that already fits is left as is")
 }
 
+func TestBoundResponseKeepsTheAnswerOnlyFallbackUnderTheLimit(t *testing.T) {
+	for name, char := range map[string]string{"plain": "a", "html": "<", "newlines": "\n", "multibyte": "é"} {
+		t.Run(name, func(t *testing.T) {
+			content := strings.Repeat(char, 600*1024)
+			response := &arkv1alpha1.Response{Content: content, Raw: buildFallbackRaw(content)}
+
+			bounded, shortened := boundResponse(response, DefaultMaxQueryResponseBytes)
+
+			require.True(t, shortened)
+			assert.LessOrEqual(t, responseSize(bounded), DefaultMaxQueryResponseBytes)
+			assert.Contains(t, bounded.Content, "[truncated by Ark: kept ")
+			assert.True(t, utf8.ValidString(bounded.Content))
+			assert.Equal(t, buildFallbackRaw(bounded.Content), bounded.Raw)
+		})
+	}
+}
+
+func TestBoundResponseKeepsTheFullAnswerWhenOnlyTheTraceIsTooLarge(t *testing.T) {
+	content := strings.Repeat("a", 40*1024)
+	response := &arkv1alpha1.Response{Content: content, Raw: toolTrace(10_000, 200)}
+
+	bounded, shortened := boundResponse(response, 128*1024)
+
+	require.True(t, shortened)
+	assert.Equal(t, content, bounded.Content)
+	assert.Equal(t, buildFallbackRaw(content), bounded.Raw)
+}
+
+func TestFitAnswerOnlyReturnsAnEmptyAnswerWhenNothingFits(t *testing.T) {
+	content, raw := fitAnswerOnly(strings.Repeat("a", 1000), 10)
+
+	assert.Equal(t, truncateText(strings.Repeat("a", 1000), 0), content)
+	assert.Equal(t, buildFallbackRaw(content), raw)
+}
+
 func TestTruncateTextKeepsUTF8Valid(t *testing.T) {
 	text := strings.Repeat("é", 10)
 
@@ -351,8 +386,9 @@ func TestHandleQueryDispatchPersistsTheBoundedResponse(t *testing.T) {
 
 	got := getQuery(t, c)
 	assert.Equal(t, statusDone, got.Status.Phase)
-	assert.Contains(t, got.Status.Response.Content, "[truncated by Ark: kept 32768 of 200000 bytes]")
+	assert.Contains(t, got.Status.Response.Content, "of 200000 bytes]")
 	assert.Equal(t, buildFallbackRaw(got.Status.Response.Content), got.Status.Response.Raw)
+	assert.LessOrEqual(t, responseSize(got.Status.Response), 64*1024)
 	cond := meta.FindStatusCondition(got.Status.Conditions, string(arkv1alpha1.QueryResponseTruncated))
 	require.NotNil(t, cond)
 	assert.Equal(t, reasonResponseTooLarge, cond.Reason)
