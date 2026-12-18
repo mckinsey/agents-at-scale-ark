@@ -8,17 +8,18 @@ import {
   ResourceListSection,
 } from '@/components/sections/resource-list-section';
 import { DOCS_URLS } from '@/lib/constants/docs';
-import { useDeleteAgent, useGetAllAgents } from '@/lib/services/agents-hooks';
+import { useDeleteAgent, usePagedAgents } from '@/lib/services/agents-hooks';
 import { getAgentOriginLabel } from '@/lib/utils/origin-icon';
 
 export function AgentsSection() {
   const {
-    data: agents = [],
+    items: agents,
     isPending,
     error,
     refetch,
     dataUpdatedAt,
-  } = useGetAllAgents();
+    pagination,
+  } = usePagedAgents();
   const deleteAgent = useDeleteAgent();
 
   return (
@@ -50,6 +51,7 @@ export function AgentsSection() {
       dataUpdatedAt={dataUpdatedAt}
       onDelete={id => deleteAgent.mutate(id)}
       onReload={() => refetch()}
+      pagination={pagination}
       renderTable={(items, onDelete) => (
         <AgentsTable agents={items} onDelete={onDelete} />
       )}

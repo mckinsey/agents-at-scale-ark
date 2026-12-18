@@ -1,7 +1,7 @@
 import { trackEvent } from '@/lib/analytics/singleton';
 import { apiClient } from '@/lib/api/client';
-import { fetchAllPages } from '@/lib/api/pagination';
 import type { components } from '@/lib/api/generated/types';
+import { type ListPage, fetchAllPages, fetchPage } from '@/lib/api/pagination';
 
 // Helper type for axios errors
 interface AxiosError extends Error {
@@ -32,6 +32,21 @@ export const teamsService = {
     });
 
     return items.map(item => ({ ...item, id: item.name }));
+  },
+
+  async listPage(
+    namespace: string,
+    continueToken: string | null,
+  ): Promise<ListPage<TeamListItem>> {
+    const page = await fetchPage<TeamResponse>(
+      `/api/v1/teams`,
+      { namespace },
+      continueToken,
+    );
+    return {
+      ...page,
+      items: page.items.map(item => ({ ...item, id: item.name })),
+    };
   },
 
   // Get a single team by name

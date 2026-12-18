@@ -23,6 +23,7 @@ import {
 } from '@/components/ui/select';
 import { toast } from '@/components/ui/sonner';
 import { useDelayedLoading } from '@/lib/hooks';
+import type { PagedListPagination } from '@/lib/hooks/use-paged-list';
 import { SEARCH_DEBOUNCE_MS, useUrlState } from '@/lib/hooks/use-url-state';
 import { useNamespace } from '@/providers/NamespaceProvider';
 
@@ -90,6 +91,7 @@ interface ResourceListSectionProps<T extends ResourceListItem> {
   readonly dataUpdatedAt?: number;
   readonly onDelete: (id: string) => void;
   readonly onReload: () => void;
+  readonly pagination?: PagedListPagination;
   readonly renderTable: (
     items: T[],
     onDelete: (id: string) => void,
@@ -156,6 +158,7 @@ export function ResourceListSection<T extends ResourceListItem>({
   dataUpdatedAt,
   onDelete,
   onReload,
+  pagination,
   renderTable,
 }: ResourceListSectionProps<T>) {
   const [filters, setFilters] = useUrlState(URL_STATE_SPEC);
@@ -223,22 +226,29 @@ export function ResourceListSection<T extends ResourceListItem>({
   const hasLoadedOnce = (dataUpdatedAt ?? 0) > 0;
   const loadFailed = hasError && !hasLoadedOnce;
   const refreshFailed = hasError && hasLoadedOnce;
-  const isEmpty = !loading && !hasError && items.length === 0;
+  const hasMorePages = pagination?.hasNextPage ?? false;
+  const isEmpty = !loading && !hasError && items.length === 0 && !hasMorePages;
+  const totalCount = pagination ? pagination.totalCount : items.length;
+  const countLabel =
+    totalCount === null ? `${items.length}+` : String(totalCount);
   const errorMessage =
     error instanceof Error ? error.message : 'An unexpected error occurred';
 
   const statusLabel = STATUS_ITEMS.find(s => s.value === filters.status)?.label;
-  const noResultsMessage =
+  const baseNoResultsMessage =
     !showStatusFilter || filters.status === 'All'
       ? `No ${pluralLabel} match your search.`
       : `There are no ${statusLabel} ${pluralLabel} at the moment.`;
+  const noResultsMessage = hasMorePages
+    ? `No loaded ${pluralLabel} match your filters. Load more to search further.`
+    : baseNoResultsMessage;
 
   return (
     <div className="content-shell flex h-full w-full flex-col">
       <ResourcePageHeader
         icon={icon}
         title={
-          showCount && items.length > 0 ? `${title} (${items.length})` : title
+          showCount && items.length > 0 ? `${title} (${countLabel})` : title
         }
         description={subtitle}
         actions={
@@ -350,6 +360,21 @@ export function ResourceListSection<T extends ResourceListItem>({
             <ScrollArea className="h-0 min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:!block">
               {renderTable(filteredItems, onDelete, onReload)}
             </ScrollArea>
+          )}
+          {pagination && hasMorePages && (
+            <div
+              className="flex flex-none items-center justify-between gap-3 py-2"
+              data-testid="resource-list-pagination">
+              <span className="text-fg-secondary text-sm">
+                {`Showing ${items.length} of ${countLabel} ${pluralLabel}`}
+              </span>
+              <Button
+                variant="outline"
+                onClick={pagination.onLoadMore}
+                disabled={pagination.isFetchingNextPage}>
+                {pagination.isFetchingNextPage ? 'Loading...' : 'Load more'}
+              </Button>
+            </div>
           )}
         </div>
       )}

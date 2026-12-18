@@ -1,7 +1,7 @@
 import { trackEvent } from '@/lib/analytics/singleton';
 import { apiClient } from '@/lib/api/client';
 import type { components } from '@/lib/api/generated/types';
-import { fetchAllPages } from '@/lib/api/pagination';
+import { type ListPage, fetchAllPages, fetchPage } from '@/lib/api/pagination';
 
 // Helper type for axios errors
 interface AxiosError extends Error {
@@ -45,6 +45,21 @@ export const modelsService = {
 
   async listWithSecrets(namespace: string): Promise<ModelListItem[]> {
     return fetchModelList(namespace, 'with-secrets');
+  },
+
+  async listPage(
+    namespace: string,
+    continueToken: string | null,
+  ): Promise<ListPage<ModelListItem>> {
+    const page = await fetchPage<ModelResponse>(
+      `/api/v1/models`,
+      { namespace, view: 'summary' },
+      continueToken,
+    );
+    return {
+      ...page,
+      items: page.items.map(item => ({ ...item, id: item.name })),
+    };
   },
 
   // Get a single model by name
