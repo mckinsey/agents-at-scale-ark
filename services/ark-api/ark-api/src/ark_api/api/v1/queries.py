@@ -1,8 +1,10 @@
 """API routes for Query resources."""
 
+import heapq
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, Query, Request
 from typing import Optional
+from kubernetes.client.exceptions import ApiException as SyncApiException
 from ark_sdk.models.query_v1alpha1 import QueryV1alpha1
 from ark_sdk.models.query_v1alpha1_spec import QueryV1alpha1Spec
 from ark_sdk.impersonation import ImpersonationConfig
@@ -31,6 +33,8 @@ router = APIRouter(
 
 # CRD configuration
 VERSION = "v1alpha1"
+
+LIST_BATCH_SIZE = 100
 
 NAMESPACE_QUERY_DESCRIPTION = "Namespace for this request (defaults to current context)"
 
@@ -131,9 +135,9 @@ def _extract_search_text(spec_input) -> str:
     return ""
 
 
-def _creation_timestamp_key(item_dict: dict):
+def _creation_timestamp_key(query) -> tuple:
     """Sort key (timestamp, name). Missing timestamp sorts last when reversed."""
-    meta = item_dict.get("metadata", {})
+    meta = query.metadata or {}
     name = meta.get("name", "")
     # A missing or unparseable creationTimestamp degrades to sort-last rather than
     # raising: one malformed item must not 500 the entire list endpoint. k8s
@@ -142,6 +146,44 @@ def _creation_timestamp_key(item_dict: dict):
     if dt is None:
         return (datetime.min.replace(tzinfo=timezone.utc), name)
     return (dt, name)
+
+
+def _matches_search(query, needle: Optional[str]) -> bool:
+    if not needle:
+        return True
+    spec_input = query.spec.input if query.spec else None
+    return needle in _extract_search_text(spec_input)
+
+
+async def _walk_newest_queries(queries_client, needle: Optional[str], keep: int) -> tuple[list, int]:
+    newest: list = []
+    total = 0
+    continue_token = None
+    while True:
+        batch = await queries_client.a_list_page(limit=LIST_BATCH_SIZE, continue_token=continue_token)
+        matches = [query for query in batch.items if _matches_search(query, needle)]
+        total += len(matches)
+        newest = heapq.nlargest(keep, [*newest, *matches], key=_creation_timestamp_key)
+        continue_token = batch.continue_token
+        if not continue_token:
+            return newest, total
+
+
+async def _newest_queries(queries_client, search: Optional[str], keep: int) -> tuple[list, int]:
+    """Walk every Query in batches and keep only the `keep` newest that match.
+
+    Returns those queries newest first, and the number of queries that match.
+    Each batch is dropped once read, so memory is bounded by one batch plus
+    `keep` queries instead of the whole namespace. If the continue token
+    expires mid-walk (410 Gone), the walk restarts once from the first batch.
+    """
+    needle = search.lower() if search else None
+    try:
+        return await _walk_newest_queries(queries_client, needle, keep)
+    except SyncApiException as e:
+        if e.status != 410:
+            raise
+        return await _walk_newest_queries(queries_client, needle, keep)
 
 
 @router.get("", response_model=QueryListResponse)
@@ -155,23 +197,11 @@ async def list_queries(
     impersonation: Optional[ImpersonationConfig] = Depends(get_impersonation_config),
 ) -> QueryListResponse:
     """List queries in a namespace with pagination and text search."""
+    start = (page - 1) * page_size
+    end = start + page_size
     async with with_ark_client(namespace, VERSION, impersonation=impersonation) as ark_client:
-        result = await ark_client.queries.a_list()
-        raw_items = [item.to_dict() for item in result]
-
-        if search:
-            needle = search.lower()
-            raw_items = [
-                item for item in raw_items
-                if needle in _extract_search_text(item.get("spec", {}).get("input"))
-            ]
-
-        raw_items.sort(key=_creation_timestamp_key, reverse=True)
-
-        total = len(raw_items)
-        start = (page - 1) * page_size
-        end = start + page_size
-        page_items = [query_to_response(item) for item in raw_items[start:end]]
+        newest, total = await _newest_queries(ark_client.queries, search, keep=end)
+        page_items = [query_to_response(query.to_dict()) for query in newest[start:end]]
 
         return QueryListResponse(
             items=page_items,
