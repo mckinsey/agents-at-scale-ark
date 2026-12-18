@@ -5,6 +5,14 @@ image:
   pullPolicy: IfNotPresent
   # tag defaults to .Chart.AppVersion if not specified
 
+# Image for the schema-migration hook Job. Built from Dockerfile.migrate
+# (golang-migrate) and ships the SQL migrations; applied before the runtime starts.
+migrate:
+  image:
+    repository: ghcr.io/mckinsey/agents-at-scale-ark/ark-controller-migrate
+    pullPolicy: IfNotPresent
+    # tag defaults to image.tag / .Chart.AppVersion if not specified
+
 serviceAccountName: ark-apiserver
 
 apiserver:
@@ -17,6 +25,16 @@ postgresql:
   user: ""
   passwordSecretName: ""
   passwordSecretKey: "password"
+  # Schema migrations run as a distinct pre-install/pre-upgrade hook Job (the
+  # ark-controller-migrate / golang-migrate image) with a privileged role so the
+  # runtime role above needs only DML + REPLICATION. Leave these empty to reuse the
+  # runtime credentials (requires that role to hold DDL/ownership privileges). Set
+  # them to a dedicated owner role for least-privilege operation.
+  migration:
+    enabled: true
+    user: ""
+    passwordSecretName: ""
+    passwordSecretKey: "password"
   # sslMode: disable | require | verify-ca | verify-full
   sslMode: "require"
   # Optional Secret holding PEM files for TLS verification and/or client auth.
@@ -34,6 +52,11 @@ postgresql:
   # Size of the query connection pool, per replica. The WAL replication connection
   # sits outside it, so budget (maxOpenConns + 1) x replicas against Postgres max_connections.
   maxOpenConns: 40
+
+watchCache:
+  # true: serve GET, LIST and WATCH from an in-memory cache per replica, fed by the WAL stream.
+  # The cache holds every object of every kind, so budget memory for the whole data set.
+  enabled: false
 
 resources:
   limits:
@@ -85,6 +108,20 @@ terminationGracePeriodSeconds: 10
 # Set to "off" to disable.
 extraEnv:
   AUTOMEMLIMIT: "0.9"
+
+# Opt-in model URL allowlists for admission, read from the same ConfigMap as the
+# ark-controller chart's modelUrlSecurity values. Enable the same keys in the
+# ark-controller, ark-completions and ark-apiserver charts. This chart does not
+# create the ConfigMap; it must exist in the release namespace, and a change to
+# it needs a restart of the deployment.
+modelUrlSecurity:
+  configMapName: "model-url-security"
+  domainWhitelist:
+    enabled: false
+    key: "whitelisted-domains"
+  privateIPAllowlist:
+    enabled: false
+    key: "allowed-private-ips"
 
 certManager:
   enabled: true

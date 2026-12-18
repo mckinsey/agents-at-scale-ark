@@ -2,7 +2,9 @@ package apiserver
 
 import (
 	"context"
+	"errors"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apiserver/pkg/registry/rest"
@@ -11,6 +13,21 @@ import (
 	"mckinsey.com/ark/internal/apiserver/registry"
 	"mckinsey.com/ark/internal/validation"
 )
+
+// validationStatusError maps an Ark validator rejection to a 4xx StatusError. Validators
+// return plain errors; returned bare, the apiserver REST layer reports them as HTTP 500,
+// so clients and controllers treat a non-retryable rejection as a server fault. An error
+// already carrying an API status is passed through unchanged.
+func validationStatusError(err error) error {
+	if err == nil {
+		return nil
+	}
+	var apiStatus apierrors.APIStatus
+	if errors.As(err, &apiStatus) {
+		return err
+	}
+	return apierrors.NewBadRequest(err.Error())
+}
 
 type AdmissionStorage struct {
 	*registry.GenericStorage
@@ -32,7 +49,7 @@ func (s *AdmissionStorage) Create(ctx context.Context, obj runtime.Object, creat
 	validation.ApplyDefaults(ctx, obj, s.lookup)
 	warnings, err := s.validator.Validate(ctx, obj)
 	if err != nil {
-		return nil, err
+		return nil, validationStatusError(err)
 	}
 	for _, w := range warnings {
 		warning.AddWarning(ctx, "", w)
@@ -51,7 +68,7 @@ func (s *AdmissionStorage) Update(ctx context.Context, name string, objInfo rest
 			warning.AddWarning(ctx, "", w)
 		}
 		if err != nil {
-			return err
+			return validationStatusError(err)
 		}
 		if createValidation != nil {
 			return createValidation(ctx, obj)
@@ -67,7 +84,7 @@ func (s *AdmissionStorage) Update(ctx context.Context, name string, objInfo rest
 			warning.AddWarning(ctx, "", w)
 		}
 		if err != nil {
-			return err
+			return validationStatusError(err)
 		}
 		if updateValidation != nil {
 			return updateValidation(ctx, obj, old)

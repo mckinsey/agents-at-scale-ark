@@ -1,4 +1,4 @@
-FROM python:3.14.5-slim AS builder
+FROM python:3.14.8-slim AS builder
 
 ARG HELM_VERSION=v3.22.1
 ARG HELM_SHA256_AMD64=896cf63684a42a723d61c980369d6e588330927deb13676ca0d85006dd6da0ea
@@ -9,7 +9,7 @@ WORKDIR /app
 # Install system dependencies including Helm and security updates
 RUN adduser --system --uid 1001 --home /home/ark ark && \
   apt-get update && \
-  apt-get upgrade -y libsqlite3-0 zlib1g libgnutls30 && \
+  apt-get upgrade -y libsqlite3-0 zlib1g libgnutls30 libbrotli1 && \
   apt-get --no-install-recommends install -y \
   curl \
   && arch="$(dpkg --print-architecture)" \

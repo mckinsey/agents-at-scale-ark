@@ -41,6 +41,12 @@ func freshDatabaseConfig(t *testing.T) Config {
 		_ = admin.Close()
 	})
 	cfg.Database = name
+	// New() asserts the schema is migrated rather than creating it, so a freshly
+	// created database must be migrated first, exactly as the production migrate
+	// step does before the runtime starts.
+	if err := applyMigrations(context.Background(), cfg); err != nil {
+		t.Fatalf("migrate fresh database: %v", err)
+	}
 	return cfg
 }
 

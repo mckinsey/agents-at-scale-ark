@@ -58,6 +58,10 @@ The best-effort path is a decorator around that mechanism's plugins, applied per
 
 **Alert on `ark_apiserver_admission_enforcement_active`.** One series per mechanism (`mechanism="cel"`, `mechanism="webhooks"`), `1` only while that mechanism is wired *and* its informers have synced — so `min(ark_apiserver_admission_enforcement_active) == 0` catches either one lapsing. Both series are always exported, a mechanism that was never wired reporting `0` rather than going absent. The kubelet readiness probe deliberately stays on `:8081` (controller-runtime's health server) rather than the aggregated apiserver's own `/readyz` on `:6443` — pointing it at `:6443` would gate Service endpoint membership on informer sync, taking reads down too on a deployment that opted into serving unenforced. The metric gives the same signal without the blast radius. If you do move the probe for a `required: true` deployment, pick `failureThreshold`/`periodSeconds` deliberately: the defaults (3 × 10s) mean a ~30s sync blip takes the whole API down, reads included.
 
+### Model URL allowlists
+
+Admission of Models, HTTP Tools and A2AServer, MCPServer and ExecutionEngine addresses runs here on the `postgresql` backend, so this chart needs the same `modelUrlSecurity` values as the `ark-controller` and `ark-completions` charts. `modelUrlSecurity.domainWhitelist.enabled` and `modelUrlSecurity.privateIPAllowlist.enabled` (both default `false`) set `WHITELISTED_MODEL_DOMAINS` and `ALLOWED_PRIVATE_IP_RANGES` from the `model-url-security` ConfigMap in the release namespace. The `ark-controller` chart creates that ConfigMap; this chart only reads it. A missing ConfigMap or key leaves the default rules in place. The values are read at pod start, so restart the deployment after changing the ConfigMap. The apiserver logs the number of entries it loaded at startup (`model URL policy`). See [Model URL Security](https://mckinsey.github.io/agents-at-scale-ark/operations-guide/model-url-security/).
+
 ### Third-party policy engines (Kyverno, OPA/Gatekeeper)
 
 `policy.thirdPartyWebhooks.enabled=true` runs the `ValidatingAdmissionWebhook` and `MutatingAdmissionWebhook` plugins in this apiserver, so webhook configurations registered by Kyverno, Gatekeeper and similar apply to Ark resources — on the proxied path *and* the direct service path.
@@ -97,6 +101,10 @@ SELECT pg_drop_replication_slot('ark_cdc');
 
 The chart defaults to two replicas, a PodDisruptionBudget (`minAvailable: 1`) and a `topologySpread` rule that prefers different nodes (`ScheduleAnyway`, so single-node clusters still schedule both pods). An unavailable aggregated apiserver degrades kube-apiserver discovery and garbage collection cluster-wide, so a single replica is a cluster-wide single point of failure. The PodDisruptionBudget is only rendered when `replicas` is greater than 1, so `replicas: 1` does not block `kubectl drain`.
 All replicas serve API traffic and each one streams WAL through its own slot, so a watch served by any replica sees writes taken by any other typically well under a second. Writes do not call `pg_notify`. The periodic relist (~120s) remains as the backstop. No leader election is used.
+
+### Watch cache
+
+`watchCache.enabled=true` serves GET, LIST and WATCH from an in-memory cache in each replica, fed by that replica's WAL stream. Reads without a `resourceVersion`, writes, and requests that use field selectors other than `metadata.name` and `metadata.namespace` still go to PostgreSQL. WatchList requests (`sendInitialEvents=true`) are served by PostgreSQL. A replica reports not ready until every cache has loaded, for up to 60 seconds; after that it reports ready and reads from kinds whose cache has not loaded go to PostgreSQL. Each cache holds every object of every kind, so raise the memory limit to fit the whole data set. Off by default.
 
 ### Required PostgreSQL configuration
 

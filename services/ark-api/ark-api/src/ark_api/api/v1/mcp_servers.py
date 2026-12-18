@@ -230,9 +230,13 @@ async def update_mcp_server(request: Request, mcp_server_name: str, body: MCPSer
             existing_dict["metadata"].get("labels"), mcp_server_name
         )
             
-        # Update spec if provided
+        # Update spec if provided. Merge the request's fields into the stored
+        # spec so fields the request model does not carry (authorization,
+        # pollInterval, timeout, toolCallTimeout) are preserved.
         if body.spec is not None:
-            existing_dict["spec"] = body.spec.model_dump(exclude_none=True)
+            existing_spec = existing_dict.get("spec") or {}
+            existing_spec.update(body.spec.model_dump(exclude_none=True))
+            existing_dict["spec"] = existing_spec
         
         # Update the MCP server
         updated_resource = MCPServerV1alpha1(**existing_dict)

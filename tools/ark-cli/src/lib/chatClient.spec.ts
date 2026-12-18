@@ -294,6 +294,22 @@ describe('ChatClient', () => {
       expect(onChunk).toHaveBeenCalledWith('OK', undefined, undefined);
     });
 
+    it('should return empty string when cancelled and call content onChunk', async () => {
+      const client = new ChatClient(mockArkApiClient);
+      mockCreateQuery.mockResolvedValue({name: 'cancel-q'});
+      mockGetQuery.mockResolvedValue({
+        status: {phase: 'cancelled', response: {content: ''}},
+      });
+
+      const result = await client.sendMessage(
+        'agent/a',
+        [{role: 'user', content: 'Hi'}],
+        {streamingEnabled: false}
+      );
+
+      expect(result).toBe('');
+    });
+
     it('should return empty string when canceled and call content onChunk', async () => {
       const client = new ChatClient(mockArkApiClient);
       mockCreateQuery.mockResolvedValue({name: 'cancel-q'});
@@ -479,6 +495,34 @@ describe('ChatClient', () => {
       expect(mockGetQuery).toHaveBeenCalledWith('err-stream-q');
       vi.unstubAllGlobals();
     });
+
+    it.each(['cancelled', 'canceled'])(
+      'should throw when the stream closes with no content and the query is %s',
+      async (phase) => {
+        const client = new ChatClient(mockArkApiClient);
+        mockCreateQuery.mockResolvedValue({name: 'cancel-stream-q'});
+        mockGetQuery.mockResolvedValue({
+          status: {phase, message: 'Query canceled'},
+        });
+
+        vi.stubGlobal(
+          'fetch',
+          vi.fn().mockResolvedValue(mockSSEResponse(['data: [DONE]\n\n']))
+        );
+
+        await expect(
+          client.sendMessage(
+            'agent/a',
+            [{role: 'user', content: 'Hi'}],
+            {streamingEnabled: true},
+            vi.fn()
+          )
+        ).rejects.toThrow('Query canceled');
+
+        expect(mockGetQuery).toHaveBeenCalledWith('cancel-stream-q');
+        vi.unstubAllGlobals();
+      }
+    );
 
     it('should fall back to pollResponse when fetch returns non-ok', async () => {
       const client = new ChatClient(mockArkApiClient);

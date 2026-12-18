@@ -1697,7 +1697,9 @@ class TestAgentsEndpoint(unittest.TestCase):
         schema_key = "executor-openai-responses.ark.mckinsey.com/output-schema"
         mock_client = self._mock_agent_update(mock_ark_client, {"prompt": "prompt"})
 
-        for value in ("", "{not json", '{"type": "string"}'):
+        deep_schema = '{"type":"object","properties":{"a":' * 1500 + '{"type":"string"}' + "}}" * 1500
+
+        for value in ("", "{not json", '{"type": "string"}', deep_schema):
             with self.subTest(value=value):
                 response = self.client.put(
                     "/v1/agents/test-agent?namespace=default",
@@ -2207,6 +2209,64 @@ class TestModelsEndpoint(unittest.TestCase):
         self.assertEqual(data["model"], "gpt-4")
         # Config should remain unchanged
         self.assertEqual(data["config"]["openai"]["apiKey"]["value"], "test-key")
+
+    @patch("ark_api.api.v1.models.get_context", return_value={"namespace": "default"})
+    @patch("ark_api.api.v1.models.CustomObjectsApi")
+    @patch("ark_api.api.v1.client_utils.create_api_client")
+    def test_update_model_preserves_properties(
+        self, mock_api_client_cls, mock_custom_api_cls, mock_get_context
+    ):
+        """A model update keeps config.<provider>.properties the form never sends."""
+        existing_cr = {
+            "metadata": {"name": "gc-model", "namespace": "default"},
+            "spec": {
+                "provider": "openai",
+                "type": "completions",
+                "model": {"value": "gpt-5.2"},
+                "config": {
+                    "openai": {
+                        "apiKey": {"value": "old-key"},
+                        "baseUrl": {"value": "https://api.openai.com/v1"},
+                        "properties": {
+                            "temperature": {"value": "0.2"},
+                            "max_tokens": {"value": "256"},
+                        },
+                    }
+                },
+            },
+        }
+        mock_custom_api = Mock()
+        mock_custom_api.get_namespaced_custom_object = AsyncMock(
+            return_value=existing_cr
+        )
+        mock_custom_api.replace_namespaced_custom_object = AsyncMock(
+            side_effect=lambda **kwargs: kwargs["body"]
+        )
+        mock_custom_api_cls.return_value = mock_custom_api
+        mock_api_client_cls.return_value.__aenter__ = AsyncMock(return_value=Mock())
+        mock_api_client_cls.return_value.__aexit__ = AsyncMock(return_value=None)
+
+        request_data = {
+            "config": {
+                "openai": {
+                    "apiKey": "new-key",
+                    "baseUrl": "https://api.openai.com/v1",
+                }
+            }
+        }
+        response = self.client.put(
+            "/v1/models/gc-model?namespace=default", json=request_data
+        )
+
+        self.assertEqual(response.status_code, 200, response.text)
+        written = mock_custom_api.replace_namespaced_custom_object.await_args.kwargs[
+            "body"
+        ]["spec"]["config"]["openai"]
+        self.assertEqual(written["apiKey"]["value"], "new-key")
+        self.assertEqual(
+            written["properties"],
+            {"temperature": {"value": "0.2"}, "max_tokens": {"value": "256"}},
+        )
 
     @patch("ark_api.api.v1.models.with_ark_client")
     def test_delete_model_success(self, mock_ark_client):

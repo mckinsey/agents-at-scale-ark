@@ -15,6 +15,15 @@ func TestDropReplicationArtifacts_Integration(t *testing.T) {
 	cfg := testConfig(t)
 
 	ctx := context.Background()
+
+	// This test drops the shared ark_cdc publication. New() no longer recreates
+	// it (it only asserts compatibility now), so restore it for the rest of the
+	// suite by re-applying migrations, exactly as TestMain does at startup.
+	t.Cleanup(func() {
+		if err := applyMigrations(context.Background(), cfg); err != nil {
+			t.Errorf("failed to restore replication artifacts after cleanup test: %v", err)
+		}
+	})
 	checker, err := sql.Open("postgres", cleanupConnString(cfg))
 	if err != nil {
 		t.Fatalf("open checker connection: %v", err)

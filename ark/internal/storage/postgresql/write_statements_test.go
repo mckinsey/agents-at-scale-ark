@@ -47,7 +47,7 @@ func newNoNotifyDB(t *testing.T) (*sql.DB, sqlmock.Sqlmock) {
 func TestCreate_DoesNotNotify(t *testing.T) {
 	db, mock := newNoNotifyDB(t)
 	mock.ExpectQuery("(?s)INSERT INTO resources").WithArgs(
-		"Agent", "ns", "a1", "u1", "{}", "{}", sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(),
+		"Agent", "ns", "a1", "u1", "{}", "{}", sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(),
 	).WillReturnRows(sqlmock.NewRows([]string{"resource_version", "generation", "created_at"}).AddRow(int64(1), int64(1), time.Now()))
 
 	p := &PostgreSQLBackend{db: db, converter: stubConverter{encoded: `{"metadata":{"uid":"u1"},"spec":{},"status":{}}`}}

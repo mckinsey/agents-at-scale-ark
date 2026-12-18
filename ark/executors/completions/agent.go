@@ -168,6 +168,23 @@ func (a *Agent) prepareMessages(ctx context.Context, userInput Message, history 
 	return agentMessages, nil
 }
 
+// ensureSystemPrompt prepends the agent's resolved system prompt unless the
+// messages already start with a system message. The resume path rebuilds its
+// history from memory, which never persists the system message, so without this
+// the resumed turn would run without the agent's instructions.
+func (a *Agent) ensureSystemPrompt(ctx context.Context, messages []Message) ([]Message, error) {
+	if len(messages) > 0 && messages[0].OfSystem != nil {
+		return messages, nil
+	}
+
+	resolvedPrompt, err := a.resolvePrompt(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("agent %s prompt resolution failed: %w", a.FullName(), err)
+	}
+
+	return append([]Message{NewSystemMessage(resolvedPrompt)}, messages...), nil
+}
+
 // executeModelCall executes a single model call with optional streaming support.
 func (a *Agent) executeModelCall(ctx context.Context, agentMessages []Message, eventStream EventStreamInterface, tools []openai.ChatCompletionToolParam, toolChoice ToolChoice, boundary toolResultBoundary) (*openai.ChatCompletion, error) {
 	a.Model.OutputSchema = a.OutputSchema
@@ -230,6 +247,19 @@ func (a *Agent) executeToolCall(ctx context.Context, toolCall openai.ChatComplet
 	return toolMessage, nil
 }
 
+// priorInTurnMessages returns a copy of the turn's messages excluding the final
+// assistant message that carried the gated tool call. That assistant message is
+// reconstructed from the error's ToolCalls on resume, so persisting it here would
+// duplicate it; the earlier messages (prior tool iterations) must be kept.
+func priorInTurnMessages(newMessages []Message) []Message {
+	if len(newMessages) <= 1 {
+		return nil
+	}
+	prior := make([]Message, len(newMessages)-1)
+	copy(prior, newMessages[:len(newMessages)-1])
+	return prior
+}
+
 func (a *Agent) executeToolCalls(ctx context.Context, toolCalls []openai.ChatCompletionMessageToolCall, agentMessages, newMessages *[]Message) error {
 	// First pass: check if any tools require approval
 	var toolCallsNeedingApproval []ToolCall
@@ -261,9 +291,10 @@ func (a *Agent) executeToolCalls(ctx context.Context, toolCalls []openai.ChatCom
 		}
 
 		return &ApprovalRequiredError{
-			ToolCalls: toolCallsNeedingApproval,
-			Config:    approvalConfig,
-			Context:   execContext,
+			ToolCalls:      toolCallsNeedingApproval,
+			Config:         approvalConfig,
+			Context:        execContext,
+			InTurnMessages: priorInTurnMessages(*newMessages),
 		}
 	}
 
@@ -551,6 +582,13 @@ func (a *Agent) reconstructMessagesForResumption(
 	}
 
 	log.Info("Fetched messages from memory for resumption", "count", len(agentMessages))
+
+	// Re-apply the system prompt. Memory never stores the system message, so the
+	// resumed model call would otherwise run without the agent's instructions.
+	agentMessages, err = a.ensureSystemPrompt(ctx, agentMessages)
+	if err != nil {
+		return nil, nil, err
+	}
 
 	// Reconstruct the assistant message with tool_calls that triggered the approval
 	assistantMsg := openai.ChatCompletionMessage{

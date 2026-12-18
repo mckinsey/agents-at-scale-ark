@@ -50,6 +50,7 @@ func TestMetricsGatheredByControllerRuntimeRegistry(t *testing.T) {
 	broadcasterEventsDispatched.WithLabelValues("RegistryTest")
 	broadcasterEventsDropped.WithLabelValues("RegistryTest")
 	watcherRelistFailures.WithLabelValues("RegistryTest")
+	writeLockTimeouts.WithLabelValues("RegistryTest")
 	broadcasterActiveWatchers.WithLabelValues("RegistryTest")
 	swapDBPoolStats(t, func() sql.DBStats { return sql.DBStats{} })
 
@@ -68,6 +69,7 @@ func TestMetricsGatheredByControllerRuntimeRegistry(t *testing.T) {
 		"ark_apiserver_watch_broadcaster_events_dispatched_total",
 		"ark_apiserver_watch_broadcaster_events_dropped_total",
 		"ark_apiserver_watch_watcher_relist_failures_total",
+		"ark_apiserver_write_lock_timeouts_total",
 		"ark_apiserver_watch_broadcaster_active_watchers",
 		"ark_apiserver_wal_consumer_active",
 		"ark_apiserver_wal_last_message_timestamp_seconds",

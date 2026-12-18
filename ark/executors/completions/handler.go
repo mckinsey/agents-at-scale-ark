@@ -214,6 +214,7 @@ func (h *Handler) ProcessMessage(
 				return nil, subTargetApprovalError(state.target.Name, approvalErr)
 			}
 			h.saveInputMessagesToMemory(ctx, state)
+			h.saveInTurnMessagesToMemory(ctx, state, approvalErr.InTurnMessages)
 			return h.handleApprovalRequired(ctx, state, approvalErr), nil
 		}
 
@@ -427,6 +428,21 @@ func (h *Handler) setupExecution(ctx context.Context, query *arkv1alpha1.Query, 
 	return ctx, state, nil
 }
 
+func streamToolResult(ctx context.Context, state *executionState, responseMessages []Message) {
+	if state.eventStream == nil {
+		return
+	}
+	content := extractAssistantText(responseMessages)
+	if content == "" {
+		return
+	}
+	chunk := NewContentChunk("chatcmpl-tool", state.target.Name, content)
+	chunk.Choices[0].Delta.Role = RoleAssistant
+	if err := state.eventStream.StreamChunk(ctx, WrapChunkWithMetadata(ctx, chunk, "", nil)); err != nil {
+		logf.FromContext(ctx).Error(err, "failed to stream tool result")
+	}
+}
+
 func (h *Handler) dispatchTarget(ctx context.Context, state *executionState) (*ExecutionResult, []Message, error) {
 	var execResult *ExecutionResult
 	var responseMessages []Message
@@ -439,6 +455,9 @@ func (h *Handler) dispatchTarget(ctx context.Context, state *executionState) (*E
 		responseMessages, err = h.executeModel(ctx, state.query, state.target.Name, state.inputMessages, state.memoryMessages, state.eventStream)
 	case "tool":
 		responseMessages, err = h.executeTool(ctx, state.query, state.target.Name, state.inputMessages)
+		if err == nil {
+			streamToolResult(ctx, state, responseMessages)
+		}
 	default:
 		err = fmt.Errorf("unsupported target type: %s", state.target.Type)
 	}
@@ -1085,6 +1104,22 @@ func (h *Handler) saveInputMessagesToMemory(ctx context.Context, state *executio
 		log.Error(err, "failed to save input messages to memory before approval")
 	} else {
 		log.Info("Successfully saved input messages to memory before first approval")
+	}
+}
+
+// saveInTurnMessagesToMemory persists the assistant/tool messages produced this
+// turn before the gated tool call, so resume rebuilds the full turn history
+// instead of losing the work the agent already did (e.g. earlier tool calls).
+func (h *Handler) saveInTurnMessagesToMemory(ctx context.Context, state *executionState, inTurnMessages []Message) {
+	if state.memory == nil || len(inTurnMessages) == 0 {
+		return
+	}
+
+	log := logf.FromContext(ctx)
+	log.Info("Saving in-turn messages to memory before first approval", "messageCount", len(inTurnMessages), "queryName", state.query.Name)
+
+	if err := state.memory.AddMessages(ctx, state.query.Name, inTurnMessages); err != nil {
+		log.Error(err, "failed to save in-turn messages to memory before approval")
 	}
 }
 

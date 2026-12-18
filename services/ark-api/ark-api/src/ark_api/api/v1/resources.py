@@ -1311,7 +1311,7 @@ async def _fetch_archived_log(
         return await argo_server.get_workflow_log(
             base_url, namespace, workflow_name, node_id, container=container or "main", archived_uid=archived_uid
         )
-    except argo_server.ArgoServerAuthError as e:
+    except (argo_server.ArgoServerAuthError, argo_server.ArgoServerUnavailableError) as e:
         logger.error(str(e))
         raise HTTPException(status_code=502, detail=str(e)) from e
 

@@ -326,9 +326,9 @@ var _ = Describe("Query Controller handleRunningPhase", func() {
 				Client:               k8sClient,
 				Scheme:               k8sClient.Scheme(),
 				MaxConcurrentQueries: 1,
-				sched:                newFairScheduler(1, queryFairnessWaitWindow),
+				sched:                newFairScheduler(1, queryFairnessQueuedKeyExpiry),
 			}
-			Expect(r.sched.tryAcquire("default")).To(BeTrue(), "pre-condition: semaphore should start drainable")
+			Expect(r.sched.tryAcquire(nsKey("default"))).To(BeTrue(), "pre-condition: semaphore should start drainable")
 
 			query := arkv1alpha1.Query{
 				ObjectMeta: metav1.ObjectMeta{
@@ -403,9 +403,9 @@ var _ = Describe("Query Controller handleRunningPhase", func() {
 				Telemetry:            telemetryconfig.NewProvider(context.Background(), nil),
 				Eventing:             eventingconfig.NewProviderWithClient(context.Background(), nil),
 				MaxConcurrentQueries: 1,
-				sched:                newFairScheduler(1, queryFairnessWaitWindow),
+				sched:                newFairScheduler(1, queryFairnessQueuedKeyExpiry),
 			}
-			Expect(r.sched.tryAcquire("default")).To(BeTrue())
+			Expect(r.sched.tryAcquire(nsKey("default"))).To(BeTrue())
 
 			query := newTestQuery("phase-queued-then-running")
 			Expect(k8sClient.Create(ctx, query)).To(Succeed())
@@ -464,9 +464,9 @@ var _ = Describe("Query Controller handleRunningPhase", func() {
 				Client:               k8sClient,
 				Scheme:               k8sClient.Scheme(),
 				MaxConcurrentQueries: 1,
-				sched:                newFairScheduler(1, queryFairnessWaitWindow),
+				sched:                newFairScheduler(1, queryFairnessQueuedKeyExpiry),
 			}
-			Expect(r.sched.tryAcquire("default")).To(BeTrue())
+			Expect(r.sched.tryAcquire(nsKey("default"))).To(BeTrue())
 
 			query := newTestQuery("phase-queued-idempotent")
 			Expect(k8sClient.Create(ctx, query)).To(Succeed())
@@ -637,6 +637,20 @@ var _ = Describe("Query Controller handleRunningPhase", func() {
 			Entry("canceled stays canceled", "cancel-canceled", statusCanceled, "QueryCanceled"),
 		)
 
+		It("leaves a query stored with the cancelled phase untouched", func() {
+			q := newTimeoutQuery("cancel-cancelled").seed(ctx, k8sClient, arkv1alpha1.QueryPhaseCancelled)
+
+			refetched := &arkv1alpha1.Query{}
+			Expect(k8sClient.Get(ctx, types.NamespacedName{Name: q.Name, Namespace: q.Namespace}, refetched)).To(Succeed())
+			cancelledRV := refetched.ResourceVersion
+
+			refetched.Spec.Cancel = true
+			after := reconcile(refetched)
+
+			Expect(after.Status.Phase).To(Equal(arkv1alpha1.QueryPhaseCancelled))
+			Expect(after.ResourceVersion).To(Equal(cancelledRV))
+		})
+
 		It("does not clobber a query that reached done after the reconcile snapshot was taken", func() {
 			q := newTimeoutQuery("cancel-refetch-race").seed(ctx, k8sClient, "")
 			q.Status.Response = &arkv1alpha1.Response{
@@ -741,10 +755,10 @@ var _ = Describe("Query Controller handleRunningPhase", func() {
 			r.initSemaphore()
 			Expect(r.sched).NotTo(BeNil())
 			// Cap is 3: three acquisitions succeed, the fourth is refused.
-			Expect(r.sched.tryAcquire("default")).To(BeTrue())
-			Expect(r.sched.tryAcquire("default")).To(BeTrue())
-			Expect(r.sched.tryAcquire("default")).To(BeTrue())
-			Expect(r.sched.tryAcquire("default")).To(BeFalse(), "should deny acquisitions past MaxConcurrentQueries")
+			Expect(r.sched.tryAcquire(nsKey("default"))).To(BeTrue())
+			Expect(r.sched.tryAcquire(nsKey("default"))).To(BeTrue())
+			Expect(r.sched.tryAcquire(nsKey("default"))).To(BeTrue())
+			Expect(r.sched.tryAcquire(nsKey("default"))).To(BeFalse(), "should deny acquisitions past MaxConcurrentQueries")
 		})
 
 		It("leaves the scheduler nil when MaxConcurrentQueries is 0", func() {
@@ -778,9 +792,9 @@ var _ = Describe("Query Controller handleRunningPhase", func() {
 
 			Expect(r.sched).NotTo(BeNil(), "initSemaphore should have run via SetupWithManager")
 			// Cap is 2: two acquisitions succeed, the third is refused.
-			Expect(r.sched.tryAcquire("default")).To(BeTrue())
-			Expect(r.sched.tryAcquire("default")).To(BeTrue())
-			Expect(r.sched.tryAcquire("default")).To(BeFalse(), "scheduler should refuse acquisitions past MaxConcurrentQueries")
+			Expect(r.sched.tryAcquire(nsKey("default"))).To(BeTrue())
+			Expect(r.sched.tryAcquire(nsKey("default"))).To(BeTrue())
+			Expect(r.sched.tryAcquire(nsKey("default"))).To(BeFalse(), "scheduler should refuse acquisitions past MaxConcurrentQueries")
 		})
 	})
 
@@ -788,12 +802,12 @@ var _ = Describe("Query Controller handleRunningPhase", func() {
 		It("deletes the operation entry and releases the semaphore", func() {
 			r := &QueryReconciler{
 				MaxConcurrentQueries: 1,
-				sched:                newFairScheduler(1, queryFairnessWaitWindow),
+				sched:                newFairScheduler(1, queryFairnessQueuedKeyExpiry),
 			}
 			// Saturate the semaphore to model "a query is already in flight"; the
 			// next TryAcquire fails until something releases the slot.
-			Expect(r.sched.tryAcquire("default")).To(BeTrue())
-			Expect(r.sched.tryAcquire("default")).To(BeFalse(), "semaphore should now be full")
+			Expect(r.sched.tryAcquire(nsKey("default"))).To(BeTrue())
+			Expect(r.sched.tryAcquire(nsKey("default"))).To(BeFalse(), "semaphore should now be full")
 
 			namespacedName := types.NamespacedName{Name: "finish-query", Namespace: "default"}
 			_, cancel := context.WithCancel(context.Background())
@@ -804,7 +818,7 @@ var _ = Describe("Query Controller handleRunningPhase", func() {
 
 			_, exists := r.operations.Load(namespacedName)
 			Expect(exists).To(BeFalse(), "operations entry should be cleared")
-			Expect(r.sched.tryAcquire("default")).To(BeTrue(), "semaphore slot should have been released")
+			Expect(r.sched.tryAcquire(nsKey("default"))).To(BeTrue(), "semaphore slot should have been released")
 		})
 
 		It("does not panic when the semaphore is nil", func() {
@@ -825,9 +839,9 @@ var _ = Describe("Query Controller handleRunningPhase", func() {
 				Telemetry:            telemetryconfig.NewProvider(context.Background(), nil),
 				Eventing:             eventingconfig.NewProviderWithClient(context.Background(), nil),
 				MaxConcurrentQueries: 1,
-				sched:                newFairScheduler(1, queryFairnessWaitWindow),
+				sched:                newFairScheduler(1, queryFairnessQueuedKeyExpiry),
 			}
-			Expect(r.sched.tryAcquire("default")).To(BeTrue())
+			Expect(r.sched.tryAcquire(nsKey("default"))).To(BeTrue())
 
 			namespacedName := types.NamespacedName{Name: "panic-query", Namespace: "default"}
 			r.operations.Store(namespacedName, context.CancelFunc(func() {}))
@@ -839,7 +853,7 @@ var _ = Describe("Query Controller handleRunningPhase", func() {
 
 			_, exists := r.operations.Load(namespacedName)
 			Expect(exists).To(BeFalse(), "cleanup must run even on panic")
-			Expect(r.sched.tryAcquire("default")).To(BeTrue(), "semaphore must be released even on panic")
+			Expect(r.sched.tryAcquire(nsKey("default"))).To(BeTrue(), "semaphore must be released even on panic")
 		})
 	})
 })
@@ -941,10 +955,11 @@ var _ = Describe("Query TTL helpers", func() {
 	})
 
 	Describe("isTerminalPhase", func() {
-		It("returns true for done/error/canceled", func() {
+		It("returns true for done/error and both cancel spellings", func() {
 			Expect(isTerminalPhase(statusDone)).To(BeTrue())
 			Expect(isTerminalPhase(statusError)).To(BeTrue())
 			Expect(isTerminalPhase(statusCanceled)).To(BeTrue())
+			Expect(isTerminalPhase(arkv1alpha1.QueryPhaseCancelled)).To(BeTrue())
 		})
 		It("returns false for in-flight or unknown phases", func() {
 			Expect(isTerminalPhase(statusRunning)).To(BeFalse())

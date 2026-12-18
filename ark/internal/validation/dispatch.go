@@ -24,7 +24,11 @@ func (v *Validator) Validate(ctx context.Context, obj runtime.Object) ([]string,
 	case *arkv1alpha1.MCPServer:
 		return v.ValidateMCPServer(ctx, o)
 	case *arkv1prealpha1.A2AServer:
-		return ValidateA2AServer(o)
+		warnings, err := ValidateA2AServer(o)
+		if err != nil {
+			return warnings, err
+		}
+		return warnings, v.validateA2AServerResolvedAddress(ctx, o)
 	case *arkv1prealpha1.ExecutionEngine:
 		return v.ValidateExecutionEngine(ctx, o)
 	case *arkv1alpha1.ArkConfig:

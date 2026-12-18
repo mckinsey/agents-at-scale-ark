@@ -32,6 +32,9 @@ import (
 
 const jsonNull = "null"
 
+// defaultSSLMode is the libpq sslmode applied when a Config leaves SSLMode unset.
+const defaultSSLMode = "require"
+
 // relistLookbackRVs is how far below the relist cursor a re-query reaches to catch
 // rows whose txn committed out of resource_version order (BIGSERIAL assigns rv at
 // statement time, visibility follows commit time); seenRVs dedups the overlap.
@@ -277,7 +280,7 @@ func poolSizes(cfg Config) (maxOpen, maxIdle int, err error) {
 
 func New(cfg Config, converter storage.TypeConverter) (*PostgreSQLBackend, error) {
 	if cfg.SSLMode == "" {
-		cfg.SSLMode = "require"
+		cfg.SSLMode = defaultSSLMode
 	}
 	if cfg.Port == 0 {
 		cfg.Port = 5432
@@ -322,11 +325,17 @@ func New(cfg Config, converter storage.TypeConverter) (*PostgreSQLBackend, error
 		cancel:       cancel,
 	}
 
-	if err := backend.initSchema(); err != nil {
+	if err := assertSchemaCompatible(ctx, db); err != nil {
 		_ = db.Close()
 		cancel()
-		return nil, fmt.Errorf("failed to initialize schema: %w", err)
+		return nil, fmt.Errorf("schema compatibility check failed: %w", err)
 	}
+	if _, err := db.ExecContext(ctx, bootstrapHeadRevisionQuery, headRevisionBase); err != nil {
+		_ = db.Close()
+		cancel()
+		return nil, fmt.Errorf("failed to bootstrap head revision: %w", err)
+	}
+	backend.headRevisionBase = headRevisionBase
 	backend.refreshPurgeFloor()
 	backend.refreshCachedRV()
 
@@ -377,85 +386,6 @@ func (p *PostgreSQLBackend) warmPool() {
 		}()
 	}
 	wg.Wait()
-}
-
-// schemaInitLockKey serializes concurrent schema initialization. Postgres DDL is
-// not atomic against a simultaneous creator (IF NOT EXISTS only helps if the object
-// already exists at check time), so multiple replicas starting against a fresh
-// database race on the resources row-type. The advisory lock makes them serialize.
-// The value is an arbitrary application-chosen constant: pg_advisory_xact_lock keys
-// are raw int64s with no registry, so it only has to be stable and not collide with
-// other advisory-lock users of the same database.
-const schemaInitLockKey int64 = 8626421043
-
-func (p *PostgreSQLBackend) initSchema() error {
-	schema := `
-	CREATE TABLE IF NOT EXISTS resources (
-		id SERIAL PRIMARY KEY,
-		kind TEXT NOT NULL,
-		namespace TEXT NOT NULL,
-		name TEXT NOT NULL,
-		resource_version BIGSERIAL,
-		generation BIGINT DEFAULT 1,
-		uid TEXT NOT NULL,
-		spec JSONB NOT NULL DEFAULT '{}',
-		status JSONB DEFAULT '{}',
-		labels JSONB DEFAULT '{}',
-		annotations JSONB DEFAULT '{}',
-		finalizers JSONB DEFAULT '[]',
-		created_at TIMESTAMPTZ DEFAULT NOW(),
-		updated_at TIMESTAMPTZ DEFAULT NOW(),
-		deleted_at TIMESTAMPTZ
-	);
-	ALTER TABLE resources ADD COLUMN IF NOT EXISTS finalizers JSONB DEFAULT '[]';
-	ALTER TABLE resources ADD COLUMN IF NOT EXISTS owner_references JSONB DEFAULT '[]';
-	ALTER TABLE resources ADD COLUMN IF NOT EXISTS deletion_timestamp TIMESTAMPTZ;
-
-	ALTER TABLE resources DROP CONSTRAINT IF EXISTS resources_kind_namespace_name_key;
-	CREATE UNIQUE INDEX IF NOT EXISTS idx_resources_unique_active ON resources(kind, namespace, name) WHERE deleted_at IS NULL;
-
-	CREATE INDEX IF NOT EXISTS idx_resources_kind_namespace ON resources(kind, namespace);
-	CREATE INDEX IF NOT EXISTS idx_resources_kind_namespace_name ON resources(kind, namespace, name);
-	CREATE INDEX IF NOT EXISTS idx_resources_labels ON resources USING GIN(labels);
-	CREATE INDEX IF NOT EXISTS idx_resources_lookup ON resources(kind, namespace, name, resource_version);
-	CREATE INDEX IF NOT EXISTS idx_resources_deleted ON resources(deleted_at) WHERE deleted_at IS NOT NULL;
-	CREATE INDEX IF NOT EXISTS idx_resources_kind_rv ON resources(kind, resource_version);
-	CREATE INDEX IF NOT EXISTS idx_resources_rv ON resources(resource_version);
-
-	CREATE TABLE IF NOT EXISTS storage_metadata (
-		key TEXT PRIMARY KEY,
-		value BIGINT NOT NULL
-	);
-
-	DROP TRIGGER IF EXISTS resource_change_trigger ON resources;
-	DROP FUNCTION IF EXISTS notify_resource_change();
-
-	DO $$ BEGIN
-		IF NOT EXISTS (SELECT 1 FROM pg_publication WHERE pubname = 'ark_cdc') THEN
-			CREATE PUBLICATION ark_cdc FOR TABLE resources;
-		END IF;
-	END $$;
-	`
-	tx, err := p.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	if _, err := tx.Exec("SELECT pg_advisory_xact_lock($1)", schemaInitLockKey); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(schema); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(bootstrapHeadRevisionQuery, headRevisionBase); err != nil {
-		return fmt.Errorf("failed to bootstrap head revision: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	p.headRevisionBase = headRevisionBase
-	return nil
 }
 
 // headRevisionBase is the head revision an empty store reports. A fresh store has
@@ -654,16 +584,14 @@ func (p *PostgreSQLBackend) Create(ctx context.Context, kind, namespace, name st
 
 	var rv, generation int64
 	var createdAt time.Time
-	err = p.db.QueryRowContext(ctx, `
-		INSERT INTO resources (kind, namespace, name, uid, spec, status, labels, annotations, finalizers, owner_references)
-		VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7::jsonb, $8::jsonb, $9::jsonb, $10::jsonb)
-		RETURNING resource_version, generation, created_at
-	`, kind, namespace, name, resource.Metadata.UID, specJSON, statusJSON, string(labelsJSON), string(annotationsJSON), string(finalizersJSON), ownerRefsJSON).Scan(&rv, &generation, &createdAt)
+	err = retryLockTimeout(ctx, kind, func() error {
+		return p.db.QueryRowContext(ctx, insertResourceSQL, kind, namespace, name, resource.Metadata.UID, specJSON, statusJSON, string(labelsJSON), string(annotationsJSON), string(finalizersJSON), ownerRefsJSON, p.converter.APIVersion(kind)).Scan(&rv, &generation, &createdAt)
+	})
 	if err != nil {
 		if pgErr, ok := err.(*pq.Error); ok && pgErr.Code == "23505" {
 			return storage.ErrAlreadyExists
 		}
-		return fmt.Errorf("failed to insert resource: %w", err)
+		return wrapWriteError(err, "insert resource")
 	}
 
 	return nil
@@ -945,20 +873,11 @@ func (p *PostgreSQLBackend) Update(ctx context.Context, kind, namespace, name st
 	// so `deletion_timestamp IS NULL` detects the marking transition; a reconcile
 	// that re-sends an existing timestamp does not bump. jsonb equality is
 	// structural, so re-marshalled specs with reordered keys don't false-bump.
-	err = p.db.QueryRowContext(ctx, `
-		UPDATE resources
-		SET spec = $1::jsonb, status = $2::jsonb, labels = $3::jsonb, annotations = $4::jsonb,
-		    finalizers = $5::jsonb, owner_references = $6::jsonb,
-		    deletion_timestamp = COALESCE($7::timestamptz, deletion_timestamp),
-		    generation = CASE WHEN spec IS DISTINCT FROM $1::jsonb
-		                       OR ($7::timestamptz IS NOT NULL AND deletion_timestamp IS NULL)
-		                      THEN generation + 1 ELSE generation END,
-		    resource_version = nextval('resources_resource_version_seq'), updated_at = NOW()
-		WHERE kind = $8 AND namespace = $9 AND name = $10 AND resource_version = $11 AND deleted_at IS NULL
-		RETURNING resource_version, generation, uid, created_at
-	`, specJSON, statusJSON, string(labelsJSON), string(annotationsJSON), string(finalizersJSON), ownerRefsJSON, deletionTS, kind, namespace, name, rv).Scan(&newRV, &newGen, &uid, &createdAt)
+	err = retryLockTimeout(ctx, kind, func() error {
+		return p.db.QueryRowContext(ctx, updateResourceSQL, specJSON, statusJSON, string(labelsJSON), string(annotationsJSON), string(finalizersJSON), ownerRefsJSON, deletionTS, kind, namespace, name, rv).Scan(&newRV, &newGen, &uid, &createdAt)
+	})
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return fmt.Errorf("failed to update resource: %w", err)
+		return wrapWriteError(err, "update resource")
 	}
 
 	if errors.Is(err, sql.ErrNoRows) {
@@ -1005,14 +924,11 @@ func (p *PostgreSQLBackend) UpdateStatus(ctx context.Context, kind, namespace, n
 	}
 
 	var newRV int64
-	err = p.db.QueryRowContext(ctx, `
-		UPDATE resources
-		SET status = $1::jsonb, resource_version = nextval('resources_resource_version_seq'), updated_at = NOW()
-		WHERE kind = $2 AND namespace = $3 AND name = $4 AND resource_version = $5 AND deleted_at IS NULL
-		RETURNING resource_version
-	`, statusJSON, kind, namespace, name, rv).Scan(&newRV)
+	err = retryLockTimeout(ctx, kind, func() error {
+		return p.db.QueryRowContext(ctx, updateStatusSQL, statusJSON, kind, namespace, name, rv).Scan(&newRV)
+	})
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return fmt.Errorf("failed to update resource status: %w", err)
+		return wrapWriteError(err, "update resource status")
 	}
 
 	if errors.Is(err, sql.ErrNoRows) {
@@ -1029,17 +945,14 @@ func (p *PostgreSQLBackend) UpdateStatus(ctx context.Context, kind, namespace, n
 
 func (p *PostgreSQLBackend) Delete(ctx context.Context, kind, namespace, name string) error {
 	var rv int64
-	err := p.db.QueryRowContext(ctx, `
-		UPDATE resources
-		SET deleted_at = NOW(), resource_version = nextval('resources_resource_version_seq'), updated_at = NOW()
-		WHERE kind = $1 AND namespace = $2 AND name = $3 AND deleted_at IS NULL
-		RETURNING resource_version
-	`, kind, namespace, name).Scan(&rv)
+	err := retryLockTimeout(ctx, kind, func() error {
+		return p.db.QueryRowContext(ctx, deleteResourceSQL, kind, namespace, name).Scan(&rv)
+	})
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return storage.ErrNotFound
 		}
-		return fmt.Errorf("failed to delete resource: %w", err)
+		return wrapWriteError(err, "delete resource")
 	}
 
 	return nil
@@ -1099,10 +1012,16 @@ func (p *PostgreSQLBackend) Watch(ctx context.Context, kind, namespace string, o
 		seenRVs:    make(map[string]int64),
 		startRV:    startRV,
 
+		requestedRV:       requestedRV,
 		sendInitialEvents: opts.SendInitialEvents,
 		allowBookmarks:    opts.AllowWatchBookmarks,
 	}
 	w.lastSeenRV.Store(startRV)
+	w.replayFloor = p.resumeReplayFloor(ctx, startRV)
+	if at, ok := p.resumeTime(ctx, startRV); ok {
+		w.resumeAt = at.Add(resumeTimeSlack)
+		w.resumeAtKnown = true
+	}
 
 	// The broadcaster is a shared per-kind singleton that outlives any single
 	// Watch request; its relist deliberately uses the backend lifetime context
@@ -1276,7 +1195,10 @@ type postgresWatcher struct {
 	// startRV is the client-supplied resume point. Relists floor at resumeFloor()
 	// (a lookback window below it) so out-of-order commits are recovered; seenRVs
 	// then dedups within the session. Zero means replay all current state.
-	startRV int64
+	startRV       int64
+	resumeAt      time.Time
+	resumeAtKnown bool
+	replayFloor   int64
 	// behind is set by the broadcaster when this watcher's inputCh is full and a row
 	// was dropped; run() then does a private catch-up relist to recover it.
 	behind atomic.Bool
@@ -1286,8 +1208,11 @@ type postgresWatcher struct {
 	// watchListCompleteHook and the stream dies (#3720). initialSynced flips once
 	// a relist succeeded, so the terminal bookmark follows the actual initial
 	// state; initialEventsBookmarkSent records that it went out. initialHeadRV is
-	// the store head read before the initial relist query, so everything at or
-	// below it was in that relist's snapshot or is covered by its lookback.
+	// the live store head read right before the initial relist query, after the
+	// Watch guard checked requestedRV, so everything committed at or below it was
+	// in that relist's snapshot; a row whose transaction was still open reaches
+	// the client later on this stream, or within a resume's replay window.
+	requestedRV               uint64
 	sendInitialEvents         bool
 	allowBookmarks            bool
 	initialSynced             bool
@@ -1406,7 +1331,7 @@ func (w *postgresWatcher) forwardRow(row *changeRow) bool {
 	if w.markSeen(row.uid, row.rv) {
 		return true
 	}
-	eventType := w.resumeEventType(row.rv, row.deleted, uidNew)
+	eventType := w.resumeEventType(row.rv, row.deleted, uidNew, row.createdAt)
 	w.advanceRV(row.rv)
 	select {
 	case w.outCh <- watch.Event{Type: eventType, Object: row.obj.DeepCopyObject()}:
@@ -1430,9 +1355,10 @@ func (w *postgresWatcher) sendBookmark() {
 	initialEventsEnd := w.sendInitialEvents && !w.initialEventsBookmarkSent
 	// The terminal bookmark's RV becomes the reflector's Replace point and its
 	// next resume point, so it must not run ahead of rows still queued for this
-	// watcher. The cached global head can, after a long initial relist.
+	// watcher. The cached global head can, after a long initial relist, and a later
+	// periodic bookmark never goes below the terminal one.
 	rv := w.backend.liftHead(w.backend.cachedRV.Load())
-	if initialEventsEnd {
+	if initialEventsEnd || rv < w.initialHeadRV {
 		rv = w.initialHeadRV
 	}
 	if lastSeen := w.lastSeenRV.Load(); lastSeen > rv {
@@ -1508,28 +1434,26 @@ func (w *postgresWatcher) hasSeenUID(uid string) bool {
 // resyncs state it already holds instead of seeing phantom creations; a genuinely
 // missed row here is still delivered (an informer applies Modified as an add), so
 // nothing is lost. startRV is 0 when replaying all state. See #3246.
-func (w *postgresWatcher) resumeEventType(rv int64, deleted, uidNew bool) watch.EventType {
+func (w *postgresWatcher) resumeEventType(rv int64, deleted, uidNew bool, createdAt time.Time) watch.EventType {
 	switch {
 	case deleted:
 		return watch.Deleted
 	case rv <= w.startRV:
 		return watch.Modified
-	case uidNew:
+	case uidNew && (!w.resumeAtKnown || !createdAt.Before(w.resumeAt)):
 		return watch.Added
 	default:
 		return watch.Modified
 	}
 }
 
-// resumeFloor is the lowest resource_version this watcher will (re-)emit: a full
-// lookback window below the client's resume point. forwardRow and buildRelistQuery
-// share it so their boundaries can't drift. Zero (no resume) leaves the floor at 0,
-// preserving replay-all.
+// resumeFloor is the lowest resource_version this watcher will (re-)emit. It is
+// fixed at Watch time from a time window below the client's resume point, so rows
+// that committed late are still recovered while old state is not replayed.
+// forwardRow and buildRelistQuery share it so their boundaries can't drift. Zero
+// (no resume) leaves the floor at 0, preserving replay-all.
 func (w *postgresWatcher) resumeFloor() int64 {
-	if floor := w.startRV - relistLookbackRVs; floor > 0 {
-		return floor
-	}
-	return 0
+	return w.replayFloor
 }
 
 // pruneSeen drops seenRVs entries far below the current cursor, bounding memory.
@@ -1553,7 +1477,10 @@ func (w *postgresWatcher) buildRelistQuery() (string, []interface{}) {
 	// resume floor — that is the lowest rv this watcher will (re-)emit. On the first
 	// relist lastSeenRV == startRV, so this already resolves to resumeFloor().
 	queryFromRV := w.lastSeenRV.Load() - relistLookbackRVs
-	if floor := w.resumeFloor(); queryFromRV < floor {
+	floor := w.resumeFloor()
+	if !w.initialSynced && w.startRV > 0 {
+		queryFromRV = floor
+	} else if queryFromRV < floor {
 		queryFromRV = floor
 	}
 
@@ -1605,7 +1532,7 @@ func (w *postgresWatcher) emitRow(rv, generation int64, ns, name, uid string, sp
 	if err != nil {
 		return true
 	}
-	eventType := w.resumeEventType(rv, deletedAt.Valid, uidNew)
+	eventType := w.resumeEventType(rv, deletedAt.Valid, uidNew, createdAt)
 	w.advanceRV(rv)
 	select {
 	case w.outCh <- watch.Event{Type: eventType, Object: obj}:
@@ -1631,8 +1558,13 @@ func (w *postgresWatcher) relist() error {
 	// resume seenRVs is empty, so rows within the lookback window that the client
 	// already holds are re-emitted once as Added — idempotent for a reflector, and
 	// far less than the whole-table replay this resume path exists to avoid.
-	if !w.initialSynced {
-		w.initialHeadRV = w.backend.liftHead(w.backend.cachedRV.Load())
+	if !w.initialSynced && w.sendInitialEvents {
+		head, err := w.backend.readHead(w.ctx, w.requestedRV)
+		if err != nil {
+			watcherRelistFailures.WithLabelValues(w.kind).Inc()
+			return err
+		}
+		w.initialHeadRV = head
 	}
 	query, args := w.buildRelistQuery()
 	rows, err := w.backend.db.QueryContext(w.ctx, query, args...)

@@ -106,6 +106,16 @@ class TestGetWorkflowLog(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(ctx.exception.status_code, status)
                 self.assertIn("argoServer.tokenFile", str(ctx.exception))
 
+    async def test_raises_when_argo_server_does_not_respond(self):
+        def handler(request):
+            raise httpx.ConnectTimeout("timed out", request=request)
+
+        with (
+            patch("ark_api.api.v1.argo_server.httpx.AsyncClient", argo_client_factory(handler)),
+            self.assertRaises(argo_server.ArgoServerUnavailableError),
+        ):
+            await argo_server.get_workflow_log(ARGO_URL, "default", "wf", "wf-1")
+
     async def test_archived_uid_reads_through_the_workflow_archive(self):
         captured = {}
 
@@ -518,6 +528,27 @@ class TestArchivedLogRoutes(unittest.TestCase):
 
         self.assertEqual(r.status_code, 502)
         self.assertIn("/nonexistent/argo-token", r.text)
+
+
+    @patch("ark_api.api.v1.resources.CoreV1Api")
+    @patch("ark_api.api.v1.resources._resolve_workflow_pod_name", new_callable=AsyncMock)
+    @patch("ark_api.api.v1.resources.create_dynamic_client")
+    @patch("ark_api.api.v1.resources.client.AuthorizationV1Api")
+    def test_log_unresponsive_argo_server_returns_502(self, mock_auth, mock_dyn, mock_resolve, mock_core, _ctx, _api):
+        mock_auth.return_value = access_review(True)
+        mock_resolve.side_effect = HTTPException(status_code=404, detail="gone")
+        mock_core.return_value = Mock()
+        self._workflow_dynamic_client(mock_dyn, workflow_node())
+
+        def handler(request):
+            raise httpx.ConnectTimeout("timed out", request=request)
+
+        with patch("ark_api.api.v1.argo_server.httpx.AsyncClient", argo_client_factory(handler)):
+            r = self.client.get(WF_LOG_PATH)
+
+        self.assertEqual(r.status_code, 502)
+        self.assertIn("did not respond", r.text)
+        self.assertNotIn("archiveLogs", r.text)
 
 
 if __name__ == "__main__":
