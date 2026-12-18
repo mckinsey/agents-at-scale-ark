@@ -84,6 +84,15 @@ ark-marketplace-installer-sa-{{ .Release.Namespace }}
 {{- end }}
 
 {{/*
+Name of the namespace's ValidatingAdmissionPolicy that keeps the installer identity to
+the install pod, and of its binding. Like the installer policy, it has a -bootstrap copy
+and ark-api looks both pairs up by name before it enables installs.
+*/}}
+{{- define "ark-tenant.marketplaceInstall.identityPolicyName" -}}
+ark-marketplace-installer-identity-{{ .Release.Namespace }}
+{{- end }}
+
+{{/*
 Name of the Lease that ark-api takes as the per-namespace install lock.
 */}}
 {{- define "ark-tenant.marketplaceInstall.lockName" -}}

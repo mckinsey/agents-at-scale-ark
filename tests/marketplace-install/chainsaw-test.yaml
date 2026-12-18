@@ -151,7 +151,7 @@ spec:
             helm uninstall ark-tenant --namespace "$ns" --wait --timeout=120s || true
             kubectl delete namespace "$ns" --ignore-not-found --wait --timeout=120s || true
             kubectl delete validatingadmissionpolicybinding,validatingadmissionpolicy \
-              "ark-marketplace-installer-sa-$ns-bootstrap" --ignore-not-found || true
+              "ark-marketplace-installer-sa-$ns-bootstrap" "ark-marketplace-installer-identity-$ns-bootstrap" --ignore-not-found || true
           done
         env:
         - name: NAMESPACE
