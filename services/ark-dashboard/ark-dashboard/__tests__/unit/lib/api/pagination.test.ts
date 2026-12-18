@@ -1,6 +1,7 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { fetchAllPages } from '@/lib/api/pagination';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
 import { apiClient } from '@/lib/api/client';
+import { fetchAllPages, fetchPage } from '@/lib/api/pagination';
 
 vi.mock('@/lib/api/client', () => ({
   apiClient: {
@@ -66,5 +67,56 @@ describe('fetchAllPages', () => {
     expect(apiClient.get).toHaveBeenCalledWith('/api/v1/agents', {
       params: { namespace: 'demo', limit: 100 },
     });
+  });
+});
+
+describe('fetchPage', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('fetches exactly one page and exposes the cursor and remaining count', async () => {
+    vi.mocked(apiClient.get).mockResolvedValueOnce({
+      items: [{ name: 'a' }],
+      continue_token: 't1',
+      remaining_item_count: 42,
+    });
+
+    const page = await fetchPage<{ name: string }>('/api/v1/agents', {
+      namespace: 'demo',
+    });
+
+    expect(page).toEqual({
+      items: [{ name: 'a' }],
+      continueToken: 't1',
+      remainingItemCount: 42,
+    });
+    expect(apiClient.get).toHaveBeenCalledTimes(1);
+    expect(apiClient.get).toHaveBeenCalledWith('/api/v1/agents', {
+      params: { namespace: 'demo', limit: 100 },
+    });
+  });
+
+  it('sends the continue token for a follow-up page', async () => {
+    vi.mocked(apiClient.get).mockResolvedValueOnce({ items: [] });
+
+    const page = await fetchPage('/api/v1/agents', { namespace: 'demo' }, 't1');
+
+    expect(apiClient.get).toHaveBeenCalledWith('/api/v1/agents', {
+      params: { namespace: 'demo', limit: 100, continue: 't1' },
+    });
+    expect(page.continueToken).toBeNull();
+    expect(page.remainingItemCount).toBeNull();
+  });
+
+  it('treats an empty continue token as the last page', async () => {
+    vi.mocked(apiClient.get).mockResolvedValueOnce({
+      items: [],
+      continue_token: '',
+    });
+
+    const page = await fetchPage('/api/v1/agents');
+
+    expect(page.continueToken).toBeNull();
   });
 });

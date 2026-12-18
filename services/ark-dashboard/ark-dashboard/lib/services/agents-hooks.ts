@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { toast } from '@/components/ui/sonner';
+import { usePagedList } from '@/lib/hooks/use-paged-list';
 import { useNamespace } from '@/providers/NamespaceProvider';
 
 import { agentsService } from './agents';
@@ -9,6 +10,9 @@ import { getErrorMessage } from './resource-error-message';
 export const GET_ALL_AGENTS_QUERY_KEY = 'get-all-agents';
 export const GET_AGENT_BY_NAME_QUERY_KEY = 'get-agent-by-name';
 export const DELETE_AGENT_MUTATION_KEY = 'delete-agent';
+
+export const usePagedAgents = () =>
+  usePagedList(GET_ALL_AGENTS_QUERY_KEY, agentsService.listPage);
 
 export const useGetAllAgents = () => {
   const { namespace } = useNamespace();

@@ -7,16 +7,17 @@ import {
 } from '@/components/sections/resource-list-section';
 import { TeamsTable } from '@/components/sections/teams-table';
 import { DOCS_URLS } from '@/lib/constants/docs';
-import { useDeleteTeam, useGetAllTeams } from '@/lib/services/teams-hooks';
+import { useDeleteTeam, usePagedTeams } from '@/lib/services/teams-hooks';
 
 export function TeamsSection() {
   const {
-    data: teams = [],
+    items: teams,
     isPending,
     error,
     refetch,
     dataUpdatedAt,
-  } = useGetAllTeams();
+    pagination,
+  } = usePagedTeams();
   const deleteTeam = useDeleteTeam();
 
   return (
@@ -43,6 +44,7 @@ export function TeamsSection() {
       dataUpdatedAt={dataUpdatedAt}
       onDelete={id => deleteTeam.mutate(id)}
       onReload={() => refetch()}
+      pagination={pagination}
       renderTable={(items, onDelete) => (
         <TeamsTable teams={items} onDelete={onDelete} />
       )}

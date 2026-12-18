@@ -6,6 +6,37 @@ const PAGE_LIMIT = 100;
 interface PaginatedResponse<T> {
   items: T[];
   continue_token?: string | null;
+  remaining_item_count?: number | null;
+}
+
+export interface ListPage<T> {
+  items: T[];
+  continueToken: string | null;
+  remainingItemCount: number | null;
+}
+
+type PageParams = Record<string, string | number | boolean>;
+
+export async function fetchPage<T>(
+  endpoint: string,
+  params: PageParams = {},
+  continueToken?: string | null,
+  client: APIClient = apiClient,
+): Promise<ListPage<T>> {
+  const pageParams: PageParams = { ...params, limit: PAGE_LIMIT };
+  if (continueToken) {
+    pageParams.continue = continueToken;
+  }
+
+  const response = await client.get<PaginatedResponse<T>>(endpoint, {
+    params: pageParams,
+  });
+
+  return {
+    items: response.items,
+    continueToken: response.continue_token || null,
+    remainingItemCount: response.remaining_item_count ?? null,
+  };
 }
 
 /**
@@ -18,27 +49,21 @@ interface PaginatedResponse<T> {
  */
 export async function fetchAllPages<T>(
   endpoint: string,
-  params: Record<string, string | number | boolean> = {},
+  params: PageParams = {},
   client: APIClient = apiClient,
 ): Promise<T[]> {
   const items: T[] = [];
-  let continueToken: string | null | undefined;
+  let continueToken: string | null = null;
 
   do {
-    const pageParams: Record<string, string | number | boolean> = {
-      ...params,
-      limit: PAGE_LIMIT,
-    };
-    if (continueToken) {
-      pageParams.continue = continueToken;
-    }
-
-    const response = await client.get<PaginatedResponse<T>>(endpoint, {
-      params: pageParams,
-    });
-
-    items.push(...response.items);
-    continueToken = response.continue_token;
+    const page: ListPage<T> = await fetchPage<T>(
+      endpoint,
+      params,
+      continueToken,
+      client,
+    );
+    items.push(...page.items);
+    continueToken = page.continueToken;
   } while (continueToken);
 
   return items;

@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { toast } from '@/components/ui/sonner';
+import { usePagedList } from '@/lib/hooks/use-paged-list';
 import { useNamespace } from '@/providers/NamespaceProvider';
 
 import {
@@ -18,6 +19,11 @@ export const DELETE_MCP_SERVER_MUTATION_KEY = 'delete-mcp-server';
 // terminal state to stop at, so poll while the page is open to pick up changes
 // without a reload.
 const MCP_SERVERS_POLL_INTERVAL_MS = 5000;
+
+export const usePagedMcpServers = () =>
+  usePagedList(GET_ALL_MCP_SERVERS_QUERY_KEY, mcpServersService.listPage, {
+    refetchInterval: MCP_SERVERS_POLL_INTERVAL_MS,
+  });
 
 export const useGetAllMcpServers = () => {
   const { namespace } = useNamespace();

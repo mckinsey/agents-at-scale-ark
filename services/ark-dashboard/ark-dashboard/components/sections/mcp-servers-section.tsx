@@ -9,17 +9,18 @@ import {
 import { DOCS_URLS } from '@/lib/constants/docs';
 import {
   useDeleteMcpServer,
-  useGetAllMcpServers,
+  usePagedMcpServers,
 } from '@/lib/services/mcp-servers-hooks';
 
 export function McpServersSection() {
   const {
-    data: servers = [],
+    items: servers,
     isPending,
     error,
     refetch,
     dataUpdatedAt,
-  } = useGetAllMcpServers();
+    pagination,
+  } = usePagedMcpServers();
   const deleteMcpServer = useDeleteMcpServer();
 
   return (
@@ -47,6 +48,7 @@ export function McpServersSection() {
       dataUpdatedAt={dataUpdatedAt}
       onDelete={id => deleteMcpServer.mutate(id)}
       onReload={() => refetch()}
+      pagination={pagination}
       renderTable={(items, onDelete, reload) => (
         <McpServersTable
           servers={items}

@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
 
 import { toast } from '@/components/ui/sonner';
+import { usePagedList } from '@/lib/hooks/use-paged-list';
 import { useNamespace } from '@/providers/NamespaceProvider';
 
 import type { ModelCreateRequest, ModelUpdateRequest } from './models';
@@ -10,6 +11,9 @@ import { modelsService } from './models';
 export const GET_ALL_MODELS_QUERY_KEY = 'get-all-models';
 export const GET_MODEL_BY_ID_QUERY_KEY = 'get-model-by-id';
 export const DELETE_MODEL_MUTATION_KEY = 'delete-model';
+
+export const usePagedModels = () =>
+  usePagedList(GET_ALL_MODELS_QUERY_KEY, modelsService.listPage);
 
 export const useGetAllModels = () => {
   const { namespace } = useNamespace();

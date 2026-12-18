@@ -7,16 +7,17 @@ import {
   ResourceListSection,
 } from '@/components/sections/resource-list-section';
 import { DOCS_URLS } from '@/lib/constants/docs';
-import { useDeleteModel, useGetAllModels } from '@/lib/services/models-hooks';
+import { useDeleteModel, usePagedModels } from '@/lib/services/models-hooks';
 
 export function ModelsSection() {
   const {
-    data: models = [],
+    items: models,
     isPending,
     error,
     refetch,
     dataUpdatedAt,
-  } = useGetAllModels();
+    pagination,
+  } = usePagedModels();
   const deleteModel = useDeleteModel();
 
   return (
@@ -43,6 +44,7 @@ export function ModelsSection() {
       dataUpdatedAt={dataUpdatedAt}
       onDelete={id => deleteModel.mutate(id)}
       onReload={() => refetch()}
+      pagination={pagination}
       renderTable={(items, onDelete) => (
         <ModelsTable models={items} onDelete={onDelete} />
       )}

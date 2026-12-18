@@ -1,7 +1,7 @@
 import { trackEvent } from '@/lib/analytics/singleton';
 import { apiClient } from '@/lib/api/client';
-import { fetchAllPages } from '@/lib/api/pagination';
 import type { components } from '@/lib/api/generated/types';
+import { type ListPage, fetchAllPages, fetchPage } from '@/lib/api/pagination';
 
 export type MCPServerResponse = components['schemas']['MCPServerResponse'];
 export type MCPServerDetailResponse =
@@ -14,8 +14,7 @@ export type MCPServerSpec = components['schemas']['MCPServerSpec'];
 export type MCPHeader = components['schemas']['MCPServerHeader-Output'];
 export type MCPServerAddressSource =
   components['schemas']['MCPServerAddressSource'];
-export type MCPServerServiceRef =
-  components['schemas']['MCPServerServiceRef'];
+export type MCPServerServiceRef = components['schemas']['MCPServerServiceRef'];
 
 export type MCPServer = MCPServerResponse & { id: string };
 export type MCPServerDetail = MCPServerDetailResponse & { id: string };
@@ -74,6 +73,21 @@ export const mcpServersService = {
       ...item,
       id: item.name,
     }));
+  },
+
+  async listPage(
+    namespace: string,
+    continueToken: string | null,
+  ): Promise<ListPage<MCPServer>> {
+    const page = await fetchPage<MCPServerResponse>(
+      `/api/v1/mcp-servers`,
+      { namespace },
+      continueToken,
+    );
+    return {
+      ...page,
+      items: page.items.map(item => ({ ...item, id: item.name })),
+    };
   },
 
   async get(

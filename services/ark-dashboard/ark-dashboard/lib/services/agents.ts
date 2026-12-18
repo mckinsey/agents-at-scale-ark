@@ -1,7 +1,7 @@
 import { trackEvent } from '@/lib/analytics/singleton';
 import { APIError, apiClient } from '@/lib/api/client';
 import type { components } from '@/lib/api/generated/types';
-import { fetchAllPages } from '@/lib/api/pagination';
+import { type ListPage, fetchAllPages, fetchPage } from '@/lib/api/pagination';
 
 // Use the generated types from OpenAPI
 export type AgentResponse = components['schemas']['AgentResponse'];
@@ -71,6 +71,21 @@ export const agentsService = {
 
   async listWithTools(namespace: string): Promise<AgentListItem[]> {
     return fetchAgentList(namespace, 'with-tools');
+  },
+
+  async listPage(
+    namespace: string,
+    continueToken: string | null,
+  ): Promise<ListPage<AgentListItem>> {
+    const page = await fetchPage<AgentResponse>(
+      `/api/v1/agents`,
+      { namespace, view: 'summary' },
+      continueToken,
+    );
+    return {
+      ...page,
+      items: page.items.map(item => ({ ...item, id: item.name })),
+    };
   },
 
   // Get a single agent by name
