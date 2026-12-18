@@ -559,6 +559,109 @@ describe('useChatSession - Approval Handling', () => {
 
       expect(chatService.getQueryResult).toHaveBeenCalled();
     });
+
+    it('stops waiting and tells the user when the approved query times out', async () => {
+      vi.mocked(chatService.startStreamChatResponse).mockResolvedValueOnce({
+        queryName: 'test-query-timeout',
+        chunks: toAsyncIterable([
+          {
+            type: 'tool_approval_request',
+            toolCalls: [
+              {
+                id: 'call-1',
+                type: 'function',
+                function: { name: 'test-tool', arguments: '{}' },
+              },
+            ],
+          },
+        ]),
+      });
+
+      const { result } = renderHook(
+        () => useChatSession({ name: 'test-agent', type: 'agent' }),
+        { wrapper: createWrapper() },
+      );
+      await act(async () => {
+        await result.current.sendMessage('test message');
+      });
+
+      const now = vi
+        .spyOn(Date, 'now')
+        .mockReturnValueOnce(0)
+        .mockReturnValue(120001);
+      try {
+        await act(async () => {
+          await result.current.pollAfterApproval();
+        });
+      } finally {
+        now.mockRestore();
+      }
+
+      expect(chatService.getQueryResult).not.toHaveBeenCalled();
+      expect(result.current.messages.at(-1)).toMatchObject({
+        role: 'system',
+        content: 'Query timed out waiting for response after approval',
+      });
+      expect(result.current.isProcessing).toBe(false);
+      expect(result.current.isWaitingForApprovalResponse).toBe(false);
+    });
+
+    it('keeps waiting when reading the query fails after approval', async () => {
+      vi.mocked(chatService.startStreamChatResponse).mockResolvedValueOnce({
+        queryName: 'test-query-retry',
+        chunks: toAsyncIterable([
+          {
+            type: 'tool_approval_request',
+            toolCalls: [
+              {
+                id: 'call-1',
+                type: 'function',
+                function: { name: 'test-tool', arguments: '{}' },
+              },
+            ],
+          },
+        ]),
+      });
+      const failure = new Error('api unavailable');
+      vi.mocked(chatService.getQueryResult)
+        .mockRejectedValueOnce(failure)
+        .mockResolvedValueOnce({
+          terminal: true,
+          status: 'done',
+          messages: [{ role: 'assistant', content: 'Recovered answer' }],
+        });
+      const consoleError = vi
+        .spyOn(console, 'error')
+        .mockImplementation(() => {});
+
+      const { result } = renderHook(
+        () => useChatSession({ name: 'test-agent', type: 'agent' }),
+        { wrapper: createWrapper() },
+      );
+      await act(async () => {
+        await result.current.sendMessage('test message');
+      });
+
+      vi.mocked(queryWatchService.open).mockReturnValueOnce({
+        wait: vi.fn().mockResolvedValue(true),
+        isLive: () => true,
+        close: vi.fn(),
+      });
+      await act(async () => {
+        await result.current.pollAfterApproval();
+      });
+
+      expect(consoleError).toHaveBeenCalledWith(
+        '[HITL Debug] Error polling after approval:',
+        failure,
+      );
+      consoleError.mockRestore();
+      expect(chatService.getQueryResult).toHaveBeenCalledTimes(2);
+      expect(result.current.messages.at(-1)).toMatchObject({
+        role: 'assistant',
+        content: 'Recovered answer',
+      });
+    });
   });
 });
 

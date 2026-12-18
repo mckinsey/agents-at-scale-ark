@@ -47,6 +47,15 @@ class TestWaitForQuery(unittest.IsolatedAsyncioTestCase):
             await wait_for_query("ns", "q")
         self.assertEqual(str(ctx.exception), "Query canceled")
 
+    async def test_reports_a_done_query_without_a_response(self):
+        with patch(f"{MODULE}.watch_query", fake_watch(query_object("done"))):
+            self.assertEqual(await wait_for_query("ns", "q"), "Query completed but no response available")
+
+    async def test_raises_when_the_watch_ends_before_a_terminal_phase(self):
+        with patch(f"{MODULE}.watch_query", fake_watch(query_object("running"))), self.assertRaises(Exception) as ctx:
+            await wait_for_query("ns", "q")
+        self.assertEqual(str(ctx.exception), "Query q stopped without reaching a terminal phase")
+
 
 class TestPostQueryAndWait(unittest.IsolatedAsyncioTestCase):
 
@@ -67,6 +76,26 @@ class TestPostQueryAndWait(unittest.IsolatedAsyncioTestCase):
                 await task
 
         cancel_query.assert_awaited_once_with("ns", "q", impersonation=None)
+
+    async def test_still_propagates_the_cancel_when_canceling_the_query_fails(self):
+        started = asyncio.Event()
+
+        async def hang(*args, **kwargs):
+            started.set()
+            await asyncio.Event().wait()
+
+        with patch(f"{MODULE}.post_query", AsyncMock(return_value="q")), \
+                patch(f"{MODULE}.wait_for_query", hang), \
+                patch(f"{MODULE}.cancel_query", AsyncMock(side_effect=RuntimeError("api down"))) as cancel_query, \
+                self.assertLogs(MODULE, level="WARNING") as logs:
+            task = asyncio.create_task(post_query_and_wait("ns", "agent", "a", "hi", timeout=30))
+            await started.wait()
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+
+        cancel_query.assert_awaited_once()
+        self.assertIn("Could not cancel query q: api down", logs.output[0])
 
     async def test_cancel_query_sets_spec_cancel(self):
         ark = MagicMock()
@@ -128,6 +157,20 @@ class TestExecutorCancelAndTimeout(unittest.IsolatedAsyncioTestCase):
 
         self.assertTrue(self.query_canceled.is_set())
         self.assertEqual(self._states(event_queue), [TaskState.TASK_STATE_WORKING, TaskState.TASK_STATE_FAILED])
+
+    async def test_canceling_the_execution_itself_propagates(self):
+        executor = self._executor(timeout=30)
+        event_queue = SimpleNamespace(enqueue_event=AsyncMock())
+        execution = asyncio.create_task(executor.execute(self._context(), event_queue))
+        await self.query_started.wait()
+
+        execution.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await execution
+
+        self.assertTrue(self.query_canceled.is_set())
+        self.assertEqual(self._states(event_queue), [TaskState.TASK_STATE_WORKING])
+        self.assertEqual(executor.active_coroutines, {})
 
 
 if __name__ == "__main__":

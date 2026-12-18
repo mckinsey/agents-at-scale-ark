@@ -103,6 +103,12 @@ class TestWatchQueryStatus(unittest.TestCase):
         self.assertEqual(events[0], ("comment", ": keepalive"))
         self.assertEqual(events[-1][0], "final")
 
+    def test_ends_the_stream_when_the_watch_ends(self):
+        response = self._watch(fake_watch(query_object("running", "1")))
+
+        events = parse_sse(response.text)
+        self.assertEqual([e[0] for e in events], ["status"])
+
     def test_reports_a_deleted_query(self):
         response = self._watch(fake_watch(query_object("running", "1"), QueryDeletedError("q")))
 

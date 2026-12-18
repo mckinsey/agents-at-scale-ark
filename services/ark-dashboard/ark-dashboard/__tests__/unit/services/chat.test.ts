@@ -557,6 +557,7 @@ describe('chatService', () => {
       expect(
         chatService.parseQueryPhaseEvent('event: query_phase\ndata: not-json'),
       ).toBeNull();
+      expect(chatService.parseQueryPhaseEvent('event: query_phase')).toBeNull();
     });
   });
 
