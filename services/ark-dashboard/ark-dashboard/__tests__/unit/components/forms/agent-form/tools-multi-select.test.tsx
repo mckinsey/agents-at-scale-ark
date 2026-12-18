@@ -1,5 +1,6 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { useCallback, useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ToolsMultiSelect } from '@/components/forms/agent-form/sections/tools-multi-select';
@@ -10,6 +11,46 @@ const tools: Tool[] = [
   { id: '2', name: 'calculator', description: 'Do math' } as Tool,
   { id: '3', name: 'weather' } as Tool,
 ];
+
+function StatefulToolsMultiSelect({
+  initial,
+  onToggle,
+}: {
+  readonly initial: string[];
+  readonly onToggle: (tool: Tool, checked: boolean) => void;
+}) {
+  const [selected, setSelected] = useState<string[]>(initial);
+  const isToolSelected = useCallback(
+    (name: string) => selected.includes(name),
+    [selected],
+  );
+  const handleToggle = (tool: Tool, checked: boolean) => {
+    onToggle(tool, checked);
+    setSelected(prev =>
+      checked ? [...prev, tool.name] : prev.filter(n => n !== tool.name),
+    );
+  };
+  return (
+    <>
+      <ToolsMultiSelect
+        availableTools={tools}
+        isToolSelected={isToolSelected}
+        onToggle={handleToggle}
+      />
+      <ul aria-label="approval rows">
+        {selected.map(name => (
+          <li key={name}>{name}</li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
+function approvalRows() {
+  return screen
+    .getByRole('list', { name: 'approval rows' })
+    .querySelectorAll('li');
+}
 
 const noop = {
   isToolSelected: () => false,
@@ -128,5 +169,83 @@ describe('ToolsMultiSelect', () => {
     expect(onDeleteUnavailable).toHaveBeenCalledWith(
       expect.objectContaining({ name: 'ghost-tool' }),
     );
+  });
+
+  describe('Escape keeps the selection', () => {
+    async function pressEscapeTwice() {
+      await userEvent.keyboard('{Escape}');
+      await waitFor(() =>
+        expect(screen.queryByRole('listbox')).not.toBeInTheDocument(),
+      );
+      await userEvent.keyboard('{Escape}');
+    }
+
+    it('with an empty filter', async () => {
+      const onToggle = vi.fn();
+      render(
+        <StatefulToolsMultiSelect
+          initial={['search', 'calculator']}
+          onToggle={onToggle}
+        />,
+      );
+
+      await userEvent.click(screen.getByLabelText('Select tools'));
+      await screen.findByRole('listbox');
+      await pressEscapeTwice();
+
+      expect(onToggle).not.toHaveBeenCalled();
+      expect(approvalRows()).toHaveLength(2);
+      expect(screen.getByLabelText('search')).toBeInTheDocument();
+      expect(screen.getByLabelText('calculator')).toBeInTheDocument();
+    });
+
+    it('with a typed filter', async () => {
+      const onToggle = vi.fn();
+      render(
+        <StatefulToolsMultiSelect
+          initial={['search', 'calculator']}
+          onToggle={onToggle}
+        />,
+      );
+
+      const input = screen.getByLabelText('Select tools');
+      await userEvent.click(input);
+      await userEvent.type(input, 'wea');
+      await screen.findByRole('option', { name: 'weather' });
+      await pressEscapeTwice();
+
+      expect(onToggle).not.toHaveBeenCalled();
+      expect(approvalRows()).toHaveLength(2);
+      expect(screen.getByLabelText('search')).toBeInTheDocument();
+      expect(screen.getByLabelText('calculator')).toBeInTheDocument();
+    });
+
+    it('after toggling an option', async () => {
+      const onToggle = vi.fn();
+      render(
+        <StatefulToolsMultiSelect
+          initial={['search', 'calculator']}
+          onToggle={onToggle}
+        />,
+      );
+
+      const input = screen.getByLabelText('Select tools');
+      await userEvent.click(input);
+      await userEvent.type(input, 'wea');
+      await userEvent.click(
+        await screen.findByRole('option', { name: 'weather' }),
+      );
+      expect(onToggle).toHaveBeenCalledWith(
+        expect.objectContaining({ name: 'weather' }),
+        true,
+      );
+      onToggle.mockClear();
+
+      await pressEscapeTwice();
+
+      expect(onToggle).not.toHaveBeenCalled();
+      expect(approvalRows()).toHaveLength(3);
+      expect(screen.getByLabelText('weather')).toBeInTheDocument();
+    });
   });
 });
