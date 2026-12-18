@@ -7,7 +7,7 @@ import type {
 } from './query-trace-storage.js';
 
 export class InMemoryQueryTraceStorage implements QueryTraceStorage {
-  readonly durable: boolean;
+  readonly durable = false;
   private readonly stream: InMemoryStream<QueryTrace>;
   private tail: Promise<unknown> = Promise.resolve();
 
@@ -15,7 +15,6 @@ export class InMemoryQueryTraceStorage implements QueryTraceStorage {
     logger: Logger,
     opts: {path?: string; maxBytes: number; ttlSeconds: number}
   ) {
-    this.durable = opts.path !== undefined;
     this.stream = new InMemoryStream<QueryTrace>(logger, 'QueryTraces', opts);
   }
 
