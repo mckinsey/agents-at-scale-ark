@@ -87,10 +87,30 @@ func boundResponse(response *arkv1alpha1.Response, maxBytes int) (*arkv1alpha1.R
 		if shortened, ok := shortenRawMessages(bounded.Raw); ok && len(shortened) <= rawBudget {
 			bounded.Raw = shortened
 		} else {
-			bounded.Raw = buildFallbackRaw(bounded.Content)
+			bounded.Content, bounded.Raw = fitAnswerOnly(response.Content, maxBytes)
 		}
 	}
 	return &bounded, true
+}
+
+func fitAnswerOnly(content string, maxBytes int) (string, string) {
+	fits := func(c string) bool {
+		return len(c)+len(buildFallbackRaw(c)) <= maxBytes
+	}
+	if fits(content) {
+		return content, buildFallbackRaw(content)
+	}
+	lo, hi := 0, min(len(content), maxBytes)
+	for lo < hi {
+		mid := (lo + hi + 1) / 2
+		if fits(truncateText(content, mid)) {
+			lo = mid
+		} else {
+			hi = mid - 1
+		}
+	}
+	kept := truncateText(content, lo)
+	return kept, buildFallbackRaw(kept)
 }
 
 func isObjectTooLargeErr(err error) bool {
