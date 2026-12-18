@@ -1,6 +1,6 @@
 """Agent CRD response models."""
 import json
-from typing import Any, Dict, List, Literal, Optional
+from typing import List, Dict, Optional, Any
 
 from ark_sdk.labels import NAME_LABEL
 from pydantic import BaseModel, Field, field_validator
@@ -85,7 +85,7 @@ class ToolApprovalConfig(BaseModel):
     """Approval configuration for human-in-the-loop tool execution."""
     required: Optional[bool] = None
     timeout: Optional[str] = None
-    onTimeout: Optional[Literal["reject", "proceed"]] = None
+    onTimeout: Optional[str] = None
     argumentMatches: Optional[List[ArgumentMatch]] = None
 
 

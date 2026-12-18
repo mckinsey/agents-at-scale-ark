@@ -15,16 +15,10 @@ import {
 import type { AgentTool, ToolApprovalConfig } from '@/lib/services';
 import { parseDurationToMs } from '@/lib/utils/time';
 
-type OnTimeout = NonNullable<ToolApprovalConfig['onTimeout']>;
-
-const ON_TIMEOUT_ITEMS: { value: OnTimeout; label: string }[] = [
+const ON_TIMEOUT_ITEMS = [
   { value: 'reject', label: 'reject' },
   { value: 'proceed', label: 'proceed' },
 ];
-
-function isOnTimeout(value: unknown): value is OnTimeout {
-  return ON_TIMEOUT_ITEMS.some(item => item.value === value);
-}
 
 function isInvalidTimeout(timeout: string | null | undefined): boolean {
   if (!timeout) return false;
@@ -161,12 +155,10 @@ export function ToolApprovalsSection({
                         // echoes the displayed value. Persist only a genuine
                         // change so the dropdown never copies the Tool's own
                         // onTimeout into the agent spec.
-                        if (
-                          !isOnTimeout(value) ||
-                          value === (effective?.onTimeout ?? undefined)
-                        )
+                        const next = String(value);
+                        if (next === (effective?.onTimeout ?? undefined))
                           return;
-                        writeOverride({ onTimeout: value });
+                        writeOverride({ onTimeout: next });
                       }}>
                       <SelectTrigger id={onTimeoutId}>
                         <SelectValue placeholder="Select" />

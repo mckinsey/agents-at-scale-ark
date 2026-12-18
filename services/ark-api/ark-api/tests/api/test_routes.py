@@ -1239,40 +1239,6 @@ class TestAgentsEndpoint(unittest.TestCase):
         self.assertEqual(data["tools"][0]["name"], "calculator")
 
     @patch("ark_api.api.v1.agents.with_ark_client")
-    def test_create_agent_invalid_approval_on_timeout_returns_422(self, mock_ark_client):
-        request_data = {
-            "name": "new-agent",
-            "tools": [
-                {
-                    "type": "built-in",
-                    "name": "calculator",
-                    "approval": {"required": True, "onTimeout": "explode"},
-                }
-            ],
-        }
-        response = self.client.post("/v1/agents?namespace=default", json=request_data)
-
-        self.assertEqual(response.status_code, 422)
-        self.assertIn("onTimeout", response.json()["detail"][0]["loc"])
-        mock_ark_client.assert_not_called()
-
-    @patch("ark_api.api.v1.agents.with_ark_client")
-    def test_update_agent_invalid_approval_on_timeout_returns_422(self, mock_ark_client):
-        request_data = {
-            "tools": [
-                {
-                    "type": "built-in",
-                    "name": "calculator",
-                    "approval": {"required": True, "onTimeout": "explode"},
-                }
-            ],
-        }
-        response = self.client.put("/v1/agents/test-agent?namespace=default", json=request_data)
-
-        self.assertEqual(response.status_code, 422)
-        mock_ark_client.assert_not_called()
-
-    @patch("ark_api.api.v1.agents.with_ark_client")
     def test_create_agent_minimal(self, mock_ark_client):
         """Test agent creation with minimal fields."""
         # Setup async context manager mock
