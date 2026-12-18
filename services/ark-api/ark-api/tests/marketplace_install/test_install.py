@@ -95,8 +95,8 @@ class FakeBatch:
             raise self.create_error
         return {**body, "metadata": {**body["metadata"], "uid": "new-uid"}}
 
-    async def delete_namespaced_job(self, name, namespace, propagation_policy=None):
-        self.calls.append(("delete", name, namespace, propagation_policy))
+    async def delete_namespaced_job(self, name, namespace, body=None):
+        self.calls.append(("delete", name, namespace, body.propagation_policy, body.preconditions.uid))
         if self.delete_error:
             raise self.delete_error
 
@@ -113,11 +113,11 @@ class TestCleanup(unittest.TestCase):
         return batch.calls
 
     def test_complete_job_is_deleted_in_the_background(self):
-        self.assertEqual(self._run(_job(["Complete"])), [("delete", "marketplace-install-demo", NAMESPACE, "Background")])
+        self.assertEqual(self._run(_job(["Complete"])), [("delete", "marketplace-install-demo", NAMESPACE, "Background", "job-uid")])
 
-    def test_a_job_already_gone_is_fine_but_other_errors_raise(self):
+    def test_a_job_gone_or_replaced_is_fine_but_other_errors_raise(self):
         api = FakeApi(objects={JOB_URL: _job(["Complete"])})
-        for error, raises in ((ApiException(status=404), False), (ApiException(status=403), True)):
+        for error, raises in ((ApiException(status=404), False), (ApiException(status=409), False), (ApiException(status=403), True)):
             batch = FakeBatch(delete_error=error)
             with patch(f"{MODULE}.client.BatchV1Api", batch.bound):
                 if raises:

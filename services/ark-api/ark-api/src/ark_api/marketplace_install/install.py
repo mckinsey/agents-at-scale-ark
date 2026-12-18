@@ -41,12 +41,13 @@ async def remove_finished_job(api, writer, namespace: str, release: str) -> None
     job = await read_job(api, namespace, release)
     if job is None or not job_complete(job):
         return
+    options = client.V1DeleteOptions(
+        propagation_policy="Background", preconditions=client.V1Preconditions(uid=field(job, "metadata", "uid"))
+    )
     try:
-        await client.BatchV1Api(writer).delete_namespaced_job(
-            field(job, "metadata", "name"), namespace, propagation_policy="Background"
-        )
+        await client.BatchV1Api(writer).delete_namespaced_job(field(job, "metadata", "name"), namespace, body=options)
     except ApiException as e:
-        if e.status != 404:
+        if e.status not in (404, 409):
             raise
 
 
