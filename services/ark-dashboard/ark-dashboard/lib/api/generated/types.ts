@@ -5353,7 +5353,7 @@ export interface components {
             /** Argumentmatches */
             argumentMatches?: components["schemas"]["ArgumentMatch"][] | null;
             /** Ontimeout */
-            onTimeout?: string | null;
+            onTimeout?: ("reject" | "proceed") | null;
             /** Required */
             required?: boolean | null;
             /** Timeout */
