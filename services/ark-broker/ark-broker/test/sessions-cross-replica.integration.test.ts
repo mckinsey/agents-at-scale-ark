@@ -11,6 +11,7 @@ import {createMessageStream} from '../src/brokers/stream/message-stream-factory.
 import {createChunkStream} from '../src/brokers/stream/chunk-stream-factory.js';
 import {createEventStream} from '../src/brokers/stream/event-stream-factory.js';
 import {createSessionsStorage} from '../src/brokers/sessions/sessions-storage-factory.js';
+import {createQueryTraceStorage} from '../src/brokers/query-traces/query-trace-storage-factory.js';
 import type {PostgresSessionsStorage} from '../src/brokers/sessions/postgres-sessions-storage.js';
 import {usePgContainer} from '../src/db/__tests__/testHelpers/pg-testcontainer.js';
 import {sleep} from '../src/brokers/sessions/__tests__/testHelpers/sleep.js';
@@ -138,6 +139,7 @@ describeIntegration('postgres sessions backend — cross-replica', () => {
       chunkStream: createChunkStream(config, logger),
       eventStream: createEventStream(config, logger, dbA),
       sessionsStorage: createSessionsStorage(config, logger, dbA),
+      queryTraceStorage: createQueryTraceStorage(config, logger),
       db: dbA,
     });
     appA = builtA.app;
@@ -156,6 +158,7 @@ describeIntegration('postgres sessions backend — cross-replica', () => {
       chunkStream: createChunkStream(config, logger),
       eventStream: createEventStream(config, logger, dbB),
       sessionsStorage: storageB,
+      queryTraceStorage: createQueryTraceStorage(config, logger),
       db: dbB,
     });
     appB = builtB.app;

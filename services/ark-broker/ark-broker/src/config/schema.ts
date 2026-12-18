@@ -21,12 +21,19 @@ export const envSchema = z
     EVENT_MAX_BYTES: z.coerce.number().int().positive().default(104857600),
     CHUNK_MAX_BYTES: z.coerce.number().int().positive().default(33554432),
     TRACE_MAX_BYTES: z.coerce.number().int().positive().default(33554432),
+    QUERY_TRACE_MAX_BYTES: z.coerce.number().int().positive().default(67108864),
+    QUERY_TRACE_MAX_BODY_BYTES: z.coerce
+      .number()
+      .int()
+      .positive()
+      .default(16777216),
     CHUNK_TTL_SECONDS: z.coerce.number().int().positive().optional(),
     MEMORY_FILE_PATH: z.string().min(1).optional(),
     STREAM_FILE_PATH: z.string().min(1).optional(),
     TRACE_FILE_PATH: z.string().min(1).optional(),
     EVENT_FILE_PATH: z.string().min(1).optional(),
     SESSIONS_FILE_PATH: z.string().min(1).optional(),
+    QUERY_TRACE_FILE_PATH: z.string().min(1).optional(),
     MESSAGE_BACKEND: z.enum(['memory', 'postgres']).default('memory'),
     DATABASE_URL: z.string().min(1).optional(),
     DATABASE_POOL_MAX: z.coerce.number().int().positive().default(10),
@@ -53,6 +60,12 @@ export const envSchema = z
       .default(2592000),
     SESSIONS_BACKEND: z.enum(['memory', 'postgres']).default('memory'),
     SESSIONS_VISIBILITY_TTL_SECONDS: z.coerce
+      .number()
+      .int()
+      .positive()
+      .default(2592000),
+    QUERY_TRACE_BACKEND: z.enum(['memory', 'postgres']).default('memory'),
+    QUERY_TRACE_TTL_SECONDS: z.coerce
       .number()
       .int()
       .positive()
@@ -86,13 +99,14 @@ export const envSchema = z
     if (
       (data.MESSAGE_BACKEND === 'postgres' ||
         data.EVENT_BACKEND === 'postgres' ||
-        data.SESSIONS_BACKEND === 'postgres') &&
+        data.SESSIONS_BACKEND === 'postgres' ||
+        data.QUERY_TRACE_BACKEND === 'postgres') &&
       !data.DATABASE_URL
     ) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         message:
-          'DATABASE_URL is required when MESSAGE_BACKEND=postgres, EVENT_BACKEND=postgres, or SESSIONS_BACKEND=postgres',
+          'DATABASE_URL is required when MESSAGE_BACKEND=postgres, EVENT_BACKEND=postgres, SESSIONS_BACKEND=postgres, or QUERY_TRACE_BACKEND=postgres',
         path: ['DATABASE_URL'],
       });
     }

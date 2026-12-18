@@ -21,6 +21,9 @@ export function loadConfig(env: Record<string, string | undefined>): AppConfig {
       chunkMaxBytes: parsed.CHUNK_MAX_BYTES,
       traceMaxBytes: parsed.TRACE_MAX_BYTES,
       chunkTtlSeconds,
+      queryTraceMaxBytes: parsed.QUERY_TRACE_MAX_BYTES,
+      queryTraceMaxBodyBytes: parsed.QUERY_TRACE_MAX_BODY_BYTES,
+      queryTraceTtlSeconds: parsed.QUERY_TRACE_TTL_SECONDS,
     }),
     persistence: Object.freeze({
       memoryFilePath: parsed.MEMORY_FILE_PATH,
@@ -28,6 +31,7 @@ export function loadConfig(env: Record<string, string | undefined>): AppConfig {
       traceFilePath: parsed.TRACE_FILE_PATH,
       eventFilePath: parsed.EVENT_FILE_PATH,
       sessionsFilePath: parsed.SESSIONS_FILE_PATH,
+      queryTraceFilePath: parsed.QUERY_TRACE_FILE_PATH,
     }),
     backends: Object.freeze({
       message: parsed.MESSAGE_BACKEND,
@@ -37,6 +41,7 @@ export function loadConfig(env: Record<string, string | undefined>): AppConfig {
       chunk: parsed.CHUNK_BACKEND,
       sessions: parsed.SESSIONS_BACKEND,
       sessionsVisibilityTtlSeconds: parsed.SESSIONS_VISIBILITY_TTL_SECONDS,
+      queryTrace: parsed.QUERY_TRACE_BACKEND,
     }),
     database: Object.freeze({
       url: parsed.DATABASE_URL,

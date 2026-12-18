@@ -27,6 +27,8 @@ import {createStreamRouter} from './http/routes/stream/index.js';
 import {createTracesRouter} from './http/routes/traces/index.js';
 import {createEventsRouter} from './http/routes/events/index.js';
 import {createSessionsRouter} from './http/routes/sessions/index.js';
+import {createQueryTracesRouter} from './http/routes/query-traces/index.js';
+import type {QueryTraceStorage} from './brokers/query-traces/query-trace-storage.js';
 import {createOTLPRouter} from './http/routes/otlp.js';
 import {createMetricsRouter} from './http/routes/metrics/index.js';
 import {createMetricsRegistry} from './metrics/registry.js';
@@ -53,6 +55,7 @@ export function buildApp(deps: {
   chunkStream: ChunkStream;
   eventStream: EventStream;
   sessionsStorage: SessionsStorage;
+  queryTraceStorage: QueryTraceStorage;
   db?: Db;
   redis?: RedisClient;
 }): AppBundle {
@@ -64,6 +67,7 @@ export function buildApp(deps: {
     chunkStream,
     eventStream,
     sessionsStorage,
+    queryTraceStorage,
     db,
     redis,
   } = deps;
@@ -85,14 +89,21 @@ export function buildApp(deps: {
     events: eventStream.cachedItemCount?.bind(eventStream),
     sessions: sessionsStorage.cachedItemCount?.bind(sessionsStorage),
     sessionQueries: sessionsStorage.cachedQueryCount?.bind(sessionsStorage),
+    queryTraces: queryTraceStorage.cachedItemCount?.bind(queryTraceStorage),
   });
 
   logger.info('brokers initialized');
 
   app.use(cors());
-  app.use(express.json({limit: '10mb'}) as express.RequestHandler);
   app.use(requestId);
   app.use(createHttpLogger(logger));
+  app.use(
+    '/query-traces',
+    express.json({
+      limit: config.limits.queryTraceMaxBodyBytes,
+    }) as express.RequestHandler
+  );
+  app.use(express.json({limit: '10mb'}) as express.RequestHandler);
 
   app.get('/health', (_req, res) => {
     res.status(200).send('OK');
@@ -120,6 +131,7 @@ export function buildApp(deps: {
   app.use('/traces', createTracesRouter(traces));
   app.use('/events', createEventsRouter(events, sessions));
   app.use('/sessions', createSessionsRouter(sessions));
+  app.use('/query-traces', createQueryTracesRouter(queryTraceStorage));
   app.use('/v1', createOTLPRouter(traces, logger.child({route: 'otlp'})));
 
   setupSwagger(app, {

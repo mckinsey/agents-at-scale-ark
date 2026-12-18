@@ -7,6 +7,7 @@ import {createMessageStream} from '../src/brokers/stream/message-stream-factory.
 import {createChunkStream} from '../src/brokers/stream/chunk-stream-factory.js';
 import {createEventStream} from '../src/brokers/stream/event-stream-factory.js';
 import {createSessionsStorage} from '../src/brokers/sessions/sessions-storage-factory.js';
+import {createQueryTraceStorage} from '../src/brokers/query-traces/query-trace-storage-factory.js';
 import {createRedis} from '../src/redis/redis.js';
 import {useRedisContainer} from '../src/redis/__tests__/testHelpers/redis-testcontainer.js';
 
@@ -88,6 +89,7 @@ describeIntegration('redis chunk backend — cross-replica', () => {
       chunkStream: chunksA,
       eventStream: createEventStream(config, logger),
       sessionsStorage: createSessionsStorage(config, logger),
+      queryTraceStorage: createQueryTraceStorage(config, logger),
       redis: redisA,
     }).app;
 
@@ -99,6 +101,7 @@ describeIntegration('redis chunk backend — cross-replica', () => {
       chunkStream: chunksB,
       eventStream: createEventStream(config, logger),
       sessionsStorage: createSessionsStorage(config, logger),
+      queryTraceStorage: createQueryTraceStorage(config, logger),
       redis: redisB,
     }).app;
   });

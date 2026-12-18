@@ -25,6 +25,7 @@ const (
 	// QueryResponseTruncated indicates that status.response was shortened
 	// before it was stored because it was too large for the Query object.
 	QueryResponseTruncated QueryConditionType = "ResponseTruncated"
+	QueryTraceStored       QueryConditionType = "TraceStored"
 )
 
 const (

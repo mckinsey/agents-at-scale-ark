@@ -23,6 +23,9 @@ export type LimitsConfig = Readonly<{
   chunkMaxBytes: number;
   traceMaxBytes: number;
   chunkTtlSeconds: number;
+  queryTraceMaxBytes: number;
+  queryTraceMaxBodyBytes: number;
+  queryTraceTtlSeconds: number;
 }>;
 
 export type PersistenceConfig = Readonly<{
@@ -31,6 +34,7 @@ export type PersistenceConfig = Readonly<{
   traceFilePath?: string;
   eventFilePath?: string;
   sessionsFilePath?: string;
+  queryTraceFilePath?: string;
 }>;
 
 export type MessageBackend = 'memory' | 'postgres';
@@ -41,6 +45,8 @@ export type ChunkBackend = 'memory' | 'redis';
 
 export type SessionsBackend = 'memory' | 'postgres';
 
+export type QueryTraceBackend = 'memory' | 'postgres';
+
 export type BackendsConfig = Readonly<{
   message: MessageBackend;
   messageVisibilityTtlSeconds: number;
@@ -49,6 +55,7 @@ export type BackendsConfig = Readonly<{
   chunk: ChunkBackend;
   sessions: SessionsBackend;
   sessionsVisibilityTtlSeconds: number;
+  queryTrace: QueryTraceBackend;
 }>;
 
 export type DatabaseConfig = Readonly<{

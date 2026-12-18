@@ -6,6 +6,7 @@ import {createMessageStream} from '../src/brokers/stream/message-stream-factory.
 import {createChunkStream} from '../src/brokers/stream/chunk-stream-factory.js';
 import {createEventStream} from '../src/brokers/stream/event-stream-factory.js';
 import {createSessionsStorage} from '../src/brokers/sessions/sessions-storage-factory.js';
+import {createQueryTraceStorage} from '../src/brokers/query-traces/query-trace-storage-factory.js';
 import {OTELSpan} from '../src/brokers/trace-broker.js';
 import {EventData} from '../src/brokers/event-broker.js';
 
@@ -22,6 +23,7 @@ const {
   chunkStream: createChunkStream(config, logger),
   eventStream: createEventStream(config, logger),
   sessionsStorage: createSessionsStorage(config, logger),
+  queryTraceStorage: createQueryTraceStorage(config, logger),
 });
 
 describe('Session ID Filtering', () => {

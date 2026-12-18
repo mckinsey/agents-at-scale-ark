@@ -29,7 +29,7 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       serviceAccountName: {{ include "ark-broker.serviceAccountName" . }}
-      {{- if or (eq .Values.backends.message "postgres") (eq .Values.backends.event "postgres") (eq .Values.backends.sessions "postgres") }}
+      {{- if or (eq .Values.backends.message "postgres") (eq .Values.backends.event "postgres") (eq .Values.backends.sessions "postgres") (eq .Values.backends.queryTrace "postgres") }}
       initContainers:
         - name: migrate
           image: "{{ .Values.migrate.image.repository }}:{{ .Values.migrate.image.tag | default .Values.app.image.tag | default .Chart.AppVersion }}"
@@ -87,6 +87,12 @@ spec:
               value: {{ .Values.limits.traceMaxBytes | quote }}
             - name: CHUNK_TTL_SECONDS
               value: {{ .Values.limits.chunkTtlSeconds | quote }}
+            - name: QUERY_TRACE_MAX_BYTES
+              value: {{ .Values.limits.queryTraceMaxBytes | int | quote }}
+            - name: QUERY_TRACE_MAX_BODY_BYTES
+              value: {{ .Values.limits.queryTraceMaxBodyBytes | int | quote }}
+            - name: QUERY_TRACE_TTL_SECONDS
+              value: {{ .Values.limits.queryTraceTtlSeconds | int | quote }}
             - name: MESSAGE_BACKEND
               value: {{ .Values.backends.message | quote }}
             - name: EVENT_BACKEND
@@ -95,6 +101,8 @@ spec:
               value: {{ .Values.backends.sessions | quote }}
             - name: CHUNK_BACKEND
               value: {{ .Values.backends.chunk | quote }}
+            - name: QUERY_TRACE_BACKEND
+              value: {{ .Values.backends.queryTrace | default "memory" | quote }}
             {{- if eq .Values.backends.chunk "redis" }}
             - name: REDIS_URL
               {{- if .Values.redis.urlSecretRef.name }}
@@ -125,7 +133,7 @@ spec:
               value: {{ printf "%s/ca.crt" .Values.redis.tls.mountPath | quote }}
             {{- end }}
             {{- end }}
-            {{- if or (eq .Values.backends.message "postgres") (eq .Values.backends.event "postgres") (eq .Values.backends.sessions "postgres") }}
+            {{- if or (eq .Values.backends.message "postgres") (eq .Values.backends.event "postgres") (eq .Values.backends.sessions "postgres") (eq .Values.backends.queryTrace "postgres") }}
             - name: DATABASE_URL
               {{- if .Values.database.urlSecretRef.name }}
               valueFrom:
@@ -171,6 +179,8 @@ spec:
               value: "{{ .Values.persistence.mountPath }}/{{ .Values.persistence.eventFileName }}"
             - name: SESSIONS_FILE_PATH
               value: "{{ .Values.persistence.mountPath }}/{{ .Values.persistence.sessionsFileName }}"
+            - name: QUERY_TRACE_FILE_PATH
+              value: "{{ .Values.persistence.mountPath }}/{{ .Values.persistence.queryTraceFileName }}"
             {{- end }}
           volumeMounts:
             {{- if .Values.persistence.enabled }}

@@ -12,6 +12,7 @@ import {createMessageStream} from '../src/brokers/stream/message-stream-factory.
 import {createChunkStream} from '../src/brokers/stream/chunk-stream-factory.js';
 import {createEventStream} from '../src/brokers/stream/event-stream-factory.js';
 import {createSessionsStorage} from '../src/brokers/sessions/sessions-storage-factory.js';
+import {createQueryTraceStorage} from '../src/brokers/query-traces/query-trace-storage-factory.js';
 import type {PostgresSessionsStorage} from '../src/brokers/sessions/postgres-sessions-storage.js';
 import {usePgContainer} from '../src/db/__tests__/testHelpers/pg-testcontainer.js';
 
@@ -76,6 +77,7 @@ describeIntegration('postgres backend — HTTP integration', () => {
       chunkStream: createChunkStream(config, logger),
       eventStream: createEventStream(config, logger),
       sessionsStorage: createSessionsStorage(config, logger),
+      queryTraceStorage: createQueryTraceStorage(config, logger),
       db: db(),
     }));
   });
@@ -144,6 +146,7 @@ describeIntegration('postgres backend — HTTP integration', () => {
       chunkStream: createChunkStream(config, logger),
       eventStream: createEventStream(config, logger),
       sessionsStorage: createSessionsStorage(config, logger),
+      queryTraceStorage: createQueryTraceStorage(config, logger),
       db: freshDb,
     });
 
@@ -662,6 +665,7 @@ describeIntegration('postgres backend — HTTP integration', () => {
         chunkStream: createChunkStream(config, logger),
         eventStream: createEventStream(config, logger, pgDb),
         sessionsStorage,
+        queryTraceStorage: createQueryTraceStorage(config, logger),
         db: pgDb,
       }));
       await sessionsStorage.whenListening();

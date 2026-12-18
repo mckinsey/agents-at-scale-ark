@@ -13,6 +13,7 @@ import {createMessageStream} from '../src/brokers/stream/message-stream-factory.
 import {createChunkStream} from '../src/brokers/stream/chunk-stream-factory.js';
 import {createEventStream} from '../src/brokers/stream/event-stream-factory.js';
 import {createSessionsStorage} from '../src/brokers/sessions/sessions-storage-factory.js';
+import {createQueryTraceStorage} from '../src/brokers/query-traces/query-trace-storage-factory.js';
 import {usePgContainer} from '../src/db/__tests__/testHelpers/pg-testcontainer.js';
 
 jest.setTimeout(120_000);
@@ -85,6 +86,7 @@ describeIntegration('postgres event backend — HTTP integration', () => {
       chunkStream: createChunkStream(config, logger),
       eventStream: stream,
       sessionsStorage: createSessionsStorage(config, logger),
+      queryTraceStorage: createQueryTraceStorage(config, logger),
       db: db(),
     }));
   });
@@ -216,6 +218,7 @@ describeIntegration('postgres event backend — HTTP integration', () => {
       chunkStream: createChunkStream(config, logger),
       eventStream: createEventStream(config, logger, freshDb),
       sessionsStorage: createSessionsStorage(config, logger, freshDb),
+      queryTraceStorage: createQueryTraceStorage(config, logger),
       db: freshDb,
     });
 

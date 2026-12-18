@@ -50,13 +50,18 @@ Environment variables:
 | `CHUNK_MAX_BYTES` | Byte budget for the in-memory chunk store | `33554432` (32 MiB) | `limits.chunkMaxBytes` |
 | `TRACE_MAX_BYTES` | Byte budget for the in-memory trace store | `33554432` (32 MiB) | `limits.traceMaxBytes` |
 | `CHUNK_TTL_SECONDS` | Retention window for streaming chunks, in seconds | `3600` | `limits.chunkTtlSeconds` |
+| `QUERY_TRACE_BACKEND` | Query trace storage backend: `memory` or `postgres` | `memory` | `backends.queryTrace` |
+| `QUERY_TRACE_MAX_BYTES` | Byte budget for the in-memory query trace store | `67108864` (64 MiB) | `limits.queryTraceMaxBytes` |
+| `QUERY_TRACE_MAX_BODY_BYTES` | Body limit for `PUT /query-traces/{queryUid}` | `16777216` (16 MiB) | `limits.queryTraceMaxBodyBytes` |
+| `QUERY_TRACE_TTL_SECONDS` | Retention window for query traces, in seconds. Keep it at least as long as the Query TTL | `2592000` | `limits.queryTraceTtlSeconds` |
 | `MEMORY_FILE_PATH` | Path to persist messages | Not set (no persistence) | — |
 | `STREAM_FILE_PATH` | Path to persist chunks | Not set (no persistence) | — |
 | `TRACE_FILE_PATH` | Path to persist spans | Not set (no persistence) | — |
 | `EVENT_FILE_PATH` | Path to persist events | Not set (no persistence) | — |
 | `SESSIONS_FILE_PATH` | Path to persist the sessions index | Not set (no persistence) | — |
+| `QUERY_TRACE_FILE_PATH` | Path to persist query traces | Not set (no persistence) | — |
 
-Backend selection (`MESSAGE_BACKEND`, `EVENT_BACKEND`, `CHUNK_BACKEND`) and its Postgres and Redis settings are documented in the backend sections below. The request body limit is fixed at 10MB and is not configurable.
+Backend selection (`MESSAGE_BACKEND`, `EVENT_BACKEND`, `CHUNK_BACKEND`) and its Postgres and Redis settings are documented in the backend sections below. The request body limit is fixed at 10MB and is not configurable, except for `PUT /query-traces/{queryUid}` (`QUERY_TRACE_MAX_BODY_BYTES`).
 
 The Helm chart can optionally configure a persistent volume for data storage by setting `persistence.enabled=true`.
 
@@ -95,6 +100,7 @@ The broker exposes Prometheus metrics at `GET /metrics` on the service port:
 | `broker_events_count` | Operation events in the in-process event cache |
 | `broker_sessions_count` | Sessions in the in-process sessions index |
 | `broker_session_queries_count` | Queries held across all sessions |
+| `broker_query_traces_count` | Query traces in the in-process query trace store |
 
 A gauge is registered only for stores actually held in the heap — with `MESSAGE_BACKEND=postgres`, `broker_messages_count` is absent rather than reported as zero, and the two session gauges are absent under `SESSIONS_BACKEND=postgres`. Traces have no backend to move to, so `broker_spans_count` is always present.
 

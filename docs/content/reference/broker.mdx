@@ -260,6 +260,41 @@ curl "http://localhost:8080/sessions?limit=10&status=active"
 }
 ```
 
+## Query traces
+
+The full message trace of each finished Query — every assistant message, tool call and tool result — keyed by the Query UID. The controller writes it once when the query finishes, before `status.response.raw` is bounded, and sets the Query's `TraceStored` condition. Deleting the Query deletes its trace.
+
+Held in memory by default (`QUERY_TRACE_MAX_BYTES`, oldest evicted first) and lost when the broker restarts, unless file persistence is enabled (`persistence.enabled`, `QUERY_TRACE_FILE_PATH`). With `QUERY_TRACE_BACKEND=postgres` traces are stored in the `query_traces` table. Either way a trace expires after `QUERY_TRACE_TTL_SECONDS` (30 days). Responses carry `durable`: `true` only with Postgres, where a trace is kept until its Query is deleted or the TTL expires. The in-memory store reports `false` even with file persistence, because the byte budget can evict a trace. Set `QUERY_TRACE_TTL_SECONDS` at least as long as the Query TTL (`ArkConfig` `spec.queryTTL`, default 720h), otherwise a trace can expire before its Query.
+
+```
+PUT    /query-traces/{queryUid}
+GET    /query-traces/{queryUid}
+DELETE /query-traces/{queryUid}
+```
+
+`PUT` replaces the stored trace; its body limit is `QUERY_TRACE_MAX_BODY_BYTES` (16 MiB), and a larger trace gets `413`. `GET` answers `404` when no trace is stored.
+
+```bash
+curl "http://localhost:8080/query-traces/0b4f6c1e-5d2a-4c7e-9a1b-3f8e2d6c4a10"
+```
+
+```json
+{
+  "query_uid": "0b4f6c1e-5d2a-4c7e-9a1b-3f8e2d6c4a10",
+  "namespace": "default",
+  "query_name": "my-query",
+  "conversation_id": "conv-1",
+  "message_count": 3,
+  "stored_at": "2026-12-14T10:00:00.000Z",
+  "durable": false,
+  "messages": [
+    {"role": "assistant", "content": "", "tool_calls": [{"id": "call-1", "type": "function", "function": {"name": "get-catalog", "arguments": "{}"}}]},
+    {"role": "tool", "tool_call_id": "call-1", "content": "..."},
+    {"role": "assistant", "content": "Here is the catalog."}
+  ]
+}
+```
+
 ## Endpoint reference
 
 | Domain | Endpoints |
@@ -270,4 +305,5 @@ curl "http://localhost:8080/sessions?limit=10&status=active"
 | Traces | `POST /v1/traces` (OTLP), `GET /traces`, `GET /traces/{traceId}` |
 | Events | `GET`/`POST` `/events`, `GET`/`DELETE` `/events/{queryId}` |
 | Sessions | `GET`/`POST` `/sessions`, `GET /sessions/{sessionId}`, `DELETE /sessions/queries/{queryId}` |
+| Query traces | `PUT`/`GET`/`DELETE` `/query-traces/{queryUid}` |
 | Health | `GET /health` (liveness), `GET /readyz` (readiness) |

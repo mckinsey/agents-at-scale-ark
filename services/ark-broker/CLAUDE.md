@@ -105,12 +105,15 @@ make lint && make test
 ### HTTP middleware order in `buildApp`
 
 ```
-cors → json → requestId → pino-http (createHttpLogger) → routes
+cors → requestId → pino-http (createHttpLogger) → json → routes
   → createErrorHandler → notFoundHandler
 ```
 
 - `requestId` honors incoming `X-Request-ID` or generates a UUID; echoed in
   the response header.
+- `requestId` and the HTTP logger run before the JSON body parsers, so a
+  rejected body (413, malformed JSON) still reaches `createErrorHandler` with
+  `req.log` set and gets the JSON error shape.
 - `createHttpLogger(logger)` mounts `pino-http` with `genReqId: req => req.id`.
   Every handler downstream gets `req.log` automatically.
 - Setup middlewares are **named factories** (`createHttpLogger`,

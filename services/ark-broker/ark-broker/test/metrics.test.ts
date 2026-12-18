@@ -8,6 +8,7 @@ import {createMessageStream} from '../src/brokers/stream/message-stream-factory.
 import {createChunkStream} from '../src/brokers/stream/chunk-stream-factory.js';
 import {createEventStream} from '../src/brokers/stream/event-stream-factory.js';
 import {createSessionsStorage} from '../src/brokers/sessions/sessions-storage-factory.js';
+import {createQueryTraceStorage} from '../src/brokers/query-traces/query-trace-storage-factory.js';
 import {createMetricsRegistry} from '../src/metrics/registry.js';
 
 const logger = createLogger({level: 'silent', pretty: false});
@@ -22,6 +23,7 @@ function buildMemoryBackedApp(): Express {
     chunkStream: createChunkStream(config, logger),
     eventStream: createEventStream(config, logger),
     sessionsStorage: createSessionsStorage(config, logger),
+    queryTraceStorage: createQueryTraceStorage(config, logger),
   }).app;
 }
 

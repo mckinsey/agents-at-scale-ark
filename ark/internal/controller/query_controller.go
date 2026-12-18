@@ -1129,6 +1129,7 @@ var dispatchConditionTypes = []arkv1alpha1.QueryConditionType{
 	arkv1alpha1.QueryMemoryUnavailable,
 	arkv1alpha1.QueryMemoryDegraded,
 	arkv1alpha1.QueryResponseTruncated,
+	arkv1alpha1.QueryTraceStored,
 }
 
 func dispatchConditionsFrom(query *arkv1alpha1.Query) []metav1.Condition {
@@ -1331,6 +1332,7 @@ func (r *QueryReconciler) finalize(ctx context.Context, query *arkv1alpha1.Query
 		r.deleteBrokerMessages(ctx, query),
 		r.deleteBrokerEvents(ctx, query),
 		r.deleteBrokerSessionQuery(ctx, query),
+		r.deleteBrokerQueryTrace(ctx, query),
 	)
 }
 
@@ -1839,6 +1841,8 @@ func (r *QueryReconciler) handleQueryDispatch(
 	queryInput := extractUserInput(opCtx, *obj, r.Client)
 	operationData := buildOperationData(target, queryInput)
 	r.Eventing.QueryRecorder().Complete(opCtx, "QueryExecution", "Query execution completed", operationData)
+
+	r.storeQueryTrace(opCtx, obj)
 
 	// Persist the terminal result. This is the only place .status.response,
 	// .status.tokenUsage and .status.duration are written, so a dropped error
