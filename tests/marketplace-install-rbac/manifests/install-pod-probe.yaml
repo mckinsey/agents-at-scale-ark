@@ -1,7 +1,7 @@
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: install-pod-probe
+  name: marketplace-install-pod-probe
 spec:
   backoffLimit: 0
   template:

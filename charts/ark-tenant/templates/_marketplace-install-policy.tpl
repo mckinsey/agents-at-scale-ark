@@ -11,6 +11,7 @@ Who sends the requests it looks at:
 - ark-api's own service account, which creates the install Job and holds the install
   lock Lease;
 - Kubernetes controllers, which create the pods of workloads and garbage collect them;
+  only the job controller may create pods as the installer, for an install Job;
 - tenant users, who may create Jobs, Deployments and Secrets with the tenant Role, and
   pick any service account of the namespace for them;
 - cluster admins, who get no exception either.
@@ -107,9 +108,9 @@ spec:
   - name: installerUser
     expression: {{ include "ark-tenant.marketplaceInstaller.username" $root | squote | quote }}
   {{- /*
-     Controllers that create the pods of a workload or strip owner references while
-     garbage collecting. They act on objects someone else created, and that creation
-     went through the rules below.
+     Controllers that update the objects of a workload, for example to drop finalizers,
+     or strip owner references while garbage collecting. They act on objects someone
+     else created, and that creation went through the rules below.
   */}}
   - name: controllers
     expression: >-
@@ -147,16 +148,35 @@ spec:
            ((has(variables.podSpec.serviceAccountName) && variables.podSpec.serviceAccountName == variables.installer) ||
             (has(variables.podSpec.serviceAccount) && variables.podSpec.serviceAccount == variables.installer)))
   {{- /*
+     Install Jobs are named after this prefix, the JOB_PREFIX of ark-api's
+     marketplace_install constants. The identity policy uses it too.
+  */}}
+  - name: installJobPrefix
+    expression: "'marketplace-install-'"
+  {{- /*
+     The pod belongs to an install Job. Together with the rule that only ark-api creates
+     such Jobs, this keeps a workload created while the policy was not yet in force, for
+     example in the second after the flag is turned on, from getting pods as the installer.
+  */}}
+  - name: ownedByInstallJob
+    expression: >-
+      has(object.metadata.ownerReferences) &&
+      object.metadata.ownerReferences.exists(r, r.kind == 'Job' && r.name.startsWith(variables.installJobPrefix))
+  {{- /*
      Who may use the installer service account: ark-api's own service account creating
-     the install Job and, for workloads, the controllers. Not the installer itself: an
-     impersonated request looks the same whoever impersonates, and the edit and admin
-     ClusterRoles can impersonate any service account of the namespace. Nobody may
-     create token Secrets for it.
+     an install Job, the job controller creating that Job's pods and, to update objects
+     that already exist, the controllers. Not the installer itself: an impersonated
+     request looks the same whoever impersonates, and the edit and admin ClusterRoles
+     can impersonate any service account of the namespace. Nobody may create token
+     Secrets for it.
   */}}
   - name: trusted
     expression: >-
-      (object.kind == 'Job' && request.operation == 'CREATE' && request.userInfo.username == variables.arkApiUser) ||
-      (object.kind != 'Secret' && request.userInfo.username in variables.controllers)
+      (object.kind == 'Job' && request.operation == 'CREATE' && request.userInfo.username == variables.arkApiUser &&
+       has(object.metadata.name) && object.metadata.name.startsWith(variables.installJobPrefix)) ||
+      (object.kind == 'Pod' && request.operation == 'CREATE' && variables.ownedByInstallJob &&
+       request.userInfo.username in ['system:serviceaccount:kube-system:job-controller', 'system:kube-controller-manager']) ||
+      (object.kind != 'Secret' && request.operation == 'UPDATE' && request.userInfo.username in variables.controllers)
   {{- /*
      The request comes from helm inside the install pod: the installer account with a
      token bound to a pod, which carries the pod-name extra. Impersonated requests have
