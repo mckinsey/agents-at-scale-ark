@@ -293,7 +293,7 @@ func TestPutQueryTraceStopsRetryingWhenTheContextEnds(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	err := putQueryTrace(ctx, srv.URL, "query-uid-123", []byte("{}"))
+	_, err := putQueryTrace(ctx, srv.URL, "query-uid-123", []byte("{}"))
 
 	var writeErr *queryTraceWriteError
 	require.ErrorAs(t, err, &writeErr)
@@ -303,7 +303,7 @@ func TestPutQueryTraceStopsRetryingWhenTheContextEnds(t *testing.T) {
 }
 
 func TestPutQueryTraceRejectsAnInvalidEndpoint(t *testing.T) {
-	err := putQueryTrace(context.Background(), "http://broker\x7f", "query-uid-123", []byte("{}"))
+	_, err := putQueryTrace(context.Background(), "http://broker\x7f", "query-uid-123", []byte("{}"))
 
 	var writeErr *queryTraceWriteError
 	require.ErrorAs(t, err, &writeErr)
