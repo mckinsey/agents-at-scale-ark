@@ -329,6 +329,54 @@ describe('ChatClient', () => {
       );
     });
 
+    it('reads tool calls from the status when the trace has no message list', async () => {
+      const client = new ChatClient(mockArkApiClient);
+      mockCreateQuery.mockResolvedValue({name: 'empty-trace-q'});
+      mockGetQueryTrace.mockResolvedValue({messages: null});
+      mockGetQuery.mockResolvedValue({
+        status: {
+          phase: 'done',
+          response: {
+            content: 'Done',
+            raw: JSON.stringify([
+              {
+                role: 'assistant',
+                tool_calls: [
+                  {
+                    id: 'tc1',
+                    type: 'function',
+                    function: {name: 'search', arguments: '{}'},
+                  },
+                ],
+              },
+              {role: 'assistant', content: 'Done'},
+            ]),
+          },
+        },
+      });
+
+      const onChunk = vi.fn();
+      await client.sendMessage(
+        'agent/a',
+        [{role: 'user', content: 'Hi'}],
+        {streamingEnabled: false},
+        onChunk
+      );
+
+      expect(mockGetQueryTrace).toHaveBeenCalledWith('empty-trace-q');
+      expect(onChunk).toHaveBeenCalledWith(
+        '',
+        [
+          {
+            id: 'tc1',
+            type: 'function',
+            function: {name: 'search', arguments: '{}'},
+          },
+        ],
+        undefined
+      );
+    });
+
     it('ignores a raw response that is not a message list', async () => {
       const client = new ChatClient(mockArkApiClient);
       mockCreateQuery.mockResolvedValue({name: 'object-raw-q'});
@@ -614,6 +662,30 @@ describe('ChatClient', () => {
         vi.unstubAllGlobals();
       }
     );
+
+    it('should return an empty response when the stream closes with no content and the query is done', async () => {
+      const client = new ChatClient(mockArkApiClient);
+      mockCreateQuery.mockResolvedValue({name: 'empty-done-q'});
+      mockGetQuery.mockResolvedValue({
+        status: {phase: 'done', response: {content: ''}},
+      });
+
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockResolvedValue(mockSSEResponse(['data: [DONE]\n\n']))
+      );
+
+      const result = await client.sendMessage(
+        'agent/a',
+        [{role: 'user', content: 'Hi'}],
+        {streamingEnabled: true},
+        vi.fn()
+      );
+
+      expect(result).toBe('');
+      expect(mockGetQuery).toHaveBeenCalledWith('empty-done-q');
+      vi.unstubAllGlobals();
+    });
 
     it('should fall back to pollResponse when fetch returns non-ok', async () => {
       const client = new ChatClient(mockArkApiClient);

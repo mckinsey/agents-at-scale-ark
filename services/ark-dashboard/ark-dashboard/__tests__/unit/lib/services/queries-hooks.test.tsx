@@ -311,6 +311,24 @@ describe('useGetQueryTrace', () => {
     expect(queriesService.getTrace).toHaveBeenCalledTimes(1);
   });
 
+  it('rejects a manual refetch without a query name', async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retryDelay: 0 } },
+    });
+    const { result } = renderHook(() => useGetQueryTrace(null), {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={queryClient}>
+          {children}
+        </QueryClientProvider>
+      ),
+    });
+
+    const refetched = await result.current.refetch();
+
+    expect(refetched.error).toEqual(new Error('Query name is required'));
+    expect(queriesService.getTrace).not.toHaveBeenCalled();
+  });
+
   it('does not fetch while disabled', () => {
     renderHook(() => useGetQueryTrace('q-1', false), {
       wrapper: createWrapper(),
