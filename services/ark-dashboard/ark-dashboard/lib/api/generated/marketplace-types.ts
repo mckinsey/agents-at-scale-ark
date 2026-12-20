@@ -21,6 +21,18 @@ export interface MarketplaceItem {
   createdAt: string;
   updatedAt: string;
   uis?: { url: string; label: string }[];
+  catalog?: MarketplaceItemCatalog;
+}
+
+export interface MarketplaceItemCatalog {
+  source: string;
+  sourceUrl?: string;
+  name: string;
+  type?: 'service' | 'agent' | 'demo' | 'executor';
+  chartPath?: string;
+  helmReleaseName?: string;
+  namespace?: string;
+  installArgs?: string[];
 }
 
 export type MarketplaceCategory =
