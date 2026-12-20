@@ -9,12 +9,15 @@ from datetime import datetime, timezone, timedelta
 import base64
 import json
 
+import bcrypt
+
 from kubernetes_asyncio.client.rest import ApiException
 
 from ark_api.services.api_keys import (
     APIKeyService,
     API_KEY_TYPE,
     API_KEY_ANNOTATION,
+    API_KEY_VERIFY_CACHE_MAX_ENTRIES,
     BCRYPT_MAX_INPUT_BYTES,
     DEFAULT_API_KEY_RETENTION_SECONDS,
     DEFAULT_API_KEY_REAPER_INTERVAL_SECONDS,
@@ -24,6 +27,10 @@ from ark_api.services.api_keys import (
 )
 from ark_api.utils.helpers import parse_iso_timestamp
 from ark_api.models.auth import APIKeyCreateRequest
+
+
+def _legacy_bcrypt_hash(secret_key):
+    return base64.b64encode(bcrypt.hashpw(secret_key.encode('utf-8'), bcrypt.gensalt())).decode('utf-8')
 
 
 class TestAPIKeyService(unittest.TestCase):
@@ -1075,7 +1082,7 @@ class TestAPIKeyRevocationAndVerification(unittest.IsolatedAsyncioTestCase):
     @patch('ark_api.services.api_keys.bcrypt.checkpw')
     @patch('ark_api.services.api_keys.logger')
     async def test_overlong_secret_is_rejected_without_bcrypt_or_error_log(self, mock_logger, mock_checkpw):
-        hashed = self.service._hash_secret_key("sk-ark-test-secret")
+        hashed = _legacy_bcrypt_hash("sk-ark-test-secret")
 
         result = self.service._verify_secret_key("x" * (BCRYPT_MAX_INPUT_BYTES + 1), hashed)
 
@@ -1173,6 +1180,7 @@ class TestVerifyApiKeyEventLoop(unittest.IsolatedAsyncioTestCase):
     def setUp(self, mock_get_context):
         mock_get_context.return_value = {"namespace": "test-namespace", "cluster": "test"}
         self.service = APIKeyService()
+        APIKeyService._reset_bcrypt_verify_cache()
 
     def _mock_secret(self, hashed):
         secret = Mock()
@@ -1193,7 +1201,7 @@ class TestVerifyApiKeyEventLoop(unittest.IsolatedAsyncioTestCase):
     async def test_verify_api_key_keeps_event_loop_responsive(self, mock_v1_api, mock_api_client):
         mock_api_client.return_value.__aenter__.return_value = AsyncMock()
         secret_key = "sk-ark-test-secret"
-        hashed = self.service._hash_secret_key(secret_key)
+        hashed = _legacy_bcrypt_hash(secret_key)
         mock_secret = self._mock_secret(hashed)
         mock_v1_api.return_value.read_namespaced_secret = AsyncMock(return_value=mock_secret)
         mock_v1_api.return_value.patch_namespaced_secret = AsyncMock(return_value=mock_secret)
@@ -1251,6 +1259,145 @@ class TestVerifyApiKeyEventLoop(unittest.IsolatedAsyncioTestCase):
 
         self.assertTrue(all(result is not None for result in results))
         self.assertEqual(peak, 1)
+
+
+class TestAPIKeyHashing(unittest.IsolatedAsyncioTestCase):
+    """New keys use SHA-256; bcrypt keys keep working, are migrated, and are cached until then."""
+
+    SECRET = "sk-ark-test-secret"
+
+    def setUp(self):
+        context_patcher = patch('ark_api.services.api_keys.get_context')
+        context_patcher.start().return_value = {"namespace": "test-namespace", "cluster": "test"}
+        self.addCleanup(context_patcher.stop)
+        self.service = APIKeyService()
+        APIKeyService._reset_bcrypt_verify_cache()
+
+        client_patcher = patch('ark_api.services.api_keys.create_api_client')
+        client_patcher.start().return_value.__aenter__.return_value = AsyncMock()
+        self.addCleanup(client_patcher.stop)
+
+        v1_patcher = patch('ark_api.services.api_keys.client.CoreV1Api')
+        self.v1 = v1_patcher.start().return_value
+        self.addCleanup(v1_patcher.stop)
+        self.v1.patch_namespaced_secret = AsyncMock()
+
+        last_used_patcher = patch.object(self.service, "_update_last_used", AsyncMock())
+        last_used_patcher.start()
+        self.addCleanup(last_used_patcher.stop)
+
+    def _stored(self, hashed, is_active="true"):
+        secret = Mock()
+        secret.type = "ark.mckinsey.com/api-key"
+        secret.metadata.uid = "test-uid-123"
+        secret.metadata.annotations = {
+            API_KEY_ANNOTATION: json.dumps({"name": "Test Key", "createdAt": "2024-01-01T00:00:00+00:00"})
+        }
+        secret.data = {
+            "public_key": base64.b64encode(b"pk-ark-test").decode(),
+            "secret_key_hash": base64.b64encode(hashed.encode()).decode(),
+            "is_active": base64.b64encode(is_active.encode()).decode(),
+        }
+        self.v1.read_namespaced_secret = AsyncMock(return_value=secret)
+
+    def _migration_patches(self):
+        return [
+            call.kwargs["body"] for call in self.v1.patch_namespaced_secret.await_args_list
+            if "stringData" in call.kwargs["body"]
+        ]
+
+    def test_new_keys_are_hashed_with_sha256(self):
+        hashed = self.service._hash_secret_key(self.SECRET)
+
+        self.assertTrue(hashed.startswith("sha256:"))
+        self.assertTrue(self.service._verify_secret_key(self.SECRET, hashed))
+        self.assertFalse(self.service._verify_secret_key("sk-ark-wrong", hashed))
+
+    async def test_sha256_key_verifies_without_bcrypt_or_migration(self):
+        self._stored(self.service._hash_secret_key(self.SECRET))
+
+        with patch('ark_api.services.api_keys.bcrypt.checkpw') as checkpw:
+            result = await self.service.verify_api_key("pk-ark-test", self.SECRET)
+
+        self.assertIsNotNone(result)
+        checkpw.assert_not_called()
+        self.assertEqual(self._migration_patches(), [])
+
+    async def test_bcrypt_key_still_verifies_and_is_migrated_to_sha256(self):
+        self._stored(_legacy_bcrypt_hash(self.SECRET))
+
+        result = await self.service.verify_api_key("pk-ark-test", self.SECRET)
+
+        self.assertIsNotNone(result)
+        self.assertEqual(
+            self._migration_patches(),
+            [{"stringData": {"secret_key_hash": self.service._hash_secret_key(self.SECRET)}}],
+        )
+
+    async def test_wrong_secret_for_bcrypt_key_is_rejected_and_not_migrated(self):
+        self._stored(_legacy_bcrypt_hash(self.SECRET))
+
+        result = await self.service.verify_api_key("pk-ark-test", "sk-ark-wrong")
+
+        self.assertIsNone(result)
+        self.assertEqual(self._migration_patches(), [])
+
+    async def test_failed_migration_does_not_fail_authentication(self):
+        self._stored(_legacy_bcrypt_hash(self.SECRET))
+        self.v1.patch_namespaced_secret = AsyncMock(side_effect=ApiException(status=403))
+
+        result = await self.service.verify_api_key("pk-ark-test", self.SECRET)
+
+        self.assertIsNotNone(result)
+
+    async def test_repeat_bcrypt_check_is_served_from_cache(self):
+        self._stored(_legacy_bcrypt_hash(self.SECRET))
+        self.v1.patch_namespaced_secret = AsyncMock(side_effect=ApiException(status=403))
+
+        with patch('ark_api.services.api_keys.bcrypt.checkpw', wraps=bcrypt.checkpw) as checkpw:
+            first = await self.service.verify_api_key("pk-ark-test", self.SECRET)
+            second = await self.service.verify_api_key("pk-ark-test", self.SECRET)
+
+        self.assertIsNotNone(first)
+        self.assertIsNotNone(second)
+        self.assertEqual(checkpw.call_count, 1)
+
+    async def test_cache_disabled_with_zero_ttl(self):
+        self._stored(_legacy_bcrypt_hash(self.SECRET))
+        self.v1.patch_namespaced_secret = AsyncMock(side_effect=ApiException(status=403))
+
+        with patch.dict('os.environ', {"API_KEY_VERIFY_CACHE_TTL_SECONDS": "0"}), \
+                patch('ark_api.services.api_keys.bcrypt.checkpw', wraps=bcrypt.checkpw) as checkpw:
+            await self.service.verify_api_key("pk-ark-test", self.SECRET)
+            await self.service.verify_api_key("pk-ark-test", self.SECRET)
+
+        self.assertEqual(checkpw.call_count, 2)
+
+    async def test_wrong_secret_is_not_served_from_cache(self):
+        self._stored(_legacy_bcrypt_hash(self.SECRET))
+        self.v1.patch_namespaced_secret = AsyncMock(side_effect=ApiException(status=403))
+
+        await self.service.verify_api_key("pk-ark-test", self.SECRET)
+        result = await self.service.verify_api_key("pk-ark-test", "sk-ark-wrong")
+
+        self.assertIsNone(result)
+
+    async def test_revoked_key_is_rejected_even_when_cached(self):
+        hashed = _legacy_bcrypt_hash(self.SECRET)
+        self._stored(hashed)
+        self.v1.patch_namespaced_secret = AsyncMock(side_effect=ApiException(status=403))
+        self.assertIsNotNone(await self.service.verify_api_key("pk-ark-test", self.SECRET))
+
+        self._stored(hashed, is_active="false")
+
+        self.assertIsNone(await self.service.verify_api_key("pk-ark-test", self.SECRET))
+
+    def test_cache_is_bounded(self):
+        now = datetime.now(timezone.utc)
+        for i in range(API_KEY_VERIFY_CACHE_MAX_ENTRIES + 10):
+            self.service._remember_bcrypt_verification((f"hash-{i}", "secret"), now + timedelta(minutes=5), now)
+
+        self.assertEqual(len(APIKeyService._bcrypt_verify_cache), API_KEY_VERIFY_CACHE_MAX_ENTRIES)
 
 
 if __name__ == '__main__':

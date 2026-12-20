@@ -19,7 +19,7 @@ The authentication system consists of several key components:
 - **API Key Management**: Create, manage, and revoke API keys for service-to-service communication
 - **HTTP Basic Authentication**: Secure authentication using API key credentials
 - **Flexible Authentication Modes**: Support for OIDC-only, API key-only, or hybrid authentication
-- **Kubernetes Secret Storage**: API keys stored securely as Kubernetes secrets with bcrypt hashing
+- **Kubernetes Secret Storage**: API keys stored as Kubernetes secrets, with only a hash of the secret key kept
 
 ## Architecture
 
@@ -426,7 +426,7 @@ DELETE /v1/api-keys/{public_key}
 
 ### Security Considerations
 
-- **Secret Key Storage**: Secret keys are hashed using bcrypt before storage in Kubernetes secrets
+- **Secret Key Storage**: Secret keys are hashed with SHA-256 before storage in Kubernetes secrets. Secret keys are long random tokens, not passwords a person chose, so a fast hash is as hard to guess as a slow one, and checking it doesn't limit how many requests ark-api can serve. Keys created before this change were hashed with bcrypt. They keep working, and ark-api replaces their hash with a SHA-256 one the first time each key is used. Until then, a successful bcrypt check is remembered for `API_KEY_VERIFY_CACHE_TTL_SECONDS` (default 300) so repeat requests skip it. Set it to `0` to turn this off. The key itself is still looked up on every request, so revoking it takes effect immediately.
 - **Single Display**: Secret keys are shown only once during creation - store them securely
 - **Namespace Isolation**: API keys are namespace-scoped for multi-tenant security
 - **Tenant Isolation**: Each tenant's API keys are isolated (cannot access other tenants' keys)
