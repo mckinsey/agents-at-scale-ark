@@ -44,7 +44,6 @@ vi.mock('@/lib/analytics/utils', () => ({
 
 const mockStreamChatResponse = vi.fn();
 const mockStartStreamChatResponse = vi.fn();
-const mockStreamQueryStatus = vi.fn();
 const mockSubmitChatQuery = vi.fn();
 const mockGetQueryResult = vi.fn();
 const mockGetQuery = vi.fn();
@@ -62,11 +61,20 @@ vi.mock('@/lib/services/agents', () => ({
 }));
 
 vi.mock('@/lib/services', () => ({
+  queryWatchService: {
+    open: () => ({
+      wait: (fallbackMs: number) =>
+        new Promise<boolean>(resolve =>
+          setTimeout(() => resolve(false), fallbackMs),
+        ),
+      isLive: () => false,
+      close: vi.fn(),
+    }),
+  },
   chatService: {
     streamChatResponse: (...args: unknown[]) => mockStreamChatResponse(...args),
     startStreamChatResponse: (...args: unknown[]) =>
       mockStartStreamChatResponse(...args),
-    streamQueryStatus: (...args: unknown[]) => mockStreamQueryStatus(...args),
     submitChatQuery: (...args: unknown[]) => mockSubmitChatQuery(...args),
     getQueryResult: (...args: unknown[]) => mockGetQueryResult(...args),
     getQuery: (...args: unknown[]) => mockGetQuery(...args),
@@ -180,7 +188,6 @@ describe('useChatSession', () => {
       const chunks = mockStreamChatResponse(...args);
       return Promise.resolve({ queryName: 'test-query', chunks });
     });
-    mockStreamQueryStatus.mockResolvedValue(() => {});
     mockResolveMemoryNotice.mockResolvedValue({settled: true, notice: null});
     mockGetQuery.mockResolvedValue({ status: { phase: 'done' } });
   });

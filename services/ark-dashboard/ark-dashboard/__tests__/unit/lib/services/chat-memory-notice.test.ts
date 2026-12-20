@@ -7,6 +7,7 @@ import {
   hasMemoryCondition,
   type QueryDetailResponse,
 } from '@/lib/services/chat';
+import { queryWatchService } from '@/lib/services/query-watch';
 
 vi.mock('@/lib/api/client', () => ({
   apiClient: {
@@ -382,5 +383,48 @@ describe('chatService.resolveMemoryNotice', () => {
     await chatService.resolveMemoryNotice('default', 'chat-query-1', 4, 0);
 
     expect(apiClient.get).toHaveBeenCalledTimes(4);
+  });
+});
+
+describe('chatService.resolveMemoryNotice with a live watch', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  function liveWatch(changes: boolean[]) {
+    const close = vi.fn();
+    const wait = vi.fn(async () => changes.shift() ?? false);
+    vi.spyOn(queryWatchService, 'open').mockReturnValue({
+      wait,
+      isLive: () => true,
+      close,
+    });
+    return { wait, close };
+  }
+
+  it('reads the query again only when it changed', async () => {
+    const watch = liveWatch([false, false, true]);
+    vi.mocked(apiClient.get)
+      .mockResolvedValueOnce(query({ phase: 'running' }))
+      .mockResolvedValueOnce(query({ phase: 'done', conditions: HEALTHY_CONDITIONS }));
+
+    const lookup = await chatService.resolveMemoryNotice('default', 'chat-query-1', 6, 500);
+
+    expect(lookup).toEqual({ settled: true, notice: null });
+    expect(apiClient.get).toHaveBeenCalledTimes(2);
+    expect(watch.wait).toHaveBeenCalledWith(500, 500);
+    expect(watch.close).toHaveBeenCalled();
+  });
+
+  it('stays unsettled without extra reads when nothing changes', async () => {
+    const watch = liveWatch([]);
+    vi.mocked(apiClient.get).mockResolvedValue(query({ phase: 'running' }));
+
+    const lookup = await chatService.resolveMemoryNotice('default', 'chat-query-1', 6, 500);
+
+    expect(lookup).toEqual({ settled: false, notice: null });
+    expect(apiClient.get).toHaveBeenCalledTimes(1);
+    expect(watch.wait).toHaveBeenCalledTimes(5);
+    expect(watch.close).toHaveBeenCalled();
   });
 });

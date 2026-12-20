@@ -13,16 +13,12 @@ type QueryListResponse = components['schemas']['QueryListResponse'];
 
 const ACTIVE_QUERIES_POLL_INTERVAL_MS = 5000;
 
+const isActivePhase = (phase: unknown) =>
+  typeof phase !== 'string' ||
+  (NON_TERMINAL_QUERY_STATUS_PHASES as readonly string[]).includes(phase);
+
 const hasActiveQueries = (data: QueryListResponse | undefined) =>
-  Boolean(
-    data?.items.some(query => {
-      const phase = query.status?.phase;
-      return (
-        typeof phase !== 'string' ||
-        (NON_TERMINAL_QUERY_STATUS_PHASES as readonly string[]).includes(phase)
-      );
-    }),
-  );
+  Boolean(data?.items.some(query => isActivePhase(query.status?.phase)));
 
 export const LIST_ALL_QUERIES_QUERY_KEY = 'list-all-queries';
 
@@ -52,8 +48,10 @@ export function useGetQuery(queryName: string | null | undefined, enabled = true
       return queriesService.get(namespace, queryName);
     },
     enabled: enabled && !!queryName && Boolean(namespace),
-    // Refetch to catch phase changes
-    refetchInterval: 5000,
+    refetchInterval: query =>
+      isActivePhase(query.state.data?.status?.phase)
+        ? ACTIVE_QUERIES_POLL_INTERVAL_MS
+        : false,
   });
 }
 

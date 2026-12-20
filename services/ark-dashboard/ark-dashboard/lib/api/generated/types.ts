@@ -1601,6 +1601,32 @@ export interface paths {
         patch: operations["cancel_query_v1_queries__query_name__cancel_patch"];
         trace?: never;
     };
+    "/v1/queries/{query_name}/watch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Watch Query Status
+         * @description Stream a query's status as Server-Sent Events until it reaches a terminal phase.
+         *
+         *     Sends a `status` event with the query on connect and on every change, then
+         *     a `final` event with the terminal query, and closes the stream. An `error`
+         *     event ends the stream early; clients should then fall back to polling
+         *     `GET /v1/queries/{query_name}`. A comment line is sent every 15 seconds so
+         *     proxies keep an idle stream open.
+         */
+        get: operations["watch_query_status_v1_queries__query_name__watch_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/resources/access-review": {
         parameters: {
             query?: never;
@@ -8710,6 +8736,38 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["QueryDetailResponse"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    watch_query_status_v1_queries__query_name__watch_get: {
+        parameters: {
+            query?: {
+                /** @description Namespace for this request (defaults to current context) */
+                namespace?: string | null;
+            };
+            header?: never;
+            path: {
+                query_name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
