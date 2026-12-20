@@ -3,7 +3,7 @@ import importlib.metadata
 
 from fastapi import APIRouter
 from kubernetes_asyncio import client
-from ark_sdk.k8s import create_api_client
+from ...core.k8s_clients import create_api_client
 
 from ark_api.models.system_info import SystemInfo
 from . import argo_server

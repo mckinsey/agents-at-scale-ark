@@ -8,7 +8,7 @@ from ark_sdk.models.a2_a_server_v1prealpha1_spec import A2AServerV1prealpha1Spec
 from ark_sdk.impersonation import ImpersonationConfig
 from ark_sdk.secret_scope import SecretScope
 
-from ark_sdk.client import with_ark_client
+from ...core.k8s_clients import with_ark_client
 
 from ...auth.dependencies import get_impersonation_config
 from ...auth.secret_scope import get_secret_scope

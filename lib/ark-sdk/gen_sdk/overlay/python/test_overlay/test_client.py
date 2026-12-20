@@ -11,6 +11,7 @@ that part.
 import http.server
 import threading
 import unittest
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 from ark_sdk.client import close_ark_client, with_ark_client
@@ -265,26 +266,123 @@ class TestWithArkClientClosesClient(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all(r.api_client.closed == 1 for r in second.resources))
 
 
-class TestPerCallClientsAreReleased(unittest.TestCase):
-    """get/list/list_page build a fresh ApiClient per call to avoid stale reads.
-    Those are the highest-volume clients in ark-api, and close_ark_client never
-    sees them, so each method has to release its own."""
+class TestReadMethodsReuseTheResourceClient(unittest.TestCase):
+    """get/list/list_page go through the resource client's own ApiClient, so
+    repeated reads reuse its pooled connection instead of opening a new one."""
 
-    def test_read_methods_release_their_fresh_client(self):
-        import inspect
+    def setUp(self):
+        patcher = patch("ark_sdk.versions.init_k8s")
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
+    def _resource_client(self, **kwargs):
         from ark_sdk.versions import ARKResourceClient
 
-        for name in ("get", "list", "list_page"):
-            with self.subTest(method=name):
-                source = inspect.getsource(getattr(ARKResourceClient, name))
-                self.assertIn("fresh_api_client = self._configured_api_client()", source)
-                self.assertIn("release_api_client(fresh_api_client)", source)
-                self.assertNotIn(
-                    "fresh_api_client.close()",
-                    source,
-                    "close() alone leaves the pooled socket open",
-                )
+        resource_client = ARKResourceClient(
+            api_version="ark.mckinsey.com/v1alpha1",
+            kind="Agent",
+            plural="agents",
+            model_class=dict,
+            namespace="default",
+            **kwargs,
+        )
+        resource_client.custom_api = MagicMock()
+        resource_client._dict_to_model = lambda data: data
+        self.addCleanup(close_ark_client, SimpleNamespace(resource=resource_client))
+        return resource_client
+
+    def test_read_methods_do_not_build_a_new_api_client(self):
+        resource_client = self._resource_client()
+        resource_client.custom_api.list_namespaced_custom_object.return_value = {"items": [], "metadata": {}}
+        resource_client.custom_api.get_namespaced_custom_object.return_value = {}
+
+        with patch("ark_sdk.versions.create_sync_api_client") as create:
+            resource_client.get("a")
+            resource_client.list()
+            resource_client.list_page(limit=10)
+
+        create.assert_not_called()
+        self.assertEqual(resource_client.custom_api.list_namespaced_custom_object.call_count, 2)
+
+    def test_owns_the_api_client_it_builds(self):
+        self.assertTrue(self._resource_client().owns_api_client)
+
+    def test_uses_a_caller_owned_api_client(self):
+        shared = MagicMock()
+        resource_client = self._resource_client(api_client=shared)
+
+        self.assertIs(resource_client.api_client, shared)
+        self.assertFalse(resource_client.owns_api_client)
+
+    def test_rejects_headers_with_a_caller_owned_api_client(self):
+        from ark_sdk.versions import ARKResourceClient
+
+        with self.assertRaises(ValueError):
+            ARKResourceClient(
+                api_version="ark.mckinsey.com/v1alpha1",
+                kind="Agent",
+                plural="agents",
+                model_class=dict,
+                default_headers={"Impersonate-User": "jane"},
+                api_client=MagicMock(),
+            )
+
+
+class TestSharedApiClient(unittest.TestCase):
+    """A caller-owned ApiClient is shared by every resource client and survives
+    close_ark_client, so a pool can reuse it across requests."""
+
+    def setUp(self):
+        patcher = patch("ark_sdk.versions.init_k8s")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_every_resource_client_shares_it(self):
+        from ark_sdk.client import get_client
+
+        shared = FakeApiClient()
+        ark_client = get_client("default", "v1alpha1", api_client=shared)
+
+        resource_clients = [v for v in vars(ark_client).values() if hasattr(v, "api_client")]
+        self.assertGreater(len(resource_clients), 1)
+        self.assertTrue(all(r.api_client is shared for r in resource_clients))
+
+    def test_close_ark_client_leaves_it_open(self):
+        from ark_sdk.client import get_client
+
+        shared = FakeApiClient()
+        ark_client = get_client("default", "v1alpha1", api_client=shared)
+
+        close_ark_client(ark_client)
+
+        self.assertEqual(shared.closed, 0)
+
+    def test_secrets_client_keeps_the_impersonation_headers(self):
+        from ark_sdk.client import get_client
+        from ark_sdk.impersonation import ImpersonationConfig
+
+        ark_client = get_client(
+            "default", "v1alpha1", ImpersonationConfig(username="jane", groups=["team-a"]), api_client=FakeApiClient()
+        )
+
+        self.assertEqual(
+            ark_client.secrets.default_headers,
+            {"Impersonate-User": "jane", "Impersonate-Group": ["team-a"]},
+        )
+        self.assertIsNone(ark_client.agents.default_headers)
+
+
+class TestWithArkClientSharedApiClient(unittest.IsolatedAsyncioTestCase):
+
+    @patch("ark_sdk.client.get_client")
+    async def test_passes_it_through(self, mock_get_client):
+        mock_get_client.return_value = FakeArkClient()
+        shared = MagicMock()
+
+        async with with_ark_client("default", "v1alpha1", api_client=shared):
+            pass
+
+        self.assertIs(mock_get_client.call_args.kwargs["api_client"], shared)
 
 
 class TestRealClientShape(unittest.TestCase):

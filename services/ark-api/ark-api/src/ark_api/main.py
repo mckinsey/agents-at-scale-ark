@@ -30,6 +30,7 @@ from .api.v1.a2a_gateway import get_a2a_manager
 from .services.api_keys import start_api_key_reaper
 from .services.readiness import start_readiness_monitor
 from ark_sdk.k8s import init_k8s
+from .core.k8s_clients import close_client_pool, get_client_pool
 
 # Emit one Impersonate-Group header per group so group-based RBAC works for
 # users in more than one group. Also auto-applied when ark_sdk.k8s is imported;
@@ -101,6 +102,7 @@ async def lifespan(app: FastAPI):
 
     set_default_user_agent("ArkAPI")
     await init_k8s()
+    get_client_pool()
     logger.info("Kubernetes clients initialized")
 
     readiness_task = start_readiness_monitor()
@@ -127,6 +129,8 @@ async def lifespan(app: FastAPI):
     
     # Shutdown A2A manager
     await a2a_manager.shutdown()
+
+    await close_client_pool()
 
 
 app = FastAPI(
