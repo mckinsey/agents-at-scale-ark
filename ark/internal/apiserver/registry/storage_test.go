@@ -240,6 +240,74 @@ func TestGenericStorage_Get_NotFound(t *testing.T) {
 	if err == nil {
 		t.Error("expected error for nonexistent object")
 	}
+	if !apierrors.IsNotFound(err) {
+		t.Errorf("expected NotFound, got %v", err)
+	}
+}
+
+func TestGenericStorage_Get_NonNotFoundError(t *testing.T) {
+	t.Parallel()
+	gs, backend := newTestStorage()
+	ctx := contextWithNamespace(testNS())
+
+	backend.err = errors.New("connection refused")
+
+	_, err := gs.Get(ctx, testAgentName, &metav1.GetOptions{})
+	if err == nil {
+		t.Fatal("expected error for backend failure")
+	}
+	if apierrors.IsNotFound(err) {
+		t.Error("transient backend error must not be mapped to NotFound")
+	}
+	if !apierrors.IsInternalError(err) {
+		t.Errorf("expected InternalError, got %v", err)
+	}
+}
+
+func TestGenericStorage_Update_NonNotFoundError(t *testing.T) {
+	t.Parallel()
+	gs, backend := newTestStorage()
+	ctx := contextWithNamespace(testNS())
+
+	backend.err = errors.New("connection refused")
+
+	agent := &arkv1alpha1.Agent{}
+	agent.Name = testAgentName
+	updater := &simpleUpdatedObjectInfo{obj: agent}
+
+	_, _, err := gs.Update(ctx, testAgentName, updater, nil, nil, false, &metav1.UpdateOptions{})
+	if err == nil {
+		t.Fatal("expected error for backend failure")
+	}
+	if apierrors.IsNotFound(err) {
+		t.Error("transient backend error must not be mapped to NotFound")
+	}
+	if !apierrors.IsInternalError(err) {
+		t.Errorf("expected InternalError, got %v", err)
+	}
+}
+
+func TestGenericStorage_Update_ForceCreate_NonNotFoundError(t *testing.T) {
+	t.Parallel()
+	gs, backend := newTestStorage()
+	ctx := contextWithNamespace(testNS())
+
+	backend.err = errors.New("connection refused")
+
+	agent := &arkv1alpha1.Agent{}
+	agent.Name = testAgentName
+	updater := &simpleUpdatedObjectInfo{obj: agent}
+
+	_, _, err := gs.Update(ctx, testAgentName, updater, nil, nil, true, &metav1.UpdateOptions{})
+	if err == nil {
+		t.Fatal("expected error for backend failure")
+	}
+	if apierrors.IsNotFound(err) {
+		t.Error("transient backend error with forceAllowCreate must not be mapped to NotFound")
+	}
+	if !apierrors.IsInternalError(err) {
+		t.Errorf("expected InternalError, got %v", err)
+	}
 }
 
 func TestGenericStorage_List(t *testing.T) {
