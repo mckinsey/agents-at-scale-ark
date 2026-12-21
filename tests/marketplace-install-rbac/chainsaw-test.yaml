@@ -8,12 +8,14 @@ spec:
     The chart refuses to render them without the ValidatingAdmissionPolicy
     API. Only the listed installers may create marketplaceinstalls. The
     installer service account is admin of its namespace but cannot change
-    the Namespace, and only ark-api can impersonate it or hold the install
-    lock. The namespace policy stops anyone else from running workloads or
-    minting tokens as that service account, and stops helm inside the install
-    pod from granting RBAC beyond the chart's own Roles or creating reserved
-    Secrets. The protection holds across upgrades, rollback, uninstall and
-    reinstall.
+    the Namespace. The installer policy lets only ark-api start the install
+    Job as that service account, keeps everyone else from running workloads
+    or creating token Secrets with it, and stops helm inside the install pod
+    from granting RBAC beyond the chart's own Roles or creating reserved
+    Secrets. Only ark-api may hold the install lock. The identity policy lets
+    the installer write only from the install pod, lets only the kubelet
+    request its tokens, and refuses exec and attach on install pods. The
+    protection holds across upgrades, rollback, uninstall and reinstall.
   timeouts:
     exec: 180s
 
@@ -71,7 +73,7 @@ spec:
         content: |
           helm uninstall ark-tenant --namespace "$NAMESPACE" --wait --timeout=120s || true
           kubectl delete validatingadmissionpolicybinding,validatingadmissionpolicy \
-            "ark-marketplace-installer-sa-$NAMESPACE-bootstrap" --ignore-not-found
+            "ark-marketplace-installer-sa-$NAMESPACE-bootstrap" "ark-marketplace-installer-identity-$NAMESPACE-bootstrap" --ignore-not-found
         env:
         - name: NAMESPACE
           value: ($namespace)
@@ -81,7 +83,8 @@ spec:
     - script:
         content: |
           set -eu
-          for n in "ark-marketplace-installer-sa-$NAMESPACE" "ark-marketplace-installer-sa-$NAMESPACE-bootstrap"; do
+          for n in "ark-marketplace-installer-sa-$NAMESPACE" "ark-marketplace-installer-sa-$NAMESPACE-bootstrap" \
+            "ark-marketplace-installer-identity-$NAMESPACE" "ark-marketplace-installer-identity-$NAMESPACE-bootstrap"; do
             kubectl get validatingadmissionpolicy "$n" -o json | jq -e --arg ns "$NAMESPACE" '
               .spec.failurePolicy == "Fail" and
               ((.spec.matchConstraints.excludeResourceRules // []) | length) == 0 and
@@ -126,6 +129,16 @@ spec:
             -p '{"spec":{"jobTemplate":{"spec":{"template":{"spec":{"serviceAccountName":"ark-marketplace-installer"}}}}}}'
           sed 's/ark-marketplace-installer/default/' "$W/job.yaml" | kubectl -n "$NAMESPACE" --as carol create -f -
           kubectl -n "$NAMESPACE" wait job/uses-installer --for=condition=Complete --timeout=120s
+          I="system:serviceaccount:$NAMESPACE:ark-marketplace-installer"
+          A="system:serviceaccount:default:ark-api-sa"
+          ONLY_ARK_API="only ark-api may start the install Job as ark-marketplace-installer"
+          for f in job deployment token-secret; do
+            denied_saying "$P" "$ONLY_ARK_API" kubectl -n "$NAMESPACE" --as "$I" create --dry-run=server -f "$W/$f.yaml"
+          done
+          denied_saying "$P" "$ONLY_ARK_API" kubectl -n "$NAMESPACE" --as carol create -f "$W/job.yaml"
+          denied_saying "$P" "$ONLY_ARK_API" kubectl -n "$NAMESPACE" --as "$A" create -f "$W/job.yaml"
+          sed 's/{name: uses-installer}/{name: ark-api-default}/; s/ark-marketplace-installer/default/' "$W/job.yaml" \
+            | denied_saying "$P" "ark-api may only start Jobs that run as ark-marketplace-installer" kubectl -n "$NAMESPACE" --as "$A" create -f -
           echo ok
         env:
         - name: NAMESPACE
@@ -157,7 +170,7 @@ spec:
         content: |
           helm uninstall ark-tenant --namespace "$NAMESPACE-b" --wait --timeout=120s || true
           kubectl delete validatingadmissionpolicybinding,validatingadmissionpolicy \
-            "ark-marketplace-installer-sa-$NAMESPACE-b-bootstrap" --ignore-not-found
+            "ark-marketplace-installer-sa-$NAMESPACE-b-bootstrap" "ark-marketplace-installer-identity-$NAMESPACE-b-bootstrap" --ignore-not-found
           kubectl delete namespace "$NAMESPACE-b" --ignore-not-found --wait=false
         env:
         - name: NAMESPACE
@@ -204,31 +217,27 @@ spec:
         - name: NAMESPACE
           value: ($namespace)
 
-  - name: impersonated-install-job
+  - name: install-job
     try:
     - script:
         timeout: 240s
         content: |
           set -eu
-          I="system:serviceaccount:$NAMESPACE:ark-marketplace-installer"
-          for j in install-ok install-orphan install-background; do
+          A="system:serviceaccount:default:ark-api-sa"
+          for j in marketplace-install-ok marketplace-install-orphan marketplace-install-background; do
             sed "s/{name: uses-installer}/{name: $j}/" manifests/installer-workloads/job.yaml \
-              | kubectl -n "$NAMESPACE" --as "$I" create -f -
+              | kubectl -n "$NAMESPACE" --as "$A" create -f -
           done
-          for j in install-ok install-orphan install-background; do
+          for j in marketplace-install-ok marketplace-install-orphan marketplace-install-background; do
             kubectl -n "$NAMESPACE" wait "job/$j" --for=condition=Complete --timeout=120s
           done
-          sed -e 's/{name: uses-installer}/{name: installer-running}/' -e 's/replicas: 0/replicas: 1/' \
-            manifests/installer-workloads/deployment.yaml | kubectl -n "$NAMESPACE" --as "$I" create -f -
-          kubectl -n "$NAMESPACE" rollout status deployment/installer-running --timeout=120s
-          kubectl -n "$NAMESPACE" delete deployment installer-running --cascade=foreground --wait --timeout=60s
-          kubectl -n "$NAMESPACE" delete job install-orphan --cascade=orphan --wait --timeout=60s
-          kubectl -n "$NAMESPACE" delete job install-background --cascade=background --wait --timeout=60s
+          kubectl -n "$NAMESPACE" delete job marketplace-install-orphan --cascade=orphan --wait --timeout=60s
+          kubectl -n "$NAMESPACE" --as "$A" delete job marketplace-install-background --cascade=background --wait --timeout=60s
           for _ in $(seq 1 60); do
-            refs=$(kubectl -n "$NAMESPACE" get pods -l job-name=install-orphan -o jsonpath='{.items[*].metadata.ownerReferences}')
-            left=$(kubectl -n "$NAMESPACE" get pods -l job-name=install-background -o name)
+            refs=$(kubectl -n "$NAMESPACE" get pods -l job-name=marketplace-install-orphan -o jsonpath='{.items[*].metadata.ownerReferences}')
+            left=$(kubectl -n "$NAMESPACE" get pods -l job-name=marketplace-install-background -o name)
             if [ -z "$refs" ] && [ -z "$left" ]; then
-              kubectl -n "$NAMESPACE" delete pods -l job-name=install-orphan --wait --timeout=60s
+              kubectl -n "$NAMESPACE" delete pods -l job-name=marketplace-install-orphan --wait --timeout=60s
               echo ok
               exit 0
             fi
@@ -260,19 +269,70 @@ spec:
           expect_can true "$A" "$NAMESPACE" coordination.k8s.io leases delete marketplace-install-lock
           expect_can false "$A" "$NAMESPACE" coordination.k8s.io leases delete other-lease
           expect_can false "$A" "$NAMESPACE" apps deployments create
-          denied "$P" kubectl -n "$NAMESPACE" --as "$I" create -f manifests/lock-lease.yaml
+          expect_can true "$A" "$NAMESPACE" batch jobs create
+          expect_can true "$A" "$NAMESPACE" batch jobs delete
+          expect_can false "$A" "$NAMESPACE" batch jobs update
+          expect_can true "$A" "$NAMESPACE" "" events create
+          expect_can false "$A" "$NAMESPACE-b" batch jobs create
+          X="--as-user-extra=authentication.kubernetes.io/pod-name=install-pod"
+          denied "$P" kubectl -n "$NAMESPACE" --as "$I" "$X" create -f manifests/lock-lease.yaml
           denied "$P" kubectl -n "$NAMESPACE" create -f manifests/lock-lease.yaml
           kubectl -n "$NAMESPACE" --as "$A" create -f manifests/lock-lease.yaml
-          denied "$P" kubectl -n "$NAMESPACE" --as "$I" annotate lease marketplace-install-lock x=y
-          denied "$P" kubectl -n "$NAMESPACE" --as "$I" delete lease marketplace-install-lock
-          denied "$P" kubectl -n "$NAMESPACE" --as "$I" delete --raw "/apis/coordination.k8s.io/v1/namespaces/$NAMESPACE/leases"
+          denied "$P" kubectl -n "$NAMESPACE" delete --raw "/apis/coordination.k8s.io/v1/namespaces/$NAMESPACE/leases"
+          denied "$P" kubectl -n "$NAMESPACE" --as "$I" "$X" annotate lease marketplace-install-lock x=y
+          denied "$P" kubectl -n "$NAMESPACE" --as "$I" "$X" delete lease marketplace-install-lock
+          denied "$P" kubectl -n "$NAMESPACE" --as "$I" "$X" delete --raw "/apis/coordination.k8s.io/v1/namespaces/$NAMESPACE/leases"
           kubectl -n "$NAMESPACE" --as "$A" get lease marketplace-install-lock -o json \
             | jq '.spec.holderIdentity = "ark-api"' | kubectl -n "$NAMESPACE" --as "$A" replace -f -
           kubectl -n "$NAMESPACE" --as "$A" delete lease marketplace-install-lock
           sed 's/name: marketplace-install-lock/name: other-lease/' manifests/lock-lease.yaml \
-            | kubectl -n "$NAMESPACE" --as "$I" create -f -
-          kubectl -n "$NAMESPACE" --as "$I" annotate lease other-lease x=y
-          kubectl -n "$NAMESPACE" --as "$I" delete lease other-lease
+            | kubectl -n "$NAMESPACE" --as "$I" "$X" create -f -
+          kubectl -n "$NAMESPACE" --as "$I" "$X" annotate lease other-lease x=y
+          kubectl -n "$NAMESPACE" --as "$I" "$X" delete lease other-lease
+          echo ok
+        env:
+        - name: NAMESPACE
+          value: ($namespace)
+
+  - name: installer-identity
+    try:
+    - script:
+        timeout: 180s
+        content: |
+          set -eu
+          . manifests/expect.sh
+          Q="ark-marketplace-installer-identity-$NAMESPACE"
+          I="system:serviceaccount:$NAMESPACE:ark-marketplace-installer"
+          WRITE="ark-marketplace-installer may write only from the install pod"
+          denied_saying "$Q" "$WRITE" kubectl -n "$NAMESPACE" --as "$I" create configmap identity-probe --from-literal=a=b
+          denied_saying "$Q" "$WRITE" kubectl -n "$NAMESPACE" --as "$I" create -f manifests/install-pod/role-secret-read.yaml
+          denied_saying "$Q" "$WRITE" kubectl -n "$NAMESPACE" --as "$I" create rolebinding identity-admin --clusterrole=admin --user=erin
+          denied_saying "$Q" "$WRITE" kubectl -n "$NAMESPACE" --as "$I" delete role ark-tenant-role
+          denied_saying "$Q" "$WRITE" kubectl -n "$NAMESPACE" --as "$I" label role ark-tenant-role identity=probe
+          kubectl -n "$NAMESPACE" --as "$I" create configmap identity-probe --from-literal=a=b --dry-run=server
+          kubectl -n "$NAMESPACE" --as "$I" create -f manifests/install-pod/role-secret-read.yaml --dry-run=server
+          kubectl -n "$NAMESPACE" --as "$I" get jobs,roles,rolebindings >/dev/null
+          kubectl -n "$NAMESPACE" --as "$I" --as-user-extra authentication.kubernetes.io/pod-name=install-pod \
+            create configmap identity-from-pod --from-literal=a=b
+          kubectl -n "$NAMESPACE" delete configmap identity-from-pod
+          kubectl -n "$NAMESPACE" create rolebinding identity-erin --clusterrole=edit --user=erin
+          denied_saying "$Q" "only the kubelet may request tokens for ark-marketplace-installer" \
+            kubectl -n "$NAMESPACE" --as erin create token ark-marketplace-installer
+          kubectl -n "$NAMESPACE" --as erin create token default >/dev/null
+          denied_saying "$Q" "only the kubelet may request tokens for ark-marketplace-installer" \
+            kubectl -n "$NAMESPACE" --as system:kube-controller-manager --as-group system:masters create token ark-marketplace-installer
+          kubectl -n "$NAMESPACE" create -f manifests/identity-pods.yaml
+          kubectl -n "$NAMESPACE" wait pod/marketplace-install-probe pod/identity-other --for=condition=Ready --timeout=120s
+          EXEC="nobody may exec into, attach to or add ephemeral containers to a marketplace install pod"
+          denied_saying "$Q" "$EXEC" kubectl -n "$NAMESPACE" --as erin exec marketplace-install-probe -- true
+          denied_saying "$Q" "$EXEC" kubectl -n "$NAMESPACE" exec marketplace-install-probe -- true
+          denied_saying "$Q" "$EXEC" kubectl -n "$NAMESPACE" debug marketplace-install-probe --image=curlimages/curl:8.11.1 -- true
+          kubectl -n "$NAMESPACE" --as erin exec identity-other -- true
+          kubectl -n "$NAMESPACE" debug identity-other --image=curlimages/curl:8.11.1 -- true
+          denied_saying "$Q" "$WRITE" kubectl -n "$NAMESPACE" --as "$I" exec identity-other -- true
+          denied_saying "$Q" "$WRITE" kubectl --as "$I" get --raw "/api/v1/namespaces/$NAMESPACE/pods/identity-other/proxy/"
+          kubectl -n "$NAMESPACE" delete -f manifests/identity-pods.yaml --wait=false
+          kubectl -n "$NAMESPACE" delete rolebinding identity-erin
           echo ok
         env:
         - name: NAMESPACE
@@ -295,8 +355,8 @@ spec:
           B=manifests/install-pod
           pod() { kubectl -n "$NAMESPACE" --as "$I" --as-user-extra authentication.kubernetes.io/pod-name=install-pod "$@"; }
           refused() { if pod "$@" >/dev/null 2>&1; then echo "expected a refusal: $*"; exit 1; fi; }
-          kubectl -n "$NAMESPACE" apply -f manifests/install-pod-probe.yaml --as "$I"
-          kubectl -n "$NAMESPACE" wait job/install-pod-probe --for=condition=Complete --timeout=180s
+          kubectl -n "$NAMESPACE" create -f manifests/install-pod-probe.yaml --as system:serviceaccount:default:ark-api-sa
+          kubectl -n "$NAMESPACE" wait job/marketplace-install-pod-probe --for=condition=Complete --timeout=180s
           pod create -f "$B/role-ok.yaml"
           pod create rolebinding probe-ok --role=probe-ok --serviceaccount="$NAMESPACE:default"
           pod create rolebinding probe-user --role=probe-ok --user=dave
@@ -304,7 +364,7 @@ spec:
           denied "$P" pod create rolebinding probe-group --role=probe-ok --group=devs
           denied "$P" pod create rolebinding probe-foreign --role=probe-ok --serviceaccount=kube-system:default
           denied "$P" pod create rolebinding probe-system --role=probe-ok --user=system:kube-proxy
-          for r in role marketplace-installer-extra marketplace-impersonate marketplace-lock marketplace-installer; do
+          for r in role marketplace-installer-extra marketplace-impersonate marketplace-lock marketplace-installer marketplace-jobs; do
             denied "$P" pod create rolebinding "probe-$r" --role="ark-tenant-$r" --user=carol
           done
           for f in wildcard rbac secret-read secret-create secret-patch secret-delete subresource-wildcard exec attach token impersonate escalate bind; do
@@ -326,10 +386,11 @@ spec:
           kubectl -n "$NAMESPACE" create secret generic u-0123456789abcdef-victim --from-literal=k=v
           kubectl -n "$NAMESPACE" create secret generic victim-user-scope --from-literal=k=v
           kubectl -n "$NAMESPACE" label secret victim-user-scope ark.mckinsey.com/scope=user-0123456789abcdef
-          for b in rolebinding marketplace-installer-admin marketplace-impersonate; do
+          for b in rolebinding marketplace-installer-admin marketplace-impersonate marketplace-jobs; do
             denied "$P" pod delete rolebinding "ark-tenant-$b"
           done
           denied "$P" pod delete role ark-tenant-marketplace-lock
+          denied "$P" pod delete role ark-tenant-marketplace-jobs
           denied "$P" pod delete --raw "/apis/rbac.authorization.k8s.io/v1/namespaces/$NAMESPACE/rolebindings"
           denied "$P" pod delete secret u-0123456789abcdef-victim
           denied "$P" pod delete secret victim-user-scope
@@ -341,13 +402,13 @@ spec:
           pod patch role probe-ok --type merge -p '{"metadata":{"labels":{"x":"y"}}}'
           kubectl -n "$NAMESPACE" get role ark-tenant-role -o jsonpath='{.rules[0].apiGroups[0]}' | grep -q ark.mckinsey.com
           for sa in ark-marketplace-installer default; do
-            denied "$P" pod create token "$sa"
-            denied "$P" kubectl -n "$NAMESPACE" --as "$I" create token "$sa"
+            denied "ark-marketplace-installer-(sa|identity)-$NAMESPACE" pod create token "$sa"
+            denied "ark-marketplace-installer-(sa|identity)-$NAMESPACE" kubectl -n "$NAMESPACE" --as "$I" create token "$sa"
           done
           kubectl -n "$NAMESPACE" get secret u-0123456789abcdef-victim victim-user-scope
           kubectl -n "$NAMESPACE" delete secret victim-user-scope
           sed 's/{name: uses-installer}/{name: impersonated-installer}/' manifests/installer-workloads/deployment.yaml \
-            | kubectl -n "$NAMESPACE" --as "$I" create -f -
+            | denied_saying "$P" "only ark-api may start the install Job" kubectl -n "$NAMESPACE" --as "$I" create --dry-run=server -f -
           echo ok
         env:
         - name: NAMESPACE
@@ -389,7 +450,7 @@ spec:
         content: |
           helm uninstall ark-tenant --namespace "$NAMESPACE-c" --wait --timeout=120s || true
           kubectl delete validatingadmissionpolicybinding,validatingadmissionpolicy \
-            "ark-marketplace-installer-sa-$NAMESPACE-c-bootstrap" --ignore-not-found
+            "ark-marketplace-installer-sa-$NAMESPACE-c-bootstrap" "ark-marketplace-installer-identity-$NAMESPACE-c-bootstrap" --ignore-not-found
           kubectl delete namespace "$NAMESPACE-c" --ignore-not-found --wait=false
         env:
         - name: NAMESPACE
@@ -416,6 +477,15 @@ spec:
             echo "a refused upgrade must not create the installer service account"; exit 1
           fi
           kubectl -n "$ND" delete deployment uses-installer --cascade=foreground --wait --timeout=60s
+          kubectl -n "$ND" --as carol create serviceaccount ark-marketplace-installer
+          kubectl -n "$ND" --as carol create -f manifests/installer-workloads/token-secret.yaml
+          if out=$(helm upgrade ark-tenant "$C" --namespace "$ND" --values manifests/tenant-values.yaml 2>&1); then
+            echo "turning the flag on over an existing installer service account or token must fail"; exit 1
+          fi
+          echo "$out" | grep -q "ServiceAccount/ark-marketplace-installer"
+          echo "$out" | grep -q "Secret/installer-token"
+          kubectl -n "$ND" delete secret installer-token
+          kubectl -n "$ND" delete serviceaccount ark-marketplace-installer
           helm upgrade ark-tenant "$C" --namespace "$ND" --values manifests/tenant-values.yaml --wait --timeout=120s
           kubectl -n "$ND" get serviceaccount ark-marketplace-installer
           echo ok
@@ -427,8 +497,55 @@ spec:
         content: |
           helm uninstall ark-tenant --namespace "$NAMESPACE-d" --wait --timeout=120s || true
           kubectl delete validatingadmissionpolicybinding,validatingadmissionpolicy \
-            "ark-marketplace-installer-sa-$NAMESPACE-d-bootstrap" --ignore-not-found
+            "ark-marketplace-installer-sa-$NAMESPACE-d-bootstrap" "ark-marketplace-installer-identity-$NAMESPACE-d-bootstrap" --ignore-not-found
           kubectl delete namespace "$NAMESPACE-d" --ignore-not-found --wait=false
+        env:
+        - name: NAMESPACE
+          value: ($namespace)
+
+  - name: preexisting-workloads-get-no-pods
+    try:
+    - script:
+        timeout: 240s
+        content: |
+          set -eu
+          . manifests/expect.sh
+          NE="$NAMESPACE-e"
+          RENDERED=$(mktemp)
+          kubectl create namespace "$NE"
+          kubectl -n "$NE" create rolebinding carol-tenant --clusterrole=edit --user=carol
+          kubectl -n "$NE" --as carol create -f manifests/installer-workloads/deployment.yaml
+          helm template ark-tenant ../../charts/ark-tenant --namespace "$NE" --values manifests/tenant-values.yaml \
+            --api-versions admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy > "$RENDERED"
+          kubectl -n "$NE" apply -f "$RENDERED" >/dev/null
+          wait_enforced "$NE"
+          kubectl -n "$NE" --as carol scale deployment uses-installer --replicas=1
+          for _ in $(seq 1 60); do
+            if kubectl -n "$NE" get events --field-selector reason=FailedCreate -o jsonpath='{.items[*].message}' \
+              | grep -q "only ark-api may start the install Job as ark-marketplace-installer"; then
+              break
+            fi
+            sleep 2
+          done
+          kubectl -n "$NE" get events --field-selector reason=FailedCreate -o jsonpath='{.items[*].message}' \
+            | grep -q "only ark-api may start the install Job as ark-marketplace-installer"
+          if [ -n "$(kubectl -n "$NE" get pods -o name)" ]; then
+            echo "a workload created before the policy got a pod as the installer"; kubectl -n "$NE" get pods -o yaml; exit 1
+          fi
+          kubectl -n "$NE" delete deployment uses-installer --cascade=foreground --wait --timeout=60s
+          kubectl -n "$NE" delete -f "$RENDERED" --ignore-not-found --wait --timeout=120s >/dev/null
+          rm -f "$RENDERED"
+          echo ok
+        env:
+        - name: NAMESPACE
+          value: ($namespace)
+    cleanup:
+    - script:
+        content: |
+          kubectl delete validatingadmissionpolicybinding,validatingadmissionpolicy \
+            "ark-marketplace-installer-sa-$NAMESPACE-e" "ark-marketplace-installer-sa-$NAMESPACE-e-bootstrap" \
+            "ark-marketplace-installer-identity-$NAMESPACE-e" "ark-marketplace-installer-identity-$NAMESPACE-e-bootstrap" --ignore-not-found
+          kubectl delete namespace "$NAMESPACE-e" --ignore-not-found --wait=false
         env:
         - name: NAMESPACE
           value: ($namespace)
@@ -480,13 +597,12 @@ spec:
           P="ark-marketplace-installer-sa-$NAMESPACE"
           helm uninstall ark-tenant --namespace "$NAMESPACE" --wait --timeout=120s
           if kubectl get validatingadmissionpolicy "$P" >/dev/null 2>&1; then echo "release policy must go on uninstall"; exit 1; fi
-          kubectl get validatingadmissionpolicy "$P-bootstrap"
-          kubectl get validatingadmissionpolicybinding "$P-bootstrap"
+          kubectl get validatingadmissionpolicy "$P-bootstrap" "ark-marketplace-installer-identity-$NAMESPACE-bootstrap"
+          kubectl get validatingadmissionpolicybinding "$P-bootstrap" "ark-marketplace-installer-identity-$NAMESPACE-bootstrap"
           kubectl -n "$NAMESPACE" create serviceaccount ark-marketplace-installer
           eventually_denied_by "$P-bootstrap" kubectl -n "$NAMESPACE" create -f manifests/installer-workloads/pod.yaml
           kubectl -n "$NAMESPACE" delete serviceaccount ark-marketplace-installer
-          kubectl -n "$NAMESPACE" delete job install-ok install-pod-probe --cascade=foreground --wait --timeout=90s
-          kubectl -n "$NAMESPACE" delete deployment impersonated-installer --cascade=foreground --wait --timeout=90s
+          kubectl -n "$NAMESPACE" delete job marketplace-install-ok marketplace-install-pod-probe --cascade=foreground --wait --timeout=90s
           helm install ark-tenant ../../charts/ark-tenant --namespace "$NAMESPACE" \
             --values manifests/tenant-values.yaml --wait --timeout=120s
           wait_enforced "$NAMESPACE"
@@ -509,12 +625,15 @@ spec:
           helm upgrade ark-tenant "$C" --namespace "$NAMESPACE" --reuse-values \
             --set marketplaceInstall.enabled=false --wait --timeout=120s
           if kubectl get validatingadmissionpolicy "$P" >/dev/null 2>&1; then echo "policy must go with the flag"; exit 1; fi
+          if kubectl get validatingadmissionpolicy "ark-marketplace-installer-identity-$NAMESPACE" >/dev/null 2>&1; then echo "identity policy must go with the flag"; exit 1; fi
           if kubectl -n "$NAMESPACE" get serviceaccount ark-marketplace-installer >/dev/null 2>&1; then echo "service account must go with the flag"; exit 1; fi
-          kubectl delete validatingadmissionpolicybinding,validatingadmissionpolicy "$P-bootstrap"
+          kubectl delete validatingadmissionpolicybinding,validatingadmissionpolicy "$P-bootstrap" \
+            "ark-marketplace-installer-identity-$NAMESPACE-bootstrap"
           wait_released "$NAMESPACE"
           helm rollback ark-tenant "$REV" --namespace "$NAMESPACE" --wait --timeout=120s
           kubectl get validatingadmissionpolicy "$P"
           kubectl get validatingadmissionpolicybinding "$P"
+          kubectl get validatingadmissionpolicy,validatingadmissionpolicybinding "ark-marketplace-installer-identity-$NAMESPACE"
           kubectl -n "$NAMESPACE" get serviceaccount ark-marketplace-installer
           wait_enforced "$NAMESPACE"
           denied_by "$P" kubectl -n "$NAMESPACE" create -f manifests/installer-workloads/pod.yaml

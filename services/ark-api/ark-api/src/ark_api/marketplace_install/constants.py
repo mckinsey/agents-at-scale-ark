@@ -9,6 +9,7 @@ INSTALL_VERB = "create"
 INSTALLER_SERVICE_ACCOUNT = "ark-marketplace-installer"
 
 POLICY_NAME_PREFIX = "ark-marketplace-installer-sa-"
+IDENTITY_POLICY_NAME_PREFIX = "ark-marketplace-installer-identity-"
 BOOTSTRAP_SUFFIX = "-bootstrap"
 
 LOCK_NAME = "marketplace-install-lock"
@@ -27,9 +28,9 @@ def installer_username(namespace: str) -> str:
     return f"system:serviceaccount:{namespace}:{INSTALLER_SERVICE_ACCOUNT}"
 
 
-def policy_names(namespace: str) -> tuple[str, str]:
-    name = f"{POLICY_NAME_PREFIX}{namespace}"
-    return name, f"{name}{BOOTSTRAP_SUFFIX}"
+def policy_names(namespace: str) -> tuple[tuple[str, str], ...]:
+    names = (f"{prefix}{namespace}" for prefix in (POLICY_NAME_PREFIX, IDENTITY_POLICY_NAME_PREFIX))
+    return tuple((name, f"{name}{BOOTSTRAP_SUFFIX}") for name in names)
 
 
 def job_name(release: str) -> str:

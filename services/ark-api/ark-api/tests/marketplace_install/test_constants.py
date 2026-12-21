@@ -25,8 +25,8 @@ class TestSharedNames(unittest.TestCase):
         self.assertEqual(
             constants.policy_names("team-a"),
             (
-                "ark-marketplace-installer-sa-team-a",
-                "ark-marketplace-installer-sa-team-a-bootstrap",
+                ("ark-marketplace-installer-sa-team-a", "ark-marketplace-installer-sa-team-a-bootstrap"),
+                ("ark-marketplace-installer-identity-team-a", "ark-marketplace-installer-identity-team-a-bootstrap"),
             ),
         )
 

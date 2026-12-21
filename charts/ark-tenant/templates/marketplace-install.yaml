@@ -23,10 +23,26 @@
 {{- with $found }}
 {{- fail (printf "marketplaceInstall.enabled: these objects in namespace %q already use the service account %s and would run with its permissions: %s. Delete them before turning the flag on" $.Release.Namespace $sa (join ", " .)) }}
 {{- end }}
+{{- $preexisting := list }}
+{{- if lookup "v1" "ServiceAccount" .Release.Namespace $sa }}
+{{- $preexisting = append $preexisting (printf "ServiceAccount/%s" $sa) }}
+{{- end }}
+{{- range $secret := (lookup "v1" "Secret" .Release.Namespace "").items | default list }}
+{{- if and (eq (toString $secret.type) "kubernetes.io/service-account-token") (eq (get ($secret.metadata.annotations | default dict) "kubernetes.io/service-account.name" | toString) $sa) }}
+{{- $preexisting = append $preexisting (printf "Secret/%s" $secret.metadata.name) }}
+{{- end }}
+{{- end }}
+{{- with $preexisting }}
+{{- fail (printf "marketplaceInstall.enabled: these objects in namespace %q were created before the admission policy and could carry the identity of %s: %s. Delete them before turning the flag on" $.Release.Namespace $sa (join ", " .)) }}
+{{- end }}
 {{- end }}
 {{ include "ark-tenant.marketplaceInstall.policy" (dict "root" . "suffix" "") }}
 ---
 {{ include "ark-tenant.marketplaceInstall.policy" (dict "root" . "suffix" "-bootstrap" "policyAnnotations" (dict "helm.sh/hook" "pre-install,pre-upgrade" "helm.sh/hook-weight" "-10") "bindingAnnotations" (dict "helm.sh/hook" "pre-install,pre-upgrade" "helm.sh/hook-weight" "-9")) }}
+---
+{{ include "ark-tenant.marketplaceInstall.identityPolicy" (dict "root" . "suffix" "") }}
+---
+{{ include "ark-tenant.marketplaceInstall.identityPolicy" (dict "root" . "suffix" "-bootstrap" "policyAnnotations" (dict "helm.sh/hook" "pre-install,pre-upgrade" "helm.sh/hook-weight" "-8") "bindingAnnotations" (dict "helm.sh/hook" "pre-install,pre-upgrade" "helm.sh/hook-weight" "-7")) }}
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -146,6 +162,37 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
   name: {{ include "ark-tenant.fullname" . }}-marketplace-lock
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "ark-tenant.fullname" . }}-marketplace-jobs
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "ark-tenant.labels" . | nindent 4 }}
+rules:
+- apiGroups: [batch]
+  resources: [jobs]
+  verbs: [create, delete]
+- apiGroups: [""]
+  resources: [events]
+  verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "ark-tenant.fullname" . }}-marketplace-jobs
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "ark-tenant.labels" . | nindent 4 }}
+subjects:
+- kind: ServiceAccount
+  name: {{ $mi.arkApiServiceAccount.name }}
+  namespace: {{ $mi.arkApiServiceAccount.namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "ark-tenant.fullname" . }}-marketplace-jobs
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role

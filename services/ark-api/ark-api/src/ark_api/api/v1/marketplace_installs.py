@@ -316,7 +316,7 @@ async def _start(
             installed_by=installed_by,
         )
         try:
-            await _create_install_job(api, spec, entry.objects, image)
+            await _create_install_job(api, own, spec, entry.objects, image)
         except (HTTPException, ApiException) as e:
             await lock.release_if_ours(leases, outcome.resource_version)
             if isinstance(e, ApiException):
@@ -331,19 +331,19 @@ def _cluster_error(error: Exception) -> HTTPException:
     return install_error(502, "cluster-error", f"A Kubernetes request of the install failed: {describe_error(error)}")
 
 
-async def _create_install_job(api, spec: "job.InstallSpec", objects, image: str) -> None:
-    await install.remove_finished_job(api, spec.namespace, spec.release)
+async def _create_install_job(api, own, spec: "job.InstallSpec", objects, image: str) -> None:
+    await install.remove_finished_job(api, own, spec.namespace, spec.release)
     conflict = await install.existing_conflict(api, spec.namespace, objects)
     if conflict is not None:
         raise install_error(409, "conflicts-changed", conflict)
-    result, created = await install.create_job(api, spec.namespace, spec.release, job.build(spec, image))
+    result, created = await install.create_job(api, own, spec.namespace, spec.release, job.build(spec, image))
     if result == "foreign":
         raise install_error(409, "foreign-job", f"A Job named {job.job_name(spec.release)} exists and was not created by ark-api")
     if result == "deleting":
         raise install_error(503, "busy", "The previous install Job of this item is still being deleted")
     if result == "created" and created is not None:
         await install.started_event(
-            api, spec.namespace, created, f"{spec.installed_by or 'ark-api'} started installing {spec.item} from {spec.source}"
+            own, spec.namespace, created, f"{spec.installed_by or 'ark-api'} started installing {spec.item} from {spec.source}"
         )
 
 

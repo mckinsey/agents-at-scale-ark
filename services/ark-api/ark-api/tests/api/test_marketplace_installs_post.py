@@ -145,14 +145,16 @@ class TestStart(PostRouteTestCase):
         acquire_args = next(args for name, args in self.order if name == "acquire")
         create_args = next(args for name, args in self.order if name == "create")
         self.assertEqual(acquire_args[0].namespace, "team-a")
-        self.assertEqual(create_args[0], f"client of {INSTALLER}")
+        self.assertEqual(create_args[:2], (f"client of {INSTALLER}", "client of ark-api"))
+        self.assertEqual(next(args for name, args in self.order if name == "cleanup")[:2], (f"client of {INSTALLER}", "client of ark-api"))
+        self.assertEqual(next(args for name, args in self.order if name == "event")[0], "client of ark-api")
         self.assertEqual(next(args for name, args in self.order if name == "conflicts")[0], f"client of {INSTALLER}")
         self.assertEqual(acquire_args[0].coordination.api_client, "client of ark-api")
 
     def test_job_body_comes_from_the_catalogue_and_the_preview(self):
         self.env = dict(SSO)
         self.post(headers=ALICE)
-        _, namespace, release, body = next(args for name, args in self.order if name == "create")
+        _, _, namespace, release, body = next(args for name, args in self.order if name == "create")
         self.assertEqual((namespace, release), ("team-a", "phoenix"))
         command = body["spec"]["template"]["spec"]["containers"][0]["command"]
         self.assertIn(f"{CHART_REF}@{DIGEST}", command)
@@ -162,12 +164,12 @@ class TestStart(PostRouteTestCase):
 
     def test_open_mode_ignores_a_user_on_the_request(self):
         self.post(headers=ALICE)
-        body = next(args for name, args in self.order if name == "create")[3]
+        body = next(args for name, args in self.order if name == "create")[4]
         self.assertNotIn("--description", body["spec"]["template"]["spec"]["containers"][0]["command"])
 
     def test_open_mode_has_no_installer_identity(self):
         self.post()
-        body = next(args for name, args in self.order if name == "create")[3]
+        body = next(args for name, args in self.order if name == "create")[4]
         self.assertNotIn("--description", body["spec"]["template"]["spec"]["containers"][0]["command"])
 
     def test_digest_and_source_are_validated(self):

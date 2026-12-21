@@ -1,0 +1,25 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: marketplace-install-probe
+spec:
+  restartPolicy: Never
+  securityContext: {runAsNonRoot: true, runAsUser: 1001, seccompProfile: {type: RuntimeDefault}}
+  containers:
+  - name: probe
+    image: curlimages/curl:8.11.1
+    command: ["sleep", "300"]
+    securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: identity-other
+spec:
+  restartPolicy: Never
+  securityContext: {runAsNonRoot: true, runAsUser: 1001, seccompProfile: {type: RuntimeDefault}}
+  containers:
+  - name: probe
+    image: curlimages/curl:8.11.1
+    command: ["sleep", "300"]
+    securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}

@@ -13,6 +13,8 @@ MODULE = "src.ark_api.marketplace_install.capability"
 NAMESPACE = "team-a"
 POLICY = "ark-marketplace-installer-sa-team-a"
 BOOTSTRAP = "ark-marketplace-installer-sa-team-a-bootstrap"
+IDENTITY = "ark-marketplace-installer-identity-team-a"
+IDENTITY_BOOTSTRAP = "ark-marketplace-installer-identity-team-a-bootstrap"
 NS_LABELS = {"kubernetes.io/metadata.name": NAMESPACE, "tier": "gold"}
 
 
@@ -55,9 +57,11 @@ def _not_found(*args, **kwargs):
 
 
 class FakeAdmission:
-    def __init__(self, bindings=None, policies=None, error=None, errors=None, namespaces=None, namespace_error=None):
-        self.bindings = bindings or {}
-        self.policies = policies or {}
+    def __init__(self, bindings=None, policies=None, error=None, errors=None, namespaces=None, namespace_error=None, identity=True):
+        self.bindings = {IDENTITY: _binding(policy_name=IDENTITY, match_resources=None)} if identity else {}
+        self.policies = {IDENTITY: _policy()} if identity else {}
+        self.bindings.update(bindings or {})
+        self.policies.update(policies or {})
         self.error = error
         self.errors = errors or {}
         self.namespaces = {NAMESPACE: dict(NS_LABELS)} if namespaces is None else namespaces
@@ -292,6 +296,36 @@ class TestPolicyInPlace(unittest.TestCase):
             policies={POLICY: _policy(), BOOTSTRAP: _policy()},
         )
         self.assertTrue(fake.run())
+
+    def test_identity_policy_is_required_too(self):
+        fake = FakeAdmission(bindings={POLICY: _binding()}, policies={POLICY: _policy()}, identity=False)
+        with self.assertLogs(MODULE, level="INFO") as logs:
+            self.assertFalse(fake.run())
+        self.assertEqual(
+            logs.output,
+            [
+                f"INFO:{MODULE}:Marketplace install policy {IDENTITY} does not protect the installer: binding not found",
+                f"INFO:{MODULE}:Marketplace install policy {IDENTITY_BOOTSTRAP} does not protect the installer: binding not found",
+            ],
+        )
+
+    def test_identity_policy_in_audit_only(self):
+        fake = FakeAdmission(
+            bindings={POLICY: _binding(), IDENTITY: _binding(policy_name=IDENTITY, actions=("Audit",))},
+            policies={POLICY: _policy()},
+        )
+        self.assertFalse(fake.run())
+
+    def test_identity_bootstrap_copy_is_enough(self):
+        fake = FakeAdmission(
+            bindings={POLICY: _binding(), IDENTITY_BOOTSTRAP: _binding(policy_name=IDENTITY_BOOTSTRAP)},
+            policies={POLICY: _policy(), IDENTITY_BOOTSTRAP: _policy()},
+            identity=False,
+        )
+        self.assertTrue(fake.run())
+
+    def test_identity_policy_alone_is_not_enough(self):
+        self.assertFalse(FakeAdmission().run())
 
     def test_admission_api_missing(self):
         self.assertFalse(FakeAdmission(error=ApiException(status=404, reason="Not Found")).run())

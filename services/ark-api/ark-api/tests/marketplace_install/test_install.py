@@ -71,11 +71,23 @@ class TestConflicts(unittest.TestCase):
         self.assertIsNone(asyncio.run(install.existing_conflict(FakeApi(), NAMESPACE, ())))
 
 
+class Writer:
+    def sanitize_for_serialization(self, obj):
+        return obj
+
+
+WRITER = Writer()
+
+
 class FakeBatch:
     def __init__(self, create_error=None, delete_error=None):
         self.create_error = create_error
         self.delete_error = delete_error
         self.calls = []
+
+    def bound(self, api):
+        assert api is WRITER, "Job writes must go through ark-api's own client"
+        return self
 
     async def create_namespaced_job(self, namespace, body):
         self.calls.append(("create", namespace, body))
@@ -83,8 +95,8 @@ class FakeBatch:
             raise self.create_error
         return {**body, "metadata": {**body["metadata"], "uid": "new-uid"}}
 
-    async def delete_namespaced_job(self, name, namespace, propagation_policy=None):
-        self.calls.append(("delete", name, namespace, propagation_policy))
+    async def delete_namespaced_job(self, name, namespace, body=None):
+        self.calls.append(("delete", name, namespace, body.propagation_policy, body.preconditions.uid))
         if self.delete_error:
             raise self.delete_error
 
@@ -96,23 +108,23 @@ class TestCleanup(unittest.TestCase):
     def _run(self, job):
         batch = FakeBatch()
         api = FakeApi(objects={JOB_URL: job} if job else {})
-        with patch(f"{MODULE}.client.BatchV1Api", lambda a: batch):
-            asyncio.run(install.remove_finished_job(api, NAMESPACE, "demo"))
+        with patch(f"{MODULE}.client.BatchV1Api", batch.bound):
+            asyncio.run(install.remove_finished_job(api, WRITER, NAMESPACE, "demo"))
         return batch.calls
 
     def test_complete_job_is_deleted_in_the_background(self):
-        self.assertEqual(self._run(_job(["Complete"])), [("delete", "marketplace-install-demo", NAMESPACE, "Background")])
+        self.assertEqual(self._run(_job(["Complete"])), [("delete", "marketplace-install-demo", NAMESPACE, "Background", "job-uid")])
 
-    def test_a_job_already_gone_is_fine_but_other_errors_raise(self):
+    def test_a_job_gone_or_replaced_is_fine_but_other_errors_raise(self):
         api = FakeApi(objects={JOB_URL: _job(["Complete"])})
-        for error, raises in ((ApiException(status=404), False), (ApiException(status=403), True)):
+        for error, raises in ((ApiException(status=404), False), (ApiException(status=409), False), (ApiException(status=403), True)):
             batch = FakeBatch(delete_error=error)
-            with patch(f"{MODULE}.client.BatchV1Api", lambda a: batch):
+            with patch(f"{MODULE}.client.BatchV1Api", batch.bound):
                 if raises:
                     with self.assertRaises(ApiException):
-                        asyncio.run(install.remove_finished_job(api, NAMESPACE, "demo"))
+                        asyncio.run(install.remove_finished_job(api, WRITER, NAMESPACE, "demo"))
                 else:
-                    asyncio.run(install.remove_finished_job(api, NAMESPACE, "demo"))
+                    asyncio.run(install.remove_finished_job(api, WRITER, NAMESPACE, "demo"))
 
     def test_other_jobs_are_left_alone(self):
         for job in (None, _job(), _job(["Failed"]), _job(["Complete"], sa="default")):
@@ -126,8 +138,8 @@ class TestCreateJob(unittest.TestCase):
     def _run(self, existing=None, error=ApiException(status=409, reason="Conflict")):
         batch = FakeBatch(create_error=error)
         api = FakeApi(objects={JOB_URL: existing} if existing else {})
-        with patch(f"{MODULE}.client.BatchV1Api", lambda a: batch):
-            return asyncio.run(install.create_job(api, NAMESPACE, "demo", self.BODY))
+        with patch(f"{MODULE}.client.BatchV1Api", batch.bound):
+            return asyncio.run(install.create_job(api, WRITER, NAMESPACE, "demo", self.BODY))
 
     def test_created(self):
         result, job = self._run(error=None)

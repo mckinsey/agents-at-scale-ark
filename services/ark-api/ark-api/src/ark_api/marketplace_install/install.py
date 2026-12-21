@@ -37,27 +37,28 @@ async def existing_conflict(api, namespace: str, objects: tuple[ObjectRef, ...])
     return None
 
 
-async def remove_finished_job(api, namespace: str, release: str) -> None:
+async def remove_finished_job(api, writer, namespace: str, release: str) -> None:
     job = await read_job(api, namespace, release)
     if job is None or not job_complete(job):
         return
+    options = client.V1DeleteOptions(
+        propagation_policy="Background", preconditions=client.V1Preconditions(uid=field(job, "metadata", "uid"))
+    )
     try:
-        await client.BatchV1Api(api).delete_namespaced_job(
-            field(job, "metadata", "name"), namespace, propagation_policy="Background"
-        )
+        await client.BatchV1Api(writer).delete_namespaced_job(field(job, "metadata", "name"), namespace, body=options)
     except ApiException as e:
-        if e.status != 404:
+        if e.status not in (404, 409):
             raise
 
 
-async def create_job(api, namespace: str, release: str, body: dict) -> tuple[JobCreation, Optional[dict]]:
+async def create_job(api, writer, namespace: str, release: str, body: dict) -> tuple[JobCreation, Optional[dict]]:
     try:
-        created = await client.BatchV1Api(api).create_namespaced_job(namespace, body)
+        created = await client.BatchV1Api(writer).create_namespaced_job(namespace, body)
     except ApiException as e:
         if e.status != 409:
             raise
     else:
-        return "created", api.sanitize_for_serialization(created)
+        return "created", writer.sanitize_for_serialization(created)
     name = body["metadata"]["name"]
     existing = await get_or_none(api, JOB_PATH + "/{name}", {"namespace": namespace, "name": name})
     if existing is None or field(existing, "metadata", "deletionTimestamp"):

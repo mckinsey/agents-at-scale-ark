@@ -5,10 +5,13 @@ release and as a -bootstrap copy in a pre-install and pre-upgrade hook, so a cop
 before the installer account whenever the account is first created.
 
 Who sends the requests it looks at:
-- the installer service account: ark-api impersonates it to create the install Job
-  (no pod-name extra), and helm runs as it inside that Job's pod (pod-name extra);
-- ark-api's own service account, which holds the install lock Lease;
+- the installer service account: helm runs as it inside the install pod (pod-name
+  extra), and ark-api impersonates it to read and dry-run (no extra), as can anyone
+  with impersonate on the namespace's service accounts;
+- ark-api's own service account, which creates the install Job and holds the install
+  lock Lease;
 - Kubernetes controllers, which create the pods of workloads and garbage collect them;
+  only the job controller may create pods as the installer, for an install Job;
 - tenant users, who may create Jobs, Deployments and Secrets with the tenant Role, and
   pick any service account of the namespace for them;
 - cluster admins, who get no exception either.
@@ -62,6 +65,12 @@ spec:
       resources: [leases]
   variables:
   {{- /*
+     The name of the object, empty for a collection delete. Like subResource, the field
+     is missing rather than empty when there is no name.
+  */}}
+  - name: requestName
+    expression: "has(request.name) ? request.name : ''"
+  {{- /*
      Writes to the install lock Lease. A DELETE without a name is a collection delete,
      which would remove the lock too.
   */}}
@@ -69,29 +78,29 @@ spec:
     expression: >-
       request.resource.group == 'coordination.k8s.io' &&
       (request.operation == 'DELETE'
-        ? (request.name == '' || request.name == {{ include "ark-tenant.marketplaceInstall.lockName" $root | squote }})
+        ? (variables.requestName == '' || variables.requestName == {{ include "ark-tenant.marketplaceInstall.lockName" $root | squote }})
         : object.metadata.name == {{ include "ark-tenant.marketplaceInstall.lockName" $root | squote }})
   {{- /*
      Requests on workload kinds and Secrets: the only objects here that can run code
-     or carry a token as a service account.
+     or carry a token as a service account. subResource is missing, not empty, on
+     requests without one, so it needs has().
   */}}
   - name: isWorkload
-    expression: "request.resource.group in ['', 'batch', 'apps'] && request.subResource == ''"
+    expression: "request.resource.group in ['', 'batch', 'apps'] && (!has(request.subResource) || request.subResource == '')"
   {{- /*
      TokenRequests. A token from one is not bound to a pod, so it carries no pod-name
      extra and would skip every install pod rule below.
   */}}
   - name: isTokenRequest
-    expression: "request.resource.resource == 'serviceaccounts' && request.subResource == 'token'"
+    expression: "request.resource.resource == 'serviceaccounts' && has(request.subResource) && request.subResource == 'token'"
   {{- /* DELETE requests carry no object, so the rules that read object skip them. */}}
   - name: isDelete
     expression: "request.operation == 'DELETE'"
-  {{- /* ark-api's own service account, the only holder of the install lock. */}}
+  {{- /* ark-api's own service account: it creates the install Job and is the only holder of the install lock. */}}
   - name: arkApiUser
     expression: {{ include "ark-tenant.marketplaceInstall.arkApiUsername" $root | squote | quote }}
   {{- /*
-     The installer service account. Helm runs as it inside the install pod, and ark-api
-     impersonates it to create the install Job.
+     The installer service account. Helm runs as it inside the install pod.
   */}}
   - name: installer
     expression: {{ include "ark-tenant.marketplaceInstaller.serviceAccount" $root | squote | quote }}
@@ -99,9 +108,9 @@ spec:
   - name: installerUser
     expression: {{ include "ark-tenant.marketplaceInstaller.username" $root | squote | quote }}
   {{- /*
-     Controllers that create the pods of a workload or strip owner references while
-     garbage collecting. They act on objects someone else created, and that creation
-     went through the rules below.
+     Controllers that update the objects of a workload, for example to drop finalizers,
+     or strip owner references while garbage collecting. They act on objects someone
+     else created, and that creation went through the rules below.
   */}}
   - name: controllers
     expression: >-
@@ -139,18 +148,39 @@ spec:
            ((has(variables.podSpec.serviceAccountName) && variables.podSpec.serviceAccountName == variables.installer) ||
             (has(variables.podSpec.serviceAccount) && variables.podSpec.serviceAccount == variables.installer)))
   {{- /*
-     Who may use the installer service account: the account itself (ark-api impersonating
-     it, or helm) and, for workloads, the controllers. Only the account itself may create
-     token Secrets for it.
+     Install Jobs are named after this prefix, the JOB_PREFIX of ark-api's
+     marketplace_install constants. The identity policy uses it too.
+  */}}
+  - name: installJobPrefix
+    expression: "'marketplace-install-'"
+  {{- /*
+     The pod belongs to an install Job. Together with the rule that only ark-api creates
+     such Jobs, this keeps a workload created while the policy was not yet in force, for
+     example in the second after the flag is turned on, from getting pods as the installer.
+  */}}
+  - name: ownedByInstallJob
+    expression: >-
+      has(object.metadata.ownerReferences) &&
+      object.metadata.ownerReferences.exists(r, r.kind == 'Job' && r.name.startsWith(variables.installJobPrefix))
+  {{- /*
+     Who may use the installer service account: ark-api's own service account creating
+     an install Job, the job controller creating that Job's pods and, to update objects
+     that already exist, the controllers. Not the installer itself: an impersonated
+     request looks the same whoever impersonates, and the edit and admin ClusterRoles
+     can impersonate any service account of the namespace. Nobody may create token
+     Secrets for it.
   */}}
   - name: trusted
     expression: >-
-      request.userInfo.username == variables.installerUser ||
-      (object.kind != 'Secret' && request.userInfo.username in variables.controllers)
+      (object.kind == 'Job' && request.operation == 'CREATE' && request.userInfo.username == variables.arkApiUser &&
+       has(object.metadata.name) && object.metadata.name.startsWith(variables.installJobPrefix)) ||
+      (object.kind == 'Pod' && request.operation == 'CREATE' && variables.ownedByInstallJob &&
+       request.userInfo.username in ['system:serviceaccount:kube-system:job-controller', 'system:kube-controller-manager']) ||
+      (object.kind != 'Secret' && request.operation == 'UPDATE' && request.userInfo.username in variables.controllers)
   {{- /*
      The request comes from helm inside the install pod: the installer account with a
-     token bound to a pod, which carries the pod-name extra. ark-api's impersonated
-     requests have no extra. has() is required: without extras the field is missing,
+     token bound to a pod, which carries the pod-name extra. Impersonated requests have
+     no extra. has() is required: without extras the field is missing,
      reading it errors and, with failurePolicy Fail, every such request would be denied.
   */}}
   - name: fromInstallPod
@@ -168,7 +198,8 @@ spec:
        {{ printf "%s-marketplace-installer" $fullname | squote }},
        {{ printf "%s-marketplace-installer-extra" $fullname | squote }},
        {{ printf "%s-marketplace-impersonate" $fullname | squote }},
-       {{ printf "%s-marketplace-lock" $fullname | squote }}]
+       {{ printf "%s-marketplace-lock" $fullname | squote }},
+       {{ printf "%s-marketplace-jobs" $fullname | squote }}]
   {{- /* Roles and RoleBindings of this tenant chart, which the install pod may not change or delete. */}}
   - name: tenantBindings
     expression: >-
@@ -220,11 +251,20 @@ spec:
         oldObject.metadata.labels['ark.mckinsey.com/scope'] != 'shared'))
   validations:
   {{- /*
-     Tenant users and cluster admins may not run workloads or create token Secrets as the
-     installer. Only the installer itself and the controllers may.
+     Tenant users, cluster admins and whoever impersonates the installer may not run
+     workloads or create token Secrets as the installer. Only ark-api, for the install
+     Job, and the controllers may.
   */}}
   - expression: "!variables.isWorkload || variables.isDelete || !variables.usesInstaller || variables.trusted"
-    message: {{ printf "only the marketplace installer may run workloads or mint tokens as %s" (include "ark-tenant.marketplaceInstaller.serviceAccount" $root) | quote }}
+    message: {{ printf "only ark-api may start the install Job as %s, and nobody may create token Secrets for it" (include "ark-tenant.marketplaceInstaller.serviceAccount" $root) | quote }}
+  {{- /*
+     ark-api's service account may start workloads here only as the install Job, so its
+     right to create Jobs does not let it run as other service accounts of the namespace.
+  */}}
+  - expression: >-
+      request.userInfo.username != variables.arkApiUser || !variables.isWorkload || variables.isDelete ||
+      object.kind == 'Secret' || (object.kind == 'Job' && variables.usesInstaller)
+    message: {{ printf "ark-api may only start Jobs that run as %s" (include "ark-tenant.marketplaceInstaller.serviceAccount" $root) | quote }}
   {{- /*
      Only ark-api may create, update or delete the install lock. The namespace controller
      may delete it when the namespace goes away, and kube-controller-manager covers
@@ -264,14 +304,14 @@ spec:
   */}}
   - expression: >-
       !variables.fromInstallPod || !variables.isDelete || variables.isLock ||
-      (request.name != '' &&
-       !(request.resource.group == 'rbac.authorization.k8s.io' && request.name in variables.tenantBindings) &&
+      (variables.requestName != '' &&
+       !(request.resource.group == 'rbac.authorization.k8s.io' && variables.requestName in variables.tenantBindings) &&
        !variables.reservedOldSecret)
     message: "a chart may not delete the tenant chart's RBAC, personal secrets or whole collections"
   {{- /* Helm in the install pod may not change the tenant chart's Roles and RoleBindings. */}}
   - expression: >-
       !variables.fromInstallPod || request.operation != 'UPDATE' ||
-      !(request.resource.group == 'rbac.authorization.k8s.io' && request.name in variables.tenantBindings)
+      !(request.resource.group == 'rbac.authorization.k8s.io' && variables.requestName in variables.tenantBindings)
     message: "a chart may not change the tenant chart's RBAC"
   {{- /*
      The installer may not request tokens, for itself or for any other service account.

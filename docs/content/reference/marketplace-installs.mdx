@@ -61,8 +61,8 @@ The response is always HTTP 200:
 | `read-only` | ark-api runs with `READ_ONLY_MODE=true`. |
 | `api-key-not-supported` | The request was authenticated with an API key. |
 | `impersonation-disabled` | User impersonation is disabled on ark-api. |
-| `namespace-not-enabled` | The installer ServiceAccount is missing, ark-api cannot impersonate it, or it cannot create Jobs. |
-| `policy-missing` | Neither `ark-marketplace-installer-sa-<namespace>` nor its `-bootstrap` copy is a ValidatingAdmissionPolicy and binding pair that protects the installer ServiceAccount. A pair counts when the binding is in `Deny` mode, points at the policy of the same name, and has no resource rules, exclusions or object selector. The policy must have `failurePolicy: Fail` and no exclusions or object selector, and both namespace selectors must cover the namespace. |
+| `namespace-not-enabled` | The installer ServiceAccount is missing, ark-api cannot impersonate it, or the installer ServiceAccount cannot create Jobs. |
+| `policy-missing` | One of the two policies that protect the installer ServiceAccount, `ark-marketplace-installer-sa-<namespace>` and `ark-marketplace-installer-identity-<namespace>`, is in place neither under its own name nor as its `-bootstrap` copy. A ValidatingAdmissionPolicy and binding pair counts when the binding is in `Deny` mode, points at the policy of the same name, and has no resource rules, exclusions or object selector. The policy must have `failurePolicy: Fail` and no exclusions or object selector, and both namespace selectors must cover the namespace. |
 | `not-permitted` | The request has no user identity, or the user lacks `create` on `marketplaceinstalls`. |
 
 A request without a user identity gets `not-permitted` right after the API key and impersonation checks, before the namespace checks. In open mode, `read-only`, `namespace-not-enabled` and `policy-missing` still apply.
@@ -87,7 +87,7 @@ An `item` or `source` that is not a valid name returns HTTP 422 with FastAPI's v
 A preview runs these steps and stops at the first failure:
 
 1. The user check above.
-2. The installer ServiceAccount and its admission policy must be in place, as for `namespace-not-enabled` and `policy-missing` in the capability.
+2. The installer ServiceAccount and its admission policies must be in place, as for `namespace-not-enabled` and `policy-missing` in the capability.
 3. ark-api reads the source and its credential as the signed-in user, fetches the catalogue (always fresh, never from the items cache) and finds the item. In open mode it reads them with its own ServiceAccount, so previews only work in namespaces where that ServiceAccount can read the `marketplace-sources` ConfigMap and the sources' credential Secrets. Since the tenant chart refuses to enable installs in ark-api's own namespace, that takes extra RBAC in the tenant namespace.
 4. Installing is opt-in: the item must set `ark.installable: true` (a boolean), and an `ark.chartPath` that starts with an allowed registry prefix (see Configuration), followed by a single chart name. Items without `ark.installable: true` stay on the copy-the-command path. The release name is `ark.helmReleaseName`, or the item name when it is missing, and must be a valid Helm release name. `installArgs` and `ark.namespace` are ignored.
 5. If the item's release is already in the namespace, the preview stops with `already-installed` and returns the install record (see Install state): an item can only be previewed while it is `installable`.
@@ -144,12 +144,12 @@ POST /api/v1/namespaces/team-a/marketplace-installs/phoenix
 
 `digest` is the one the preview returned. A request runs these steps within `MARKETPLACE_INSTALL_POST_TIMEOUT_SECONDS` (20 by default):
 
-1. The user check, and the installer ServiceAccount and admission policy checks, as for the preview.
+1. The user check, and the installer ServiceAccount and admission policies checks, as for the preview.
 2. ark-api resolves the item from the catalogue again and reads its install state. An item that is already `installing` returns 202 with its record; any other state but `installable` returns `already-installed`.
 3. The preview must still be in memory for that namespace, source, item and digest, and its chart reference and release name must match the catalogue now. Otherwise the request fails with `preview-expired`, and the client has to run the preview again. A blocked preview fails with `preview-blocked`. Because the preview cache is not tied to a user, this is why step 1 runs again: a preview someone else made does not let you install.
 4. ark-api takes the install lock of the namespace, a Lease named `marketplace-install-lock` that it creates with its own ServiceAccount. Only one install runs per namespace: while another item's Job runs, or its Lease is younger than `MARKETPLACE_INSTALL_LOCK_STALE_SECONDS` and has no Job yet, the request fails with `another-install-active` and names that release.
 5. It deletes a completed install Job of the item whose release is gone, and checks that none of the previewed objects has appeared since the preview (`conflicts-changed`).
-6. It creates the install Job as the installer ServiceAccount and records a `MarketplaceInstallStarted` event on it.
+6. It creates the install Job and records a `MarketplaceInstallStarted` event on it, both with its own ServiceAccount. The Job runs as the installer ServiceAccount.
 
 The response is 202 with the install record. When the time limit passes the response is 503 `busy`, which does not mean nothing started: the Job may have been created, and the install state shows it.
 
@@ -167,7 +167,7 @@ The lock counts as free once the Job of the item that holds it has finished, or 
 kubectl delete lease marketplace-install-lock -n <namespace> --as=system:serviceaccount:<ark-api-namespace>:ark-api-sa
 ```
 
-Never remove the admission policy binding to do this: the same policy keeps everyone else from running workloads as the installer ServiceAccount.
+Never remove the admission policy bindings to do this: the same policies keep everyone else from acting as the installer ServiceAccount.
 
 ### Install state
 
@@ -250,7 +250,7 @@ The user check returns HTTP 403 with `code` set to `api-key-not-supported`, `imp
 | 404 | `source-not-found` | The namespace has no marketplace sources, or none with that name. |
 | 404 | `item-not-found` | The source's catalogue has no item with that name. |
 | 409 | `namespace-not-enabled` | Installs are not enabled in the namespace. |
-| 409 | `policy-missing` | The admission policy that protects the installer ServiceAccount is missing. |
+| 409 | `policy-missing` | One of the admission policies that protect the installer ServiceAccount is missing. |
 | 409 | `already-installed` | The item's release is already installing, installed, failed, timed out or managed by the platform team. `detail.record` holds its state. |
 | 422 | `not-installable` | The item does not set `ark.installable: true`, has no chart, or has an invalid release name. |
 | 422 | `registry-not-allowed` | The item's chart is not on an allowed registry. |
